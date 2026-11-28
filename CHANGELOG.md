@@ -1515,6 +1515,18 @@ of patch 17 that names patch 11 now names 10. References updated in
 `queue.tsv`, `POM68K_VENDOR.md`, `docs/MOIRA_CONVERGENCE.md`, `TODO.md`
 and four test or source comments.
 
+**The three unposted branches rebased** on `c6fbb4ea` and force-updated on
+the fork (no PR): `6888x-fmove-out-mid-instruction` `988772d` (one context
+conflict in `MoiraExceptions.h`, where #51 added `dataOut` to the next
+declaration), `trace-frame-fault` `c14315a` and `reset-bus-fault`
+`d71dd5f` (both clean). Each passes Dirk's `ctest -LE dasm` (24/24), and
+with the tests alone on `master`'s code the counts the drafts quote are
+unchanged: 501 of 1 037 FPU-test assertions, 38 of 68, 120 of 210. The two
+halves of the old patch 4 both append to `Tests/Unit/BusErrorTests.cpp`:
+whichever is merged second needs a rebase. Every other pair, #53
+included, merges cleanly. The drafts now name the new commits, the base
+and the 24/24 run.
+
 <a id="2026-11-27-locked-rmw-rm"></a>
 ## 2026-11-27 (second) — A fault in TAS, CAS or CAS2 reports RM, and RTE continues behind an emulated one: queue patch 20
 

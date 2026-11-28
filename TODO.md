@@ -168,11 +168,12 @@ défaut CPU, dans cet ordre :
   `ctest -LE dasm` 24/24, message et description mis à jour) — suivre son
   retour, puis retirer le correctif 11 de la file à la fusion.
   **Trois restent à soumettre**, après accord du propriétaire sur le texte
-  exact : `6888x-fmove-out-mid-instruction` (`8869492`, correctif 15),
-  `trace-frame-fault` (`cf7f5f0`) et `reset-bus-fault` (`4592ccd`, les deux
-  moitiés du 4). Branches poussées sur le fork `habib256/Moira`, sur
-  `bf98107f` : les rebaser sur `c6fbb4ea` avant de poster ; textes dans
-  `extern/moira/pr-drafts/`. Deux vérifications chacune : les passer à
+  exact : `6888x-fmove-out-mid-instruction` (`988772d`, correctif 15),
+  `trace-frame-fault` (`c14315a`) et `reset-bus-fault` (`d71dd5f`, les deux
+  moitiés du 4). Branches poussées sur le fork `habib256/Moira`, rebasées
+  sur `c6fbb4ea` le 2026-11-28 (`ctest -LE dasm` 24/24 chacune ; la seconde
+  des deux moitiés du 4 fusionnée demandera un rebase de
+  `BusErrorTests.cpp`) ; textes dans `extern/moira/pr-drafts/`. Deux vérifications chacune : les passer à
   quatre comme la première vague avant de poster. Les branches diffèrent
   des correctifs de la file (tests, documentation de Dirk, bit I/N de la
   trame 68000 pour la trace, ordre des notifications au reset) : à la

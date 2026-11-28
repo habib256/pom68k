@@ -30,7 +30,7 @@ Tests (all in `BusErrorTests.cpp`):
 
 On master these fail 38 of their 68 assertions. With only the try block (without the I/N line), the two 68000 I/N assertions fail. With the change, all pass. If the catch is narrowed to `BusError`, the odd-vector and odd-SSP tests fail.
 
-What was run: the full ctest passes on this commit (26/26), including ExceptionMame, ExceptionUAE, ExceptionUAE020, the SequenceUAE and SequenceMame runs and the three SST runs.
+What was run: `ctest -LE dasm` passes on this commit (24/24), the set the CI runs for a pull request, including ExceptionMame, ExceptionUAE, ExceptionUAE020, the SequenceUAE and SequenceMame runs and the three SST runs.
 
 Not covered:
 - No hardware capture backs either reading for any model.

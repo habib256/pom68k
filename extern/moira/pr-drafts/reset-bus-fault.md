@@ -35,7 +35,7 @@ The test "A bus error during reset halts the CPU" faults each of the six reads o
 
 On master the test fails 120 of its 210 assertions (`CHECK_NOTHROW(cpu.reset())`, `isHalted()`, the delegate order and the debugger check, in all 30 cases); with the change it passes. Each of these mutations makes the test fail: skipping `debugger.reset()` or `didResetCPU()` (30 failures each), or halting and returning from the catch block (60).
 
-What was run: the full ctest passes on this commit (26/26).
+What was run: `ctest -LE dasm` passes on this commit (24/24), the set the CI runs for a pull request.
 
 Not covered:
 - The catch type is not pinned by the test: `catch (...)` would also pass it. I did not add a test that a host exception of another type leaves `reset()`, because that would make an undesirable behaviour part of the contract.

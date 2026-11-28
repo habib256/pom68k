@@ -2,17 +2,21 @@
 
 Texts of pull requests that are prepared but not opened. Each file is named
 after its branch on the fork `habib256/Moira` (one commit on his `master`,
-`bf98107f`). Nothing here is posted without the owner's approval of the
+`c6fbb4ea` since 2026-11-28; first written on `bf98107f`). Nothing here is posted without the owner's approval of the
 exact text.
 
 | Draft | Branch | Commit | Queue patch |
 |---|---|---|---|
-| `6888x-fmove-out-mid-instruction.md` | `6888x-fmove-out-mid-instruction` | `8869492` | 16 |
-| `trace-frame-fault.md` | `trace-frame-fault` | `cf7f5f0` | 4 (trace half) |
-| `reset-bus-fault.md` | `reset-bus-fault` | `4592ccd` | 4 (reset half) |
+| `6888x-fmove-out-mid-instruction.md` | `6888x-fmove-out-mid-instruction` | `988772d` | 15 |
+| `trace-frame-fault.md` | `trace-frame-fault` | `c14315a` | 4 (trace half) |
+| `reset-bus-fault.md` | `reset-bus-fault` | `d71dd5f` | 4 (reset half) |
 
 Each was verified twice (the manuals; reproduction and code) and passes his
-full `ctest` (26/26). Fetch them with
+full `ctest` (26/26) on `bf98107f`; rebased on `c6fbb4ea`, each passes
+`ctest -LE dasm` (24/24, the set his CI runs for a pull request), and the
+assertion counts quoted in the drafts are unchanged there. `trace-frame-fault`
+and `reset-bus-fault` both append to `Tests/Unit/BusErrorTests.cpp`: the
+second one merged needs a rebase that keeps both sets of tests. Fetch them with
 `git fetch https://github.com/habib256/Moira.git <branch>`.
 Delete a draft once its pull request is open and recorded in
 `../patches/queue.tsv`.
