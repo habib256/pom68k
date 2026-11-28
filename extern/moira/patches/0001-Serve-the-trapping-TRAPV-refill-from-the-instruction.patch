@@ -1,0 +1,63 @@
+From d21f7805f07207e3985026f350b7dddf91c9c898 Mon Sep 17 00:00:00 2001
+From: VERHILLE Arnaud <gist974@gmail.com>
+Date: Tue, 24 Nov 2026 13:52:56 +0400
+Subject: [PATCH 01/18] Serve the trapping TRAPV refill from the instruction
+ cache
+
+On the 68020 core, a trapping TRAPV reads the program word at PC + 2 and
+discards it, like MOVE to SR/CCR and an expired DBcc. With an emulated
+instruction cache, that read now goes through readStatusRefill() as well,
+so a cached word costs no bus access.
+
+In the cache case, MC68020UM 8.2.17 gives TRAPV (Trap) 25(1/0/5) and
+MC68030UM 11.6.17 gives 22(1/0/5) for the I-cache case: no prefetch
+(instruction access).
+
+The discarded read of TRAPV is Moira's model, not a statement of the
+manuals: both tables give a trapping TRAPV the prefetches of TRAP #n,
+which reads no such word. Only the absence of an instruction access in
+the cache case is cited for it.
+
+Without MOIRA_EMULATE_ICACHE the read stays a bus access, as before. With
+an emulated cache that CACR has disabled, the word now comes through
+readInstr(): it costs no bus access when the one-longword latch holds it;
+a word that is fetched is charged as an instruction fetch, and a bus
+error on it takes the instruction fetch path. The MOVE to SR/CCR and
+expired DBcc refills have the same property.
+
+The expired DBcc half of this change went upstream as PR #52 (c6fbb4ea),
+which reads the discarded word after the cycles have been counted.
+---
+ Moira/MoiraDataflow.h | 2 +-
+ Moira/MoiraExec_cpp.h | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/Moira/MoiraDataflow.h b/Moira/MoiraDataflow.h
+index 230fabc..00bbb07 100644
+--- a/Moira/MoiraDataflow.h
++++ b/Moira/MoiraDataflow.h
+@@ -114,7 +114,7 @@ template <Core C, Size S, Flags F = 0> u32 readDataCache(u32 addr);
+ template <Core C, Flags F = 0> u16 readInstr(u32 addr);
+ 
+ 
+-// Reads the instruction word discarded by MOVE to SR or CCR, or by an expired DBcc.
++// Reads the instruction word discarded by MOVE to SR or CCR, by an expired DBcc or by a trapping TRAPV.
+ template <Core C> void readStatusRefill();
+ 
+ // Writes an operand to memory (without or with address error checking)
+diff --git a/Moira/MoiraExec_cpp.h b/Moira/MoiraExec_cpp.h
+index b9e404c..7f4ab16 100644
+--- a/Moira/MoiraExec_cpp.h
++++ b/Moira/MoiraExec_cpp.h
+@@ -5520,7 +5520,7 @@ Moira::execTrapv(u16 opcode)
+ 
+         } else {
+ 
+-            (void)read<C, AddrSpace::PROG, Word>(reg.pc + 2);
++            readStatusRefill<C>();
+             SYNC(2);
+         }
+ 
+-- 
+2.53.0
+

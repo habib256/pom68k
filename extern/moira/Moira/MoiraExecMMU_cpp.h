@@ -233,7 +233,7 @@ Moira::translateAcross(u32 addr, u32 phys, u32 &next)
         //     translate() sets it (the original size). MC68030UM Figure 8-9
         //     ("Size Code for Data Cycle") can also be read as the remaining
         //     size of the faulted cycle (1, 2 or 3 bytes), the reading of
-        //     queue patch 11. Settled by: a 68030 long word access crossing
+        //     queue patch 10. Settled by: a 68030 long word access crossing
         //     into an invalid page.
         if (cpuModel >= CPUModel::M68EC040) {
 

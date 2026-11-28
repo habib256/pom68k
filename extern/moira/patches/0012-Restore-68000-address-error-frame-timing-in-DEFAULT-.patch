@@ -1,7 +1,7 @@
-From 2504405129469481e5072421a907a449c0c364b1 Mon Sep 17 00:00:00 2001
+From 8d3c7a91a82c86f2eace441dcb5c2c80195deeac Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Tue, 24 Nov 2026 07:53:08 +0400
-Subject: [PATCH 13/20] Restore 68000 address error frame timing in DEFAULT
+Subject: [PATCH 12/18] Restore 68000 address error frame timing in DEFAULT
  mode
 
 In the default configuration, the idle before the group-0 frame of a 68000
@@ -49,5 +49,5 @@ index ffac228..f66c973 100644
  
      } else if constexpr (C == Core::C68010) {
 -- 
-2.54.0 (Apple Git-157)
+2.53.0
 

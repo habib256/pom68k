@@ -1,7 +1,7 @@
-From 427e9d74d5bd57267afb876f260cf6a9a5f5adea Mon Sep 17 00:00:00 2001
+From e10dbaa815fd9e8985ad8a6e643d4ffc73647d6d Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Thu, 26 Nov 2026 07:46:20 +0400
-Subject: [PATCH 19/20] MMU: a misaligned access that crosses a page translates
+Subject: [PATCH 17/18] MMU: a misaligned access that crosses a page translates
  its second page
 
 readBus() and writeBus() translated the first byte of an access only and
@@ -65,7 +65,7 @@ index 462045c..caf0b52 100644
  private:
      
 diff --git a/Moira/MoiraDataflow.h b/Moira/MoiraDataflow.h
-index 4806848..738d9b8 100644
+index fb60ca3..117860f 100644
 --- a/Moira/MoiraDataflow.h
 +++ b/Moira/MoiraDataflow.h
 @@ -147,6 +147,11 @@ template <Core C, Flags F = 0> void write2x8(u32 addr, u32 val);
@@ -197,7 +197,7 @@ index 2cf66f1..f5991c8 100644
  
          if constexpr (F & POLL) POLL_IPL;
 diff --git a/Moira/MoiraExecMMU_cpp.h b/Moira/MoiraExecMMU_cpp.h
-index 1693fed..eea4872 100644
+index 1693fed..862f65c 100644
 --- a/Moira/MoiraExecMMU_cpp.h
 +++ b/Moira/MoiraExecMMU_cpp.h
 @@ -198,6 +198,54 @@ Moira::translate(u32 addr, u8 fc, bool *ci)
@@ -239,7 +239,7 @@ index 1693fed..eea4872 100644
 +        //     translate() sets it (the original size). MC68030UM Figure 8-9
 +        //     ("Size Code for Data Cycle") can also be read as the remaining
 +        //     size of the faulted cycle (1, 2 or 3 bytes), the reading of
-+        //     queue patch 11. Settled by: a 68030 long word access crossing
++        //     queue patch 10. Settled by: a 68030 long word access crossing
 +        //     into an invalid page.
 +        if (cpuModel >= CPUModel::M68EC040) {
 +
@@ -256,5 +256,5 @@ index 1693fed..eea4872 100644
  // Instruction handlers
  //
 -- 
-2.54.0 (Apple Git-157)
+2.53.0
 

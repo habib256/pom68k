@@ -216,20 +216,17 @@ MMU030::translate(u32 addr, u8 fc, bool write, bool *ci)
     if (!line) {
 
         MmuContext context;
-        u32 physAddr = 0, status;
+        u32 physAddr = 0, status = 0;
 
         // A bus error during the table search sets the B bit of the entry, and
-        // the access takes the exception on its retry.
-        // [B] MC68030UM § 9.4 — B "is set for an entry if a bus error, an
-        //     invalid descriptor, a supervisor violation, or a limit violation
-        //     is encountered during the table search"; § 8.1.2.
+        // the access takes the bus error when it is retried (MC68030UM 9.2.1,
+        // 9.4). A frame supplied by the host is passed on.
         try {
             physAddr = walk(addr, fc, write, context);
             status = context.status();
         } catch (const BusError &e) {
-            if (e.custom) throw;    // a frame supplied by the host is passed on
+            if (e.custom) throw;
             status = MMUSR_BUS_ERROR | MMUSR_INVALID;
-            context.ci = false;
         }
         line = atcInsert(addr, fc, physAddr, status, context.ci);
     }

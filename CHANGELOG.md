@@ -629,6 +629,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-11-28 — Dirk merges #50-#52; #53 rebased at his request; the queue rebased onto c6fbb4ea, 20 patches to 18](#2026-11-28-rebase-c6fbb4ea)
 - [2026-11-27 (second) — A fault in TAS, CAS or CAS2 reports RM, and RTE continues behind an emulated one: queue patch 20](#2026-11-27-locked-rmw-rm)
 - [2026-11-27 — Seven pull-request branches prepared for Dirk, each verified twice; the "latch refill defect" is documented behaviour](#2026-11-27-dirk-pr-branches)
 - [2026-11-26 (ninth) — The 19-patch queue triaged for Dirk: no patch goes out as written; nine messages corrected, four defects fixed (patches 4, 7, 16, 18), one finding refuted (19)](#2026-11-26-queue-triage)
@@ -1471,6 +1472,48 @@ Newest first.
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
 
 ---
+
+<a id="2026-11-28-rebase-c6fbb4ea"></a>
+## 2026-11-28 — Dirk merges #50-#52; #53 rebased at his request; the queue rebased onto c6fbb4ea, 20 patches to 18
+
+**Upstream.** Dirk merged #50 `35f46bfe` (a bus error during a table search
+is an ATC fault on the retried access), #51 `ace3ef4a` (the 68020 long bus
+fault frame carries the data output buffer) and #52 `c6fbb4ea` (the expired
+DBcc refill from the instruction cache), and wrote on #53: "That one caused
+merge conflicts after I merged in others." Nothing else changed in his
+`master`.
+
+**#53 rebased.** Built locally from the API tarballs of `c6fbb4ea` (a `git
+fetch` of the repository timed out twice from this host; the extracted
+`Moira/` hashes to the same tree as GitHub's). The only conflict was the
+test CPU of `Tests/Unit/MmuExecTests.cpp`, where #50 and #53 each added a
+fault injection: it keeps both, `berrAddr` (descriptor reads, optionally
+with a host frame) and `faultAddr` (any read or write at that physical
+address). No `completeBusError()` call was added by #50 or #52. Since #50
+a bus error during a table search ends in an ATC fault whose frame
+`completeBusError()` leaves untouched, so the commit message and the
+description no longer present that case as a side effect of #53; its
+"Table search" subcase now passes on `master` too. Dirk's PR test set
+(Release build, `ctest -LE dasm`): 24/24; with the new tests on `master`'s
+code, `unit` fails 12 of 5 962 assertions, exactly the ones #53 fixes. The
+owner approved the texts; the branch was force-updated to `8a8425de`
+through the Git data API (only the six files differ from `c6fbb4ea`), the
+description edited and a comment posted (`gh pr edit` failed on GitHub's
+Projects-classic deprecation error; the REST API did it).
+
+**The queue rebased** from `bf98107f` + 20 to `c6fbb4ea` + 18, by replaying
+each patch on the new base. Patch 10 became empty (#51 identical). Patch 18
+conflicted with #50 and was dropped: its remaining differences have no
+effect (`status = 0` in the 68040 catch — `MMU040::walk()` writes `status`
+only after its last descriptor access; `context.ci = false` in the 68030
+catch — the `ci` of an invalid entry is never used). Patch 1 conflicted
+with #52 and keeps its trapping TRAPV half; upstream reads the expired DBcc
+word after `CYCLES_68020(10)` where the patch read it before — the only
+change of emulated behaviour in the rebase, a timing order the machine tier
+judges. Renumbering: 11-17 became 10-16, 19-20 became 17-18; the comment
+of patch 17 that names patch 11 now names 10. References updated in
+`queue.tsv`, `POM68K_VENDOR.md`, `docs/MOIRA_CONVERGENCE.md`, `TODO.md`
+and four test or source comments.
 
 <a id="2026-11-27-locked-rmw-rm"></a>
 ## 2026-11-27 (second) — A fault in TAS, CAS or CAS2 reports RM, and RTE continues behind an emulated one: queue patch 20

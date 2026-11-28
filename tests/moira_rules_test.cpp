@@ -1046,7 +1046,7 @@ void tableSearchBusError040()
 // A board may answer /BERR with a frame of its own (BusError::custom), which
 // upstream promises to stack as supplied ("Moira never modifies a frame that
 // has been supplied this way", docs/HowToEmulateBusErrors.md). The table
-// search of queue patch 18 turns a plain /BERR on a descriptor into an ATC
+// search of upstream PR #50 turns a plain /BERR on a descriptor into an ATC
 // fault; a supplied frame must pass through it. The control is the same frame
 // thrown on the operand itself: both must stack the same fault address and
 // SSW, the board's.
@@ -1272,7 +1272,7 @@ void misalignedAccessAcrossPages()
 // Siblings of misalignedAccessAcrossPages: what must not change.
 // (a) A misaligned long word inside one page reads and writes the same bytes
 //     and walks the tables exactly as an aligned access to the same page
-//     does: no lookup of the next page (queue patch 19 only translates an
+//     does: no lookup of the next page (queue patch 17 only translates an
 //     access that runs past a 256-byte boundary).
 // (b) A crossing into a page that follows the first one physically keeps
 //     the old bus path: two word cycles at phys and phys + 2.
