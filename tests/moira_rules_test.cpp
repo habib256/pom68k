@@ -1272,7 +1272,7 @@ void misalignedAccessAcrossPages()
 // Siblings of misalignedAccessAcrossPages: what must not change.
 // (a) A misaligned long word inside one page reads and writes the same bytes
 //     and walks the tables exactly as an aligned access to the same page
-//     does: no lookup of the next page (queue patch 17 only translates an
+//     does: no lookup of the next page (queue patch 16 only translates an
 //     access that runs past a 256-byte boundary).
 // (b) A crossing into a page that follows the first one physically keeps
 //     the old bus path: two word cycles at phys and phys + 2.

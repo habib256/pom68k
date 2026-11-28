@@ -1,7 +1,7 @@
-From 0d42efdde12a1eaddf3fa6332efb383b59810733 Mon Sep 17 00:00:00 2001
+From 538759a4f6762d9b63f391f940689c7ac000014f Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Tue, 24 Nov 2026 16:10:16 +0400
-Subject: [PATCH 14/18] 68020 core: the discarded refill is an instruction
+Subject: [PATCH 13/17] 68020 core: the discarded refill is an instruction
  fetch without a cache too
 
 readStatusRefill() sent the discarded program word through readInstr() only
@@ -34,10 +34,10 @@ says the 68040 does not size its bus dynamically: a host that models a
  1 file changed, 2 insertions(+), 4 deletions(-)
 
 diff --git a/Moira/MoiraDataflow_cpp.h b/Moira/MoiraDataflow_cpp.h
-index dd92749..2cf66f1 100644
+index 99a4a6f..92535b2 100644
 --- a/Moira/MoiraDataflow_cpp.h
 +++ b/Moira/MoiraDataflow_cpp.h
-@@ -870,10 +870,8 @@ Moira::readStatusRefill()
+@@ -868,10 +868,8 @@ Moira::readStatusRefill()
  {
      u32 addr = C == Core::C68000 ? reg.pc : reg.pc + 2;
      if constexpr (C == Core::C68020) {

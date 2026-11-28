@@ -1,7 +1,7 @@
-From b71a84defbe3af29238916201162f4df01cd5b37 Mon Sep 17 00:00:00 2001
+From c12a37be2173e663ffa57f5b7752dad57230e82c Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Tue, 24 Nov 2026 01:19:00 +0400
-Subject: [PATCH 09/18] Completed cycles: the second word of a split long word
+Subject: [PATCH 09/17] Completed cycles: the second word of a split long word
 
 A long word access on a narrow port is two word cycles. When the second one
 faults and the handler completes it (DF cleared), the data input buffer holds
@@ -15,19 +15,19 @@ rerun write writes the first word only.
  1 file changed, 33 insertions(+), 6 deletions(-)
 
 diff --git a/Moira/MoiraDataflow_cpp.h b/Moira/MoiraDataflow_cpp.h
-index d112a28..ac6b9e6 100644
+index 92dd84a..897eefb 100644
 --- a/Moira/MoiraDataflow_cpp.h
 +++ b/Moira/MoiraDataflow_cpp.h
 @@ -783,9 +783,23 @@ try
  
      // A read that a bus error handler has completed is served from its frame
      if constexpr (C == Core::C68020) {
--        if (completed.armed && !completed.write && completed.addr == addr && completed.pc == reg.pc0) {
+-        if (completed.armed && !completed.write && completed.addr == logical && completed.pc == reg.pc0) {
 -            completed.armed = false;
 -            return CLIP<S>(completed.data);
 +        if (completed.armed && !completed.write && completed.pc == reg.pc0) {
 +
-+            if (completed.addr == addr) {
++            if (completed.addr == logical) {
 +                completed.armed = false;
 +                return CLIP<S>(completed.data);
 +            }
@@ -36,9 +36,9 @@ index d112a28..ac6b9e6 100644
 +            // it right-justified in the data input buffer (MC68030UM 8.2.2) and
 +            // the rerun reads the first word from the bus again
 +            if constexpr (S == Long) {
-+                if (completed.addr == ((addr + 2) & addrMask<C>())) {
++                if (completed.addr == ((logical + 2) & addrMask<C>())) {
 +                    completed.armed = false;
-+                    u32 hi = readBus<C, Word, F>(addr);
++                    u32 hi = readBus<C, Word, F>(logical);
 +                    return hi << 16 | (completed.data & 0xFFFF);
 +                }
 +            }
@@ -49,12 +49,12 @@ index d112a28..ac6b9e6 100644
  
      // A write that a bus error handler has completed is not repeated
      if constexpr (C == Core::C68020) {
--        if (completed.armed && completed.write && completed.addr == addr && completed.pc == reg.pc0) {
+-        if (completed.armed && completed.write && completed.addr == logical && completed.pc == reg.pc0) {
 -            completed.armed = false;
 -            return;
 +        if (completed.armed && completed.write && completed.pc == reg.pc0) {
 +
-+            if (completed.addr == addr) {
++            if (completed.addr == logical) {
 +                completed.armed = false;
 +                return;
 +            }
@@ -62,9 +62,9 @@ index d112a28..ac6b9e6 100644
 +            // The second word of a long word write failed and the handler wrote
 +            // it: the rerun writes the first word only
 +            if constexpr (S == Long) {
-+                if (completed.addr == ((addr + 2) & addrMask<C>())) {
++                if (completed.addr == ((logical + 2) & addrMask<C>())) {
 +                    completed.armed = false;
-+                    writeBus<C, Word, F>(addr, val >> 16, ci);
++                    writeBus<C, Word, F>(logical, val >> 16, ci);
 +                    return;
 +                }
 +            }

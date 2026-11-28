@@ -827,16 +827,16 @@ Moira::read(u32 addr)
 }
 
 template <Core C, Size S, Flags F> u32
-Moira::readBus(u32 addr)
+Moira::readBus(u32 logical)
 try
 {
-    if constexpr (MOIRA_REPORT_BUS_ACCESS) willAccessBus(addr, S, false);
+    if constexpr (MOIRA_REPORT_BUS_ACCESS) willAccessBus(logical, S, false);
 
     // A read that a bus error handler has completed is served from its frame
     if constexpr (C == Core::C68020) {
         if (completed.armed && !completed.write && completed.pc == reg.pc0) {
 
-            if (completed.addr == addr) {
+            if (completed.addr == logical) {
                 completed.armed = false;
                 return CLIP<S>(completed.data);
             }
@@ -845,9 +845,9 @@ try
             // it right-justified in the data input buffer (MC68030UM 8.2.2) and
             // the rerun reads the first word from the bus again
             if constexpr (S == Long) {
-                if (completed.addr == ((addr + 2) & addrMask<C>())) {
+                if (completed.addr == ((logical + 2) & addrMask<C>())) {
                     completed.armed = false;
-                    u32 hi = readBus<C, Word, F>(addr);
+                    u32 hi = readBus<C, Word, F>(logical);
                     return hi << 16 | (completed.data & 0xFFFF);
                 }
             }
@@ -856,39 +856,37 @@ try
 
     u32 result;
 
-    // Derive the physical address. On a 68040, addr keeps the logical address
-    // for the handler below: it is the fault address (see completeBusError).
-    u32 phys = translate<C, false, S>(addr, getFC());
+    // Derive the physical address
+    u32 addr = translate<C, false, S>(logical, getFC());
 
     // A misaligned access may cross into a page that is mapped elsewhere.
     // Pages are aligned and at least 256 bytes long, so only an access that
     // runs past a 256-byte boundary can cross one (see translateAcross).
     u32 next = 0, n = 0;
     if constexpr (C == Core::C68020 && S != Byte) {
-        if ((addr & 0xFF) + S > 0x100 && mmu.isEnabled() &&
-            translateAcross<C, false, S>(addr, phys, next)) n = 4 - (addr & 3);
+        if ((logical & 0xFF) + S > 0x100 && mmu.isEnabled() &&
+            translateAcross<C, false, S>(logical, addr, next)) n = 4 - (logical & 3);
     }
-    if (cpuModel < CPUModel::M68EC040) addr = phys;
 
     // Check if a watchpoint has been reached
-    if ((flags & State::CHECK_WP) && debugger.watchpointMatches(phys, S)) {
-        didReachWatchpoint(phys, S, false, false);
+    if ((flags & State::CHECK_WP) && debugger.watchpointMatches(addr, S)) {
+        didReachWatchpoint(addr, S, false, false);
     }
 
     if constexpr (C == Core::C68020 && S != Byte) {
-        if (n) return readAcross<C, S, F>(phys, next, n);
+        if (n) return readAcross<C, S, F>(addr, next, n);
     }
 
     if constexpr (S == Byte) {
 
         if constexpr (F & POLL) POLL_IPL;
-        result = read8(phys & addrMask<C>());
+        result = read8(addr & addrMask<C>());
         SYNC(2);
     }
 
     if constexpr (S == Word) {
 
-        auto a = phys & addrMask<C>();
+        auto a = addr & addrMask<C>();
 
         // An 8 bit port needs a second bus cycle to deliver a word
         if constexpr (C >= Core::C68020) {
@@ -907,15 +905,15 @@ try
 
         if constexpr (C >= Core::C68020) {
 
-            if ((phys & 3) == 0) {
-                result = readLongSplit<C,F>(phys & addrMask<C>());
+            if ((addr & 3) == 0) {
+                result = readLongSplit<C,F>(addr & addrMask<C>());
             } else {
-                result = read2x16<C,F>(phys & addrMask<C>(), (phys + 2) & addrMask<C>());
+                result = read2x16<C,F>(addr & addrMask<C>(), (addr + 2) & addrMask<C>());
             }
 
         } else {
 
-            result = read2x16<C,F>(phys & addrMask<C>(), (phys + 2) & addrMask<C>());
+            result = read2x16<C,F>(addr & addrMask<C>(), (addr + 2) & addrMask<C>());
         }
     }
 
@@ -924,7 +922,7 @@ try
 catch (BusError &e)
 {
     // Tell the fault handler whether the access was a read or a write (68030 and UAE bus error frames)
-    if constexpr (C == Core::C68020) { e.stackFrame.write = false; completeBusError<S, false>(e, addr); }
+    if constexpr (C == Core::C68020) { e.stackFrame.write = false; completeBusError<S, false>(e, logical); }
     throw;
 }
 
@@ -1067,16 +1065,16 @@ Moira::write(u32 addr, u32 val)
 }
 
 template <Core C, Size S, Flags F> void
-Moira::writeBus(u32 addr, u32 val, bool *ci)
+Moira::writeBus(u32 logical, u32 val, bool *ci)
 try
 {
-    if constexpr (MOIRA_REPORT_BUS_ACCESS) willAccessBus(addr, S, true);
+    if constexpr (MOIRA_REPORT_BUS_ACCESS) willAccessBus(logical, S, true);
 
     // A write that a bus error handler has completed is not repeated
     if constexpr (C == Core::C68020) {
         if (completed.armed && completed.write && completed.pc == reg.pc0) {
 
-            if (completed.addr == addr) {
+            if (completed.addr == logical) {
                 completed.armed = false;
                 return;
             }
@@ -1084,49 +1082,47 @@ try
             // The second word of a long word write failed and the handler wrote
             // it: the rerun writes the first word only
             if constexpr (S == Long) {
-                if (completed.addr == ((addr + 2) & addrMask<C>())) {
+                if (completed.addr == ((logical + 2) & addrMask<C>())) {
                     completed.armed = false;
-                    writeBus<C, Word, F>(addr, val >> 16, ci);
+                    writeBus<C, Word, F>(logical, val >> 16, ci);
                     return;
                 }
             }
         }
     }
 
-    // Derive the physical address. On a 68040, addr keeps the logical address
-    // for the handler below: it is the fault address (see completeBusError).
-    u32 phys = translate<C, true, S>(addr, getFC(), ci);
+    // Derive the physical address
+    u32 addr = translate<C, true, S>(logical, getFC(), ci);
 
     // A misaligned access may cross into a page that is mapped elsewhere.
     // Pages are aligned and at least 256 bytes long, so only an access that
     // runs past a 256-byte boundary can cross one (see translateAcross).
     u32 next = 0, n = 0;
     if constexpr (C == Core::C68020 && S != Byte) {
-        if ((addr & 0xFF) + S > 0x100 && mmu.isEnabled() &&
-            translateAcross<C, true, S>(addr, phys, next)) n = 4 - (addr & 3);
+        if ((logical & 0xFF) + S > 0x100 && mmu.isEnabled() &&
+            translateAcross<C, true, S>(logical, addr, next)) n = 4 - (logical & 3);
     }
-    if (cpuModel < CPUModel::M68EC040) addr = phys;
 
     // Check if a watchpoint has been reached
-    if ((flags & State::CHECK_WP) && debugger.watchpointMatches(phys, S)) {
-        didReachWatchpoint(phys, S, true, false);
+    if ((flags & State::CHECK_WP) && debugger.watchpointMatches(addr, S)) {
+        didReachWatchpoint(addr, S, true, false);
     }
 
     if constexpr (C == Core::C68020 && S != Byte) {
-        if (n) { writeAcross<C, S, F>(phys, next, n, val); return; }
+        if (n) { writeAcross<C, S, F>(addr, next, n, val); return; }
     }
 
     if constexpr (S == Byte) {
 
         if constexpr (F & POLL) POLL_IPL;
         if constexpr (F & COMMIT_IRD) commitIrd<C>();
-        write8(phys & addrMask<C>(), (u8)val);
+        write8(addr & addrMask<C>(), (u8)val);
         SYNC(2);
     }
 
     if constexpr (S == Word) {
 
-        auto a = phys & addrMask<C>();
+        auto a = addr & addrMask<C>();
 
         // An 8 bit port needs a second bus cycle to accept a word
         if constexpr (C >= Core::C68020) {
@@ -1147,16 +1143,16 @@ try
 
         if constexpr (C >= Core::C68020) {
 
-            if ((phys & 3) == 0) {
-                writeLongSplit<C,F>(phys & addrMask<C>(), val);
+            if ((addr & 3) == 0) {
+                writeLongSplit<C,F>(addr & addrMask<C>(), val);
             } else {
-                write2x16<C,F>(phys & addrMask<C>(), (phys + 2) & addrMask<C>(),
+                write2x16<C,F>(addr & addrMask<C>(), (addr + 2) & addrMask<C>(),
                                   READ<Word, 1>(val), READ<Word>(val));
             }
 
         } else {
 
-            write2x16<C,F>(phys & addrMask<C>(), (phys + 2) & addrMask<C>(),
+            write2x16<C,F>(addr & addrMask<C>(), (addr + 2) & addrMask<C>(),
                               READ<Word, 1>(val), READ<Word>(val));
         }
     }
@@ -1164,7 +1160,7 @@ try
 catch (BusError &e)
 {
     // Tell the fault handler whether the access was a read or a write and what data it carried
-    if constexpr (C == Core::C68020) { e.stackFrame.write = true; e.stackFrame.data = val; completeBusError<S, true>(e, addr); }
+    if constexpr (C == Core::C68020) { e.stackFrame.write = true; e.stackFrame.data = val; completeBusError<S, true>(e, logical); }
     throw;
 }
 
@@ -1312,10 +1308,12 @@ Moira::misaligned(u32 addr)
 template <Size S, bool W> void
 Moira::completeBusError(BusError &e, u32 addr, bool instructionFetch)
 {
-    /* A host that throws BusError(addr) only provides the fault address. The
-     * 68020 and later processors report the cause of the fault in the special status
-     * word, which is built here like for a fault detected by the MMU. Faults
-     * detected by the MMU and frames supplied by the host are left untouched.
+    /* A host that throws BusError(addr) only provides the address of the failed
+     * bus cycle. The 68020 and later processors report the cause of the fault in
+     * the special status word, which is built here like for a fault detected by
+     * the MMU. The 68040 stacks the logical address of the access as the fault
+     * address. Faults detected by the MMU and frames supplied by the host are
+     * left untouched.
      */
     if (e.complete || cpuModel < CPUModel::M68EC020) return;
 
@@ -1329,18 +1327,10 @@ Moira::completeBusError(BusError &e, u32 addr, bool instructionFetch)
         e.stackFrame.ssw = size | (fc & 7);
         if (!W) e.stackFrame.ssw |= SSW040::RW;
 
-        // The fault address is the logical address of the first byte of the
-        // access, whichever of its bus transfers failed; WB3A takes it too, so
-        // that a handler completing the write-back writes the whole operand
-        // there. readBus() and writeBus() pass the logical address.
-        // [B] MC68040UM § 8.4.6.4 — "The FA is a physical address only for
-        //     cache pushes and a logical address for all other cases"; § 8.4.6.7
-        //     p. 8-29: a read access error and a normal write physical bus
-        //     error stack "the logical address of the fault".
-        // [D] WinUAE cpummu.c mmu_hardware_bus_error() @ Hatari e77819f7 —
-        //     differs: it stacks the address its memory bank reports, the
-        //     physical one. The manual overrules it.
-        e.stackFrame.addr = addr & addrMask<Core::C68020>();
+        // "The fault address (FA) is the initial address for the access that
+        // faulted." It is a logical address, and the address of the first byte
+        // whichever of the bus cycles has failed (MC68040UM 8.4.6.4)
+        e.stackFrame.addr = addr;
 
     } else {
 
@@ -1353,7 +1343,12 @@ Moira::completeBusError(BusError &e, u32 addr, bool instructionFetch)
         // (MC68030UM 8.2.2; a 3-byte operand only exists as the rest of a split
         // access). The 68040, in contrast, reports the original access size
         // (MC68040UM 8.4.6.2).
-        bool rest = S == Long && e.stackFrame.addr == ((addr + 2) & addrMask<Core::C68020>());
+        //
+        // The host signals the address of the failed bus cycle, which lies within
+        // the access. addr is logical; a translation keeps the low eight bits (the
+        // 68030 pages are 256 bytes or more), so the second word is the cycle two
+        // bytes beyond the start modulo 4.
+        bool rest = S == Long && ((e.stackFrame.addr - addr) & 3) == 2;
         u16 size = S == Byte ? SSW030::SIZ_B : (S == Word || rest) ? SSW030::SIZ_W : SSW030::SIZ_L;
         bool prog = cpuModel < CPUModel::M68EC030 ? instructionFetch : (fc & 3) == 2;
 

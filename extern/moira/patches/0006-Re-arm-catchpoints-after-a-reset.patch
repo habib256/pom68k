@@ -1,7 +1,7 @@
-From 2bffbcdacb6723e33e935530ab7ef9b5e57630c9 Mon Sep 17 00:00:00 2001
+From fda872b2c0d63c4ed7bb74fb8dab6b1b50321300 Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Tue, 24 Nov 2026 00:48:37 +0400
-Subject: [PATCH 06/18] Re-arm catchpoints after a reset
+Subject: [PATCH 06/17] Re-arm catchpoints after a reset
 
 reset() clears the state flags and Debugger::reset() sets CHECK_BP and
 CHECK_WP again for the guards that exist, but not CHECK_CP.

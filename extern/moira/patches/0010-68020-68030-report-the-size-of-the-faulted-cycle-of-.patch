@@ -1,7 +1,7 @@
-From 1811c358f0890ad0cfbfb76ca47d57454c76765b Mon Sep 17 00:00:00 2001
+From a8281e4ccd9e546496ddeb89a713530ce07aecb1 Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Tue, 24 Nov 2026 01:21:44 +0400
-Subject: [PATCH 10/18] 68020/68030: report the size of the faulted cycle of a
+Subject: [PATCH 10/17] 68020/68030: report the size of the faulted cycle of a
  split long word
 
 When the second word of a long word access faults, the special status word
@@ -16,75 +16,37 @@ access; and the 68040 manual says explicitly that its own SIZE field is the
 original access size (MC68040UM 8.4.6.2), which reads as a deliberate
 difference. A handler that completes the second word must be told it is a
 word. Settled for good by a 68030 on a 16-bit port.
+
+Since upstream pull request #53, completeBusError() receives the logical
+address of the access. The host signals the address of the failed bus
+cycle, which lies within the access, and a translation keeps the low eight bits (68030 pages
+are 256 bytes or more): the second word is the cycle two bytes past the
+start, modulo 4. For a long word that crosses into another page, this
+also classifies a fault on the second page's word as the second word.
 ---
  Moira/MoiraDataflow.h     |  3 ++-
- Moira/MoiraDataflow_cpp.h | 20 ++++++++++++++------
- 2 files changed, 16 insertions(+), 7 deletions(-)
+ Moira/MoiraDataflow_cpp.h | 15 ++++++++++++++-
+ 2 files changed, 16 insertions(+), 2 deletions(-)
 
 diff --git a/Moira/MoiraDataflow.h b/Moira/MoiraDataflow.h
-index 00bbb07..fb60ca3 100644
+index 41557bf..2969a7e 100644
 --- a/Moira/MoiraDataflow.h
 +++ b/Moira/MoiraDataflow.h
 @@ -173,7 +173,8 @@ template <Flags F = 0> StackFrame makeFrame(u32 addr, u32 pc);
  template <Flags F = 0> StackFrame makeFrame(u32 addr);
  
- // Adds the special status word to a bus error signaled by the host (68020 and later)
--template <Size S, bool W> void completeBusError(BusError &e, bool instructionFetch = false);
-+// (addr is the address of the operand, which tells a split long word's cycles apart)
-+template <Size S, bool W> void completeBusError(BusError &e, u32 addr, bool instructionFetch = false);
+ // Adds the special status word to a bus error signaled by the host (68020 and later).
+-// addr is the logical address of the access, the fault address of a 68040.
++// addr is the logical address of the access, the fault address of a 68040; on the
++// 68020 and 68030 it tells the cycles of a split long word apart.
+ template <Size S, bool W> void completeBusError(BusError &e, u32 addr, bool instructionFetch = false);
  
  // Creates an address error that is raised before the bus cycle has started
- template <Core C> AddressError earlyAddressError(const StackFrame &frame);
 diff --git a/Moira/MoiraDataflow_cpp.h b/Moira/MoiraDataflow_cpp.h
-index ac6b9e6..693e591 100644
+index 897eefb..99a4a6f 100644
 --- a/Moira/MoiraDataflow_cpp.h
 +++ b/Moira/MoiraDataflow_cpp.h
-@@ -858,7 +858,7 @@ try
- catch (BusError &e)
- {
-     // Tell the fault handler whether the access was a read or a write (68030 and UAE bus error frames)
--    if constexpr (C == Core::C68020) { e.stackFrame.write = false; completeBusError<S, false>(e); }
-+    if constexpr (C == Core::C68020) { e.stackFrame.write = false; completeBusError<S, false>(e, addr); }
-     throw;
- }
- 
-@@ -916,7 +916,7 @@ Moira::readInstr(u32 addr)
-         } catch (BusError &e) {
- 
-             e.stackFrame.write = false;
--            completeBusError<Word, false>(e, true);
-+            completeBusError<Word, false>(e, addr, true);
-             throw;
-         }
-         // The 020/030 instruction timings already include a cached fetch.
-@@ -1085,7 +1085,7 @@ try
- catch (BusError &e)
- {
-     // Tell the fault handler whether the access was a read or a write and what data it carried
--    if constexpr (C == Core::C68020) { e.stackFrame.write = true; e.stackFrame.data = val; completeBusError<S, true>(e); }
-+    if constexpr (C == Core::C68020) { e.stackFrame.write = true; e.stackFrame.data = val; completeBusError<S, true>(e, addr); }
-     throw;
- }
- 
-@@ -1110,7 +1110,7 @@ Moira::readDataCache(u32 addr)
-     } catch (BusError &e) {
-         // The line fill has failed
-         e.stackFrame.write = false;
--        completeBusError<S, false>(e);
-+        completeBusError<S, false>(e, addr);
-         throw;
-     }
- 
-@@ -1231,7 +1231,7 @@ Moira::misaligned(u32 addr)
- }
- 
- template <Size S, bool W> void
--Moira::completeBusError(BusError &e, bool instructionFetch)
-+Moira::completeBusError(BusError &e, u32 addr, bool instructionFetch)
- {
-     /* A host that throws BusError(addr) only provides the fault address. The
-      * 68020 and later processors report the cause of the fault in the special status
-@@ -1254,7 +1254,15 @@ Moira::completeBusError(BusError &e, bool instructionFetch)
+@@ -1261,7 +1261,20 @@ Moira::completeBusError(BusError &e, u32 addr, bool instructionFetch)
  
          // A 68020 PC-relative operand uses program space but is a data cycle
          // (MC68020UM 6.2.1). Only an instruction fetch marks the pipe.
@@ -96,7 +58,12 @@ index ac6b9e6..693e591 100644
 +        // (MC68030UM 8.2.2; a 3-byte operand only exists as the rest of a split
 +        // access). The 68040, in contrast, reports the original access size
 +        // (MC68040UM 8.4.6.2).
-+        bool rest = S == Long && e.stackFrame.addr == ((addr + 2) & addrMask<Core::C68020>());
++        //
++        // The host signals the address of the failed bus cycle, which lies within
++        // the access. addr is logical; a translation keeps the low eight bits (the
++        // 68030 pages are 256 bytes or more), so the second word is the cycle two
++        // bytes beyond the start modulo 4.
++        bool rest = S == Long && ((e.stackFrame.addr - addr) & 3) == 2;
 +        u16 size = S == Byte ? SSW030::SIZ_B : (S == Word || rest) ? SSW030::SIZ_W : SSW030::SIZ_L;
          bool prog = cpuModel < CPUModel::M68EC030 ? instructionFetch : (fc & 3) == 2;
  

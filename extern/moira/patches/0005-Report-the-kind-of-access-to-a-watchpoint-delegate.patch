@@ -1,7 +1,7 @@
-From c29ac496351072660483206c613c51dccd51c722 Mon Sep 17 00:00:00 2001
+From 7721c6535b857fd030d1a897c11bbe8a248946ab Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Tue, 24 Nov 2026 00:47:16 +0400
-Subject: [PATCH 05/18] Report the kind of access to a watchpoint delegate
+Subject: [PATCH 05/17] Report the kind of access to a watchpoint delegate
 
 didReachWatchpoint(u32) carries the address only, so a debugger cannot tell
 a read from a write or an instruction fetch, nor see the size: a write
@@ -20,7 +20,7 @@ program read, such as the refill of jumpToVector(), reports false.
  2 files changed, 19 insertions(+), 5 deletions(-)
 
 diff --git a/Moira/MoiraDataflow_cpp.h b/Moira/MoiraDataflow_cpp.h
-index a2ff1e5..d112a28 100644
+index 2edc05e..92dd84a 100644
 --- a/Moira/MoiraDataflow_cpp.h
 +++ b/Moira/MoiraDataflow_cpp.h
 @@ -796,7 +796,7 @@ try

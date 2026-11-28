@@ -1,7 +1,7 @@
-From 10caf33ef8d263297b5fcea193498567debaf910 Mon Sep 17 00:00:00 2001
+From 674bfbf16072026d95b5fae078a618088a2972fa Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Mon, 23 Nov 2026 21:31:03 +0400
-Subject: [PATCH 03/18] 68020/68030: do not rerun a data cycle a handler has
+Subject: [PATCH 03/17] 68020/68030: do not rerun a data cycle a handler has
  completed
 
 MC68030UM 8.2.2 lets a bus error handler complete a faulted data cycle in
@@ -58,16 +58,16 @@ index 15dd078..462045c 100644
      //
      // Lookup tables
 diff --git a/Moira/MoiraDataflow_cpp.h b/Moira/MoiraDataflow_cpp.h
-index 09af5fc..a2ff1e5 100644
+index fc5e0c8..2edc05e 100644
 --- a/Moira/MoiraDataflow_cpp.h
 +++ b/Moira/MoiraDataflow_cpp.h
 @@ -781,6 +781,14 @@ try
  {
-     if constexpr (MOIRA_REPORT_BUS_ACCESS) willAccessBus(addr, S, false);
+     if constexpr (MOIRA_REPORT_BUS_ACCESS) willAccessBus(logical, S, false);
  
 +    // A read that a bus error handler has completed is served from its frame
 +    if constexpr (C == Core::C68020) {
-+        if (completed.armed && !completed.write && completed.addr == addr && completed.pc == reg.pc0) {
++        if (completed.armed && !completed.write && completed.addr == logical && completed.pc == reg.pc0) {
 +            completed.armed = false;
 +            return CLIP<S>(completed.data);
 +        }
@@ -78,18 +78,18 @@ index 09af5fc..a2ff1e5 100644
      // Derive the physical address
 @@ -986,6 +994,14 @@ try
  {
-     if constexpr (MOIRA_REPORT_BUS_ACCESS) willAccessBus(addr, S, true);
+     if constexpr (MOIRA_REPORT_BUS_ACCESS) willAccessBus(logical, S, true);
  
 +    // A write that a bus error handler has completed is not repeated
 +    if constexpr (C == Core::C68020) {
-+        if (completed.armed && completed.write && completed.addr == addr && completed.pc == reg.pc0) {
++        if (completed.armed && completed.write && completed.addr == logical && completed.pc == reg.pc0) {
 +            completed.armed = false;
 +            return;
 +        }
 +    }
 +
      // Derive the physical address
-     addr = translate<C, true, S>(addr, getFC(), ci);
+     u32 addr = translate<C, true, S>(logical, getFC(), ci);
  
 diff --git a/Moira/MoiraExceptions_cpp.h b/Moira/MoiraExceptions_cpp.h
 index 482acbe..ffac228 100644
@@ -150,7 +150,7 @@ index 7f4ab16..a12f977 100644
      if (rollback) {
  
 diff --git a/Moira/MoiraTypes.h b/Moira/MoiraTypes.h
-index 1ee1c87..e1750ba 100644
+index 70ae37f..e6dcb05 100644
 --- a/Moira/MoiraTypes.h
 +++ b/Moira/MoiraTypes.h
 @@ -508,6 +508,16 @@ struct Restart {

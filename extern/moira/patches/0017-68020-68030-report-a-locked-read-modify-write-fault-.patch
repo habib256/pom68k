@@ -1,7 +1,7 @@
-From 6943a9a041109834820d7cd71fa9c0bdea454db5 Mon Sep 17 00:00:00 2001
+From 2fbcc5133431d8f7a6f0e379ca7334c937cd9c74 Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Fri, 27 Nov 2026 14:58:33 +0400
-Subject: [PATCH 18/18] 68020/68030: report a locked read-modify-write fault
+Subject: [PATCH 17/17] 68020/68030: report a locked read-modify-write fault
  with RM
 
 MC68020UM 6.2.1 and MC68030UM 8.2.1 define the RM bit of the special status
@@ -33,11 +33,11 @@ again (findings_repro case 6: 14 bus errors where the manual expects one).
  6 files changed, 91 insertions(+), 23 deletions(-)
 
 diff --git a/Moira/MoiraDataflow.h b/Moira/MoiraDataflow.h
-index 117860f..46a1b4a 100644
+index 2066e54..39b3f1f 100644
 --- a/Moira/MoiraDataflow.h
 +++ b/Moira/MoiraDataflow.h
-@@ -181,6 +181,9 @@ template <Flags F = 0> StackFrame makeFrame(u32 addr);
- // (addr is the address of the operand, which tells a split long word's cycles apart)
+@@ -182,6 +182,9 @@ template <Flags F = 0> StackFrame makeFrame(u32 addr);
+ // 68020 and 68030 it tells the cycles of a split long word apart.
  template <Size S, bool W> void completeBusError(BusError &e, u32 addr, bool instructionFetch = false);
  
 +// Marks a bus error in a data cycle of TAS, CAS or CAS2 as part of a read-modify-write operation
@@ -47,10 +47,10 @@ index 117860f..46a1b4a 100644
  template <Core C> AddressError earlyAddressError(const StackFrame &frame);
  
 diff --git a/Moira/MoiraDataflow_cpp.h b/Moira/MoiraDataflow_cpp.h
-index f5991c8..e5b553c 100644
+index d62110c..ddedf1b 100644
 --- a/Moira/MoiraDataflow_cpp.h
 +++ b/Moira/MoiraDataflow_cpp.h
-@@ -1365,6 +1365,29 @@ Moira::completeBusError(BusError &e, u32 addr, bool instructionFetch)
+@@ -1360,6 +1360,29 @@ Moira::completeBusError(BusError &e, u32 addr, bool instructionFetch)
      e.complete = true;
  }
  
@@ -286,7 +286,7 @@ index a12f977..f3258d4 100644
          SYNC(2);
      }
 diff --git a/Moira/MoiraTypes.h b/Moira/MoiraTypes.h
-index e1750ba..5c61a79 100644
+index e6dcb05..bf82de1 100644
 --- a/Moira/MoiraTypes.h
 +++ b/Moira/MoiraTypes.h
 @@ -425,6 +425,7 @@ struct StackFrame

@@ -1,7 +1,7 @@
-From e10dbaa815fd9e8985ad8a6e643d4ffc73647d6d Mon Sep 17 00:00:00 2001
+From 929b2c7f7c09ce9b36f88850eb24f1f3c7ff176b Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Thu, 26 Nov 2026 07:46:20 +0400
-Subject: [PATCH 17/18] MMU: a misaligned access that crosses a page translates
+Subject: [PATCH 16/17] MMU: a misaligned access that crosses a page translates
  its second page
 
 readBus() and writeBus() translated the first byte of an access only and
@@ -65,7 +65,7 @@ index 462045c..caf0b52 100644
  private:
      
 diff --git a/Moira/MoiraDataflow.h b/Moira/MoiraDataflow.h
-index fb60ca3..117860f 100644
+index 2969a7e..2066e54 100644
 --- a/Moira/MoiraDataflow.h
 +++ b/Moira/MoiraDataflow.h
 @@ -147,6 +147,11 @@ template <Core C, Flags F = 0> void write2x8(u32 addr, u32 val);
@@ -81,7 +81,7 @@ index fb60ca3..117860f 100644
  template <Core C, Flags F = 0> u32 readLongSplit(u32 addr);
  template <Core C, Flags F = 0> void writeLongSplit(u32 addr, u32 val);
 diff --git a/Moira/MoiraDataflow_cpp.h b/Moira/MoiraDataflow_cpp.h
-index 2cf66f1..f5991c8 100644
+index 92535b2..d62110c 100644
 --- a/Moira/MoiraDataflow_cpp.h
 +++ b/Moira/MoiraDataflow_cpp.h
 @@ -740,6 +740,57 @@ Moira::writeLongSplit(u32 addr, u32 val)
@@ -142,55 +142,51 @@ index 2cf66f1..f5991c8 100644
  template <Core C, AddrSpace AS, Size S, Flags F> u32
  Moira::read(u32 addr)
  {
-@@ -808,6 +859,15 @@ try
-     // Derive the physical address. On a 68040, addr keeps the logical address
-     // for the handler below: it is the fault address (see completeBusError).
-     u32 phys = translate<C, false, S>(addr, getFC());
-+
+@@ -808,11 +859,24 @@ try
+     // Derive the physical address
+     u32 addr = translate<C, false, S>(logical, getFC());
+ 
 +    // A misaligned access may cross into a page that is mapped elsewhere.
 +    // Pages are aligned and at least 256 bytes long, so only an access that
 +    // runs past a 256-byte boundary can cross one (see translateAcross).
 +    u32 next = 0, n = 0;
 +    if constexpr (C == Core::C68020 && S != Byte) {
-+        if ((addr & 0xFF) + S > 0x100 && mmu.isEnabled() &&
-+            translateAcross<C, false, S>(addr, phys, next)) n = 4 - (addr & 3);
++        if ((logical & 0xFF) + S > 0x100 && mmu.isEnabled() &&
++            translateAcross<C, false, S>(logical, addr, next)) n = 4 - (logical & 3);
 +    }
-     if (cpuModel < CPUModel::M68EC040) addr = phys;
- 
++
      // Check if a watchpoint has been reached
-@@ -815,6 +875,10 @@ try
-         didReachWatchpoint(phys, S, false, false);
+     if ((flags & State::CHECK_WP) && debugger.watchpointMatches(addr, S)) {
+         didReachWatchpoint(addr, S, false, false);
      }
  
 +    if constexpr (C == Core::C68020 && S != Byte) {
-+        if (n) return readAcross<C, S, F>(phys, next, n);
++        if (n) return readAcross<C, S, F>(addr, next, n);
 +    }
 +
      if constexpr (S == Byte) {
  
          if constexpr (F & POLL) POLL_IPL;
-@@ -1032,6 +1096,15 @@ try
-     // Derive the physical address. On a 68040, addr keeps the logical address
-     // for the handler below: it is the fault address (see completeBusError).
-     u32 phys = translate<C, true, S>(addr, getFC(), ci);
-+
+@@ -1030,11 +1094,24 @@ try
+     // Derive the physical address
+     u32 addr = translate<C, true, S>(logical, getFC(), ci);
+ 
 +    // A misaligned access may cross into a page that is mapped elsewhere.
 +    // Pages are aligned and at least 256 bytes long, so only an access that
 +    // runs past a 256-byte boundary can cross one (see translateAcross).
 +    u32 next = 0, n = 0;
 +    if constexpr (C == Core::C68020 && S != Byte) {
-+        if ((addr & 0xFF) + S > 0x100 && mmu.isEnabled() &&
-+            translateAcross<C, true, S>(addr, phys, next)) n = 4 - (addr & 3);
++        if ((logical & 0xFF) + S > 0x100 && mmu.isEnabled() &&
++            translateAcross<C, true, S>(logical, addr, next)) n = 4 - (logical & 3);
 +    }
-     if (cpuModel < CPUModel::M68EC040) addr = phys;
- 
++
      // Check if a watchpoint has been reached
-@@ -1039,6 +1112,10 @@ try
-         didReachWatchpoint(phys, S, true, false);
+     if ((flags & State::CHECK_WP) && debugger.watchpointMatches(addr, S)) {
+         didReachWatchpoint(addr, S, true, false);
      }
  
 +    if constexpr (C == Core::C68020 && S != Byte) {
-+        if (n) { writeAcross<C, S, F>(phys, next, n, val); return; }
++        if (n) { writeAcross<C, S, F>(addr, next, n, val); return; }
 +    }
 +
      if constexpr (S == Byte) {

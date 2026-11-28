@@ -1,7 +1,7 @@
-From 6d54054c556eee7ef697b44906c24c0987423892 Mon Sep 17 00:00:00 2001
+From a464bebf7a014845c21c8b6c7b0c1bd667fb014d Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Mon, 23 Nov 2026 20:44:57 +0400
-Subject: [PATCH 02/18] Cache: let a host save and restore the cache contents
+Subject: [PATCH 02/17] Cache: let a host save and restore the cache contents
 
 An emulator with save states otherwise has to flush the caches on load,
 which changes the timing of a restored machine. visitEntries() hands each

@@ -58,20 +58,20 @@ Tout le reste (jalons produit, vitesse hors CPU, NeoST, dépôt) est après les
 deux phases, hors du chemin principal.
 
 **Reprendre ici (état au 2026-11-28, sur x86-64).**
-`main` = Moira de Dirk `c6fbb4ea` + 18 correctifs. Dirk a fusionné le
-2026-11-28 #50 (ancien correctif 18), #51 (ancien 10) et #52 (moitié DBcc
-du 1) ; #53 (correctif 11) a été rebasée sur `c6fbb4ea` à sa demande et
-attend. Trois autres branches sont prêtes mais sans PR (15, et les deux
-moitiés du 4 ; textes dans `extern/moira/pr-drafts/`). Les branches vivent
-sur le fork GitHub `habib256/Moira`. Dans l'ordre :
+`main` = Moira de Dirk `35d79ce1` + 17 correctifs, tous locaux. Dirk a
+fusionné le 2026-11-28 toute la première vague : #50 (ancien correctif 18),
+#51 (ancien 10), #52 (moitié DBcc du 1) et #53 (ancien 12, rebasée à sa
+demande). Trois branches sont prêtes mais sans PR (14, et les deux moitiés
+du 4), rebasées sur `35d79ce1` ; textes dans `extern/moira/pr-drafts/`.
+Les branches vivent sur le fork GitHub `habib256/Moira`. Dans l'ordre :
 
 1. Fait : le palier machines (`m040|m030|etalon`, 321/321) sur les deux
    hôtes avec 19 correctifs — AArch64 sur l'arbre de `39845810`, x86-64 sur
    `39bc2955` — et sur x86-64 avec le correctif RM (`329fdb1d`, 18 depuis le rebase), plus
    `asset-none`, les 13 gates SST (tous sur leur plancher) et le build
    `-Werror` ; enregistrés dans `STATUS.md`.
-2. **Le palier machines sur la file rebasée** (`c6fbb4ea` + 18), sur les
-   deux hôtes (même recette :
+2. **Le palier machines sur la file rebasée** (`35d79ce1` + 17), sur les
+   deux hôtes, et la mesure de vitesse de `MEASURING.md` (même recette :
    `cmake --build build --parallel 4`, `asset-none`, `moira_queue.py
    check`, `ctest -L 'm040|m030|etalon' -j3`, `status_md.py
    --record-run`). Sur x86-64, 313 gates s'exécutent sur 321 : les 8
@@ -87,7 +87,7 @@ sur le fork GitHub `habib256/Moira`. Dans l'ordre :
    passation `scratchpad/2026-11-25/HANDOVER.md` est la limite FCL [F]
    (§ Phase 1 › Boucle amont, « Mesurer sur un vrai 68030 ») ; les autres
    sont faits (adresse de faute 68040 : correctif 11, PR #53 ; FMOVE vers la
-   mémoire du 6888x : correctif 15 ; banc PTEST : `e8d8bd03`).
+   mémoire du 6888x : correctif 14 ; banc PTEST : `e8d8bd03`).
 
 ---
 
@@ -159,19 +159,15 @@ défaut CPU, dans cet ordre :
   partent un par un selon la boucle ci-dessus. Fusionnées : #42 à #45 le
   2026-11-24, #46 à #49 le 2026-11-25, #50 (`35f46bfe`, erreur de bus
   pendant une recherche de table), #51 (`ace3ef4a`, tampon de sortie de
-  données 68020) et #52 (`c6fbb4ea`, DBcc expiré) le 2026-11-28. La file
-  est rebasée sur `c6fbb4ea` et compte 18 correctifs ; l'état de chacun et
-  sa PR se suivent dans `extern/moira/patches/queue.tsv`.
-- [ ] **#53 ouverte, trois branches à soumettre.** #53 (correctif 11,
-  adresse de faute 68040, branche `68040-fault-address`) : Dirk a demandé
-  un rebase après #50-#52 ; fait le 2026-11-28 sur `c6fbb4ea` (`8a8425de`,
-  `ctest -LE dasm` 24/24, message et description mis à jour) — suivre son
-  retour, puis retirer le correctif 11 de la file à la fusion.
-  **Trois restent à soumettre**, après accord du propriétaire sur le texte
-  exact : `6888x-fmove-out-mid-instruction` (`988772d`, correctif 15),
-  `trace-frame-fault` (`c14315a`) et `reset-bus-fault` (`d71dd5f`, les deux
+  données 68020), #52 (`c6fbb4ea`, DBcc expiré) et #53 (`35d79ce1`, adresse
+  de faute 68040, rebasée à sa demande) le 2026-11-28. La file est rebasée
+  sur `35d79ce1` et compte 17 correctifs, tous locaux ; l'état de chacun se
+  suit dans `extern/moira/patches/queue.tsv`.
+- [ ] **Trois branches à soumettre**, après accord du propriétaire sur le texte
+  exact : `6888x-fmove-out-mid-instruction` (`557ae27`, correctif 14),
+  `trace-frame-fault` (`7f776c6`) et `reset-bus-fault` (`f448640`, les deux
   moitiés du 4). Branches poussées sur le fork `habib256/Moira`, rebasées
-  sur `c6fbb4ea` le 2026-11-28 (`ctest -LE dasm` 24/24 chacune ; la seconde
+  sur `35d79ce1` le 2026-11-28 (`ctest -LE dasm` 24/24 chacune ; la seconde
   des deux moitiés du 4 fusionnée demandera un rebase de
   `BusErrorTests.cpp`) ; textes dans `extern/moira/pr-drafts/`. Deux vérifications chacune : les passer à
   quatre comme la première vague avant de poster. Les branches diffèrent
@@ -218,7 +214,7 @@ défaut CPU, dans cet ordre :
   deux fois (38 lignes de `fault_transparency_test.txt`).
 - [ ] **Bit LK du SSW 68040 pour TAS/CAS/CAS2** (MC68040UM §8.4.6.2 ;
   `SSW040::LK` défini, jamais posé). Le 68020/68030 pose RM depuis le
-  correctif 18 (`CHANGELOG` 2026-11-27 (second)) ; le 68040 attend sa
+  correctif 17 (`CHANGELOG` 2026-11-27 (second)) ; le 68040 attend sa
   propre lecture du §8.4.6 (continuation après RTE comprise).
 - [ ] **Faute de donnée relative au PC (PR #42).** Son commentaire cite
   MC68020UM §6.2.1 pour la faute de donnée relative au PC, ce qui est une
@@ -232,12 +228,12 @@ défaut CPU, dans cet ordre :
   tampon de sortie de données 68020, qui faisait différer `ExceptionUAE020`
   sur `frame.dob`, est tranché : Dirk a fusionné #51 le 2026-11-28.)
 - [ ] **[F] Largeur de port des wrappers 68040 et moitié 68040 du
-  correctif 14.** `Moira040Cpu` répond `DSACK_16` (explicite depuis le
+  correctif 13.** `Moira040Cpu` répond `DSACK_16` (explicite depuis le
   2026-11-26, valeur héritée de Moira), contre MC68040UM §7.2 (p. 7-3 :
   pas de dimensionnement dynamique, mémoire « 32 bits wide ») ; `Cpu020`
   répond 32 bits. `readInstr()` facture 4 cycles Moira par mot
   d'instruction lu sur un port étroit : toute la cadence des machines 68040
-  en dépend, réglée avec `cacheBoost_`. Le correctif 14 a sa preuve [B]
+  en dépend, réglée avec `cacheBoost_`. Le correctif 13 a sa preuve [B]
   pour le 68020/68030 (MC68020UM Table 5-6, §8.2.7, §8.2.15, §8.2.17 ;
   MC68030UM Table 7-6, §11.6.7, §11.6.15 : le mot jeté est un préchargement
   ordinaire) et n'y change rien ; sur 68040 il ne coûte que par ce port 16
@@ -459,7 +455,7 @@ avec le cœur ; les grands corpus sont épinglés dans
   tombe.** Exceptions connues (`oracle/README.md § Rulings taken against a
   manual`) : D30 (trappe de type de donnée immédiate), D44 (CAS2 `Dn:Dn`
   sur 68040), et la sortie anticipée de DIVS sur 68000, tenue par le
-  correctif 15 en mode `DEFAULT`. La renverser demande une preuve de
+  correctif 14 en mode `DEFAULT`. La renverser demande une preuve de
   grade A, ou une divergence déclarée sans perdre de vecteur. L'ASR 68000
   au-delà de la largeur suit le manuel depuis le 2026-11-24 (C et X = le
   signe ; les 3 736 vecteurs du corpus qui disent 0 sont listés dans
@@ -561,7 +557,7 @@ de liste connue ou capture attendue.
   MC68040UM-1993 ne dit rien du bit 5. *Tranche : FBcc `$F2A1` sur un
   vrai 68040.*
 - [ ] **[F] Cadre 68030 d'une faute sur la seconde page d'un accès mal
-  aligné.** Le correctif 17 empile l'adresse logique du premier octet de
+  aligné.** Le correctif 16 empile l'adresse logique du premier octet de
   la seconde page et la taille d'origine (MC68030UM §8.2 muet) ; la Figure
   8-9 (« Size Code for Data Cycle ») peut se lire comme les 1 à 3 octets
   restants du cycle fautif, comme le lit le correctif 10 (SIZ 3 octets =
@@ -576,8 +572,10 @@ de liste connue ou capture attendue.
   aux décalages 1, 2 et 3, et vers une page dont la carte répond /BERR —
   SSW SIZE et SP+$10.*
 - [ ] **[F] Adresse de faute 68030 d'une /BERR après traduction.**
-  `completeBusError()` reçoit encore l'adresse physique sur 68020/68030 (le
-  correctif 11 ne change que le 68040, `CHANGELOG` 2026-11-25 (third)).
+  Sur 68020/68030, la trame garde l'adresse que l'hôte signale, physique
+  après traduction : #53 (fusionnée, `35d79ce1`) ne change que le 68040 ;
+  `completeBusError()` reçoit désormais l'adresse logique, dont le 030 ne
+  se sert que pour reconnaître le second mot (correctif 10).
   MC68030UM-1989 lu (Table 8-7, §8.1.2, §8.2.1-8.2.3, §9, §9.10.3) : aucune
   phrase ne dit logique ou physique ; les gestionnaires de la ROM
   (`PrimaryInit.a`, `SlotMgr.a`) ne comparent que l'octet fort de `DFAddr`
@@ -593,7 +591,7 @@ de liste connue ou capture attendue.
   cadre — cadre IDLE de FSAVE (212 `fpuh`, ligne ci-dessous), Line-F sur
   les bits k inutilisés (14 `fpuraw`), bit U de la page du gestionnaire
   (10), OPERR que l'oracle pose sur un FMOVE.W d'un SNaN (6 `fpu2`,
-  tranché pour le manuel, correctif 16). (2) Le MC68882
+  tranché pour le manuel, correctif 15). (2) Le MC68882
   reprend l'exception après un gestionnaire sans FSAVE (MC68881UM §7.5.4.2,
   Figure 7-34 — documenté, plus [F]) ; le cœur la prend une fois sur les
   deux FPU. Divergence connue et voulue, à implanter seulement si une
@@ -638,7 +636,7 @@ Les lignes de cache attendent la décision sur `cache040_test`.
 - [ ] **[F] OPERR d'un FMOVE d'un SNaN vers B/W/L sur 68040.** MC68040UM
   Table 9-11 (p. 273) ne cite que le NaN non signalant, §9.7.3.2 (p. 274)
   « NAN » ; le cœur garde SNAN + OPERR, non masquables (correctif 7), le
-  6888x ne pose plus que SNAN (correctif 16, `CHANGELOG` 2026-11-26). Le
+  6888x ne pose plus que SNAN (correctif 15, `CHANGELOG` 2026-11-26). Le
   vecteur pris (SNAN) ne change pas. *Tranche : FPSR après FMOVE.L FP0,D0
   d'un SNaN sur un vrai 68040, via le FPSP.*
 - [ ] **[F] Trame FSAVE après l'exception non masquable d'un FMOVE vers
@@ -698,7 +696,7 @@ Les lignes de cache attendent la décision sur `cache040_test`.
 - [ ] **PTEST dont la propre recherche de table prend une /BERR.** 68030 :
   B et I sans exception (MC68030UM §9.7.4, Table 9-3 ; ligne connue
   « 68030 PTEST level 7 into a /BERR ») ; 68040 : MMUSR = B seul, « all
-  other bits are zero » (MC68040UM §3.1, Figure 3-6). La PR #50 (fusionnée, ancien correctif 18) ne
+  other bits are zero » (MC68040UM §3.1, Figure 3-6). La PR #50 (fusionnée, ancien correctif 17) ne
   traite que l'accès (`translate()`), pas les recherches de PTEST et de
   PLOAD (`MMU040::test()`, `MMU030::load()`/`test()`), où la BusError
   s'échappe encore. Ajouter à `tableSearchBusError040` : un second accès à
@@ -1128,7 +1126,7 @@ Le juge commun du 68000 est `sst68000` (ordre et date de chaque cycle bus).
   DIVS/DIVU/CMPM/CHK, la sortie anticipée de DIVS en débordement, le
   drapeau Z de la division par zéro, ADDQ/SUBQ.l sur An, FC « data » des
   lectures relatives au PC (tranché programme, `CHANGELOG` 2026-11-21
-  (ninth)). Les correctifs 14 et 15 portent l'attente de l'erreur
+  (ninth)). Les correctifs 13 et 14 portent l'attente de l'erreur
   d'adresse et la division chez Dirk ;
   la transcription du microcode est le témoin à consulter pour chacune. Le
   harnais `tests/sst68000.cpp` se porte tel quel.

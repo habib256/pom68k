@@ -76,8 +76,8 @@ A split row counts once, under the class of its first item.
 
 ## Candidates to report first
 
-PRs #42-#52 are merged; of the queue's 18 patches, one is proposed (#53)
-and the others are local (`extern/moira/patches/queue.tsv`). Small, general, checkable — each still
+PRs #42-#53 are merged; the queue's 17 patches are local
+(`extern/moira/patches/queue.tsv`). Small, general, checkable — each still
 to be confirmed in the manual and by a reproducer on his `master` before
 posting:
 
@@ -113,7 +113,7 @@ U = UNSURE. "Split" marks a row whose items fall in different classes.
 | Row | Class | Note |
 |---|---|---|
 | 1 | C | config macros are `#ifndef`; `MOIRA_MIMIC_MUSASHI` became `MOIRA_COMPATIBILITY` |
-| 2 | C | SST 100 % in his MAME mode; in DEFAULT the 68000 address-error idle and DIV overflow flags/timing are queue patches 12 and 13 (local, SST evidence only) |
+| 2 | C | SST 100 % in his MAME mode; in DEFAULT the 68000 address-error idle and DIV overflow flags/timing are queue patches 11 and 12 (local, SST evidence only) |
 | 3 | C | PMOVE/PTEST/PFLUSH/PLOAD on `MMU030` |
 | 4 | G | malformed PMMU words take illegal, not Line-F; no vector-56 configuration exception |
 | 5 | C | 030 ATC, TT, walk, $A/$B frames — restart model |
@@ -130,14 +130,14 @@ U = UNSURE. "Split" marks a row whose items fall in different classes.
 | 16 | M | O(1) ATC lookup (host speed) |
 | 17 | C | split: no format $4 frame on the FPU-less 040 |
 | 18 | C | 040 MMU, 64-entry I/D ATCs |
-| 19 | C | SSW040 of a host /BERR completed (Dirk's 58e0405); the logical first-byte fault address of a split or translated access is queue patch 11 (proposed as #53) |
+| 19 | C | SSW040 of a host /BERR completed (Dirk's 58e0405); the logical first-byte fault address of a split or translated access is upstream since #53 (35d79ce) |
 | 20 | G | watchpoints match the physical address on uncached accesses, the logical one on cache hits and 020-core fetches |
 | 21 | C | plain 020 /BERR frame (UAE model) |
 | 22 | M | JIT seam |
 | 23 | M | save-state ATC flush |
 | 24 | M | 68010 read/write buffers |
 | 25 | G | CALLM/RTM are stubs |
-| 26 | C | 6888x exceptions are taken pre-instruction, format $0, at the next FPU instruction (Dirk's 186f904); no post-instruction frame, which POM68K's 2026-11-24 ruling holds right except for FMOVE FPn,<ea>: that exception is a mid-instruction one, format $9, taken after the store (row 113, queue patch 15) |
+| 26 | C | 6888x exceptions are taken pre-instruction, format $0, at the next FPU instruction (Dirk's 186f904); no post-instruction frame, which POM68K's 2026-11-24 ruling holds right except for FMOVE FPn,<ea>: that exception is a mid-instruction one, format $9, taken after the store (row 113, queue patch 14) |
 | 27 | G | split: vector 11 with format $2 (Dirk's 6946378) and the UNIMP FSAVE frame (PR #49) exist; the vector-55 unsupported-data-type trap and the BUSY/E3 frame are missing |
 | 28 | G | no 040 data-bearing caches |
 | 29 | G | no 6888x mid-instruction state (format $9, BUSY) |
@@ -224,7 +224,7 @@ U = UNSURE. "Split" marks a row whose items fall in different classes.
 | 110 | C | split: PTEST and the bus share the walk (indirection, target size by DT) — C; a descriptor-read fault returning the preceding address/count is G (the /BERR escapes PTEST, as row 56) |
 | 111 | G | split: a direct-root write leaves the ATC M bit clear — G; the DT=1 root limit with FCL is U [F]: MC68030UM 9.7.1 vs Figure 9-28, the core keeps Dirk's reading (CHANGELOG 2026-11-25) |
 | 112 | C | Dirk's `MMU::peek()` (side-effect free, descriptors via `read16Dasm`); the POM68K debugger uses it since 2026-11-25 |
-| 113 | G | 6888x arithmetic exceptions delivered since Dirk's 186f904: pre-instruction format $0 at the next FPU instruction (BSUN at once); the fork's post-instruction format $2 below the 040 cannot arise; FMOVE out to memory or Dn is mid-instruction format $9 in MC68881UM 6.1 (scan PC at +2, the FMOVE's address at +8, MC68030UM Figure 10-43): Dirk's core defers it, local queue patch 15 (not yet proposed) takes it at once and RTE resumes at the scan PC |
+| 113 | G | 6888x arithmetic exceptions delivered since Dirk's 186f904: pre-instruction format $0 at the next FPU instruction (BSUN at once); the fork's post-instruction format $2 below the 040 cannot arise; FMOVE out to memory or Dn is mid-instruction format $9 in MC68881UM 6.1 (scan PC at +2, the FMOVE's address at +8, MC68030UM Figure 10-43): Dirk's core defers it, local queue patch 14 (not yet proposed) takes it at once and RTE resumes at the scan PC |
 | 114 | O | packed zero (no SoftFloat) |
 | 115 | C | group-2 format $2 instruction address |
 | 116 | O | odd-target checks already gated |

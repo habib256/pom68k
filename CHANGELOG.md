@@ -629,6 +629,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-11-28 (second) — Dirk merges #53: the whole first wave is upstream; the queue rebased onto 35d79ce1, 18 patches to 17](#2026-11-28-rebase-35d79ce1)
 - [2026-11-28 — Dirk merges #50-#52; #53 rebased at his request; the queue rebased onto c6fbb4ea, 20 patches to 18](#2026-11-28-rebase-c6fbb4ea)
 - [2026-11-27 (second) — A fault in TAS, CAS or CAS2 reports RM, and RTE continues behind an emulated one: queue patch 20](#2026-11-27-locked-rmw-rm)
 - [2026-11-27 — Seven pull-request branches prepared for Dirk, each verified twice; the "latch refill defect" is documented behaviour](#2026-11-27-dirk-pr-branches)
@@ -1472,6 +1473,38 @@ Newest first.
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
 
 ---
+
+<a id="2026-11-28-rebase-35d79ce1"></a>
+## 2026-11-28 (second) — Dirk merges #53: the whole first wave is upstream; the queue rebased onto 35d79ce1, 18 patches to 17
+
+Dirk merged #53 as `35d79ce1`; its `Moira/` tree is the one pushed
+(`0957f705`). The queue was replayed on it. Patch 11 (our #53) had nothing
+beyond the merged version — an `addrMask` with no effect on the 68040's
+32-bit bus, and comments — and left. Patch 10 conflicted: it passed the
+physical address to `completeBusError()` on the 68020/68030 to recognise
+the second word of a split long word, and since #53 that parameter is the
+logical address for every model. The test is now `((fault - logical) & 3)
+== 2`: the host signals the failed cycle, which lies within the access, and
+a translation keeps the low eight bits. One case changes: a long word that
+crosses into another page and faults on the second page's word now reports
+a word, where the old comparison against the first page's physical address
+reported the original size; that SIZE was [F] and no gate pins it
+(`misalignedAccessAcrossPages` pins FA and DF). Patch 16 (page-crossing
+accesses) was rewritten on upstream's `readBus(logical)`, where `addr` is
+the physical address; the code diff against the previous queue is the
+renaming plus these two points. 12-18 became 11-17. Patches 3 and 9 (the
+completed-cycle record in `readBus()`/`writeBus()`) applied without a
+conflict but did not compile: they read `addr`, which is now the physical
+address declared after them; they compare the logical address, as before,
+under its new name `logical` (caught by the build, not by the replay).
+
+The three unposted branches cherry-pick cleanly onto #53's tree; rebased
+on `35d79ce1` and force-updated on the fork (`557ae27`, `7f776c6`,
+`f448640`, one commit ahead, none behind), each passes Dirk's `ctest -LE
+dasm` (24/24) there. The
+machine tier on `c6fbb4ea` + 18 was stopped (superseded) after `asset-none`
+156/156, the 13 SST gates on their floors and the `-Werror` build had
+passed on that tree.
 
 <a id="2026-11-28-rebase-c6fbb4ea"></a>
 ## 2026-11-28 — Dirk merges #50-#52; #53 rebased at his request; the queue rebased onto c6fbb4ea, 20 patches to 18
