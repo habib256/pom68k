@@ -2480,8 +2480,12 @@ Moira::execDbcc(u16 opcode)
                 // read after the cycles have been counted, like the refetch, so
                 // that a cache fill adds nothing. The 13 clocks of the 68030
                 // without a cache hit (MC68030UM 11.6.15) are not modelled.
+                // Without an emulated cache there is no fill: the word is read
+                // first, so that what readInstr() charges for it is part of
+                // this instruction (the next one resets the penalty).
+                if (!iCache.emulated) readStatusRefill<C>();
                 CYCLES_68020(10);
-                readStatusRefill<C>();
+                if (iCache.emulated) readStatusRefill<C>();
                 fullPrefetchAt<C, POLL>(reg.pc + 2);
             }
 

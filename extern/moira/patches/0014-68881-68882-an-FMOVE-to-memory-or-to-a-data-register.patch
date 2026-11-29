@@ -1,4 +1,4 @@
-From df3c525218785d916ecf926f89c2ffc5c6a1ebe6 Mon Sep 17 00:00:00 2001
+From 28a0123dd47fcd88c0b07311e4d8ccbb27a2414e Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Wed, 25 Nov 2026 18:00:00 +0400
 Subject: [PATCH 14/17] 68881/68882: an FMOVE to memory or to a data register

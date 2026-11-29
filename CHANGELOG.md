@@ -629,6 +629,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-11-29 — Upstream's DBcc order voided queue patch 13's charge on the 68040: two Quadra 605 AFP etalons failed, bisected, fixed in patch 13](#2026-11-29-dbcc-penalty-afp)
 - [2026-11-28 (second) — Dirk merges #53: the whole first wave is upstream; the queue rebased onto 35d79ce1, 18 patches to 17](#2026-11-28-rebase-35d79ce1)
 - [2026-11-28 — Dirk merges #50-#52; #53 rebased at his request; the queue rebased onto c6fbb4ea, 20 patches to 18](#2026-11-28-rebase-c6fbb4ea)
 - [2026-11-27 (second) — A fault in TAS, CAS or CAS2 reports RM, and RTE continues behind an emulated one: queue patch 20](#2026-11-27-locked-rmw-rm)
@@ -1473,6 +1474,53 @@ Newest first.
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
 
 ---
+
+<a id="2026-11-29-dbcc-penalty-afp"></a>
+## 2026-11-29 — Upstream's DBcc order voided queue patch 13's charge on the 68040: two Quadra 605 AFP etalons failed, bisected, fixed in patch 13
+
+**Symptom.** The machine tier on `35d79ce1` + 17 (`f178f72e`, x86-64,
+RelWithDebInfo + LTO, 33 750 s) ran 311 gates green and failed two:
+`q605_afp_rename_etalon` ("FAIL: guest folder creation", the host sees
+nothing in the second connection cycle) and
+`q605_afp_outage_resource_etalon` ("AppleShare did not issue an NBP
+lookup" when it reconnects). Both had passed on `329fdb1d`. Rerun alone,
+both fail again: deterministic, not two gates sharing the host.
+
+**Bisection** (worktree, RelWithDebInfo without LTO, the rename gate,
+`Moira/` swapped): the current tree fails; the current tree with the
+expired DBcc reading its discarded word before `CYCLES_68020(10)` passes,
+and passes the outage gate too; `c6fbb4ea` + 18 fails; `bf98107f` + 20
+passes. The cause is #52's order alone.
+
+**Mechanism.** `budget.penalty` is reset at the start of every instruction
+(`AVAILABILITY`). Upstream reads the DBcc word after the cycles are
+counted, "so that a cache fill adds nothing": whatever `readInstr()`
+books for it is dropped. On Dirk's own core that changes nothing on a
+68040, whose refill is a plain read. Queue patch 13 sends that refill
+through `readInstr()` on every 68020-core model, so on the 68040 its +4
+for a 16-bit port was charged inside the DBcc before #52 and lost after
+it. Measured with a probe (100 × MOVEQ + expired DBF, cycles):
+
+| Core | 68030 16-bit | 68030 32-bit | 68040 16-bit | 68040 32-bit |
+|---|---|---|---|---|
+| Dirk `35d79ce1` (read after) | 1 500 | 1 300 | 1 600 | 1 200 |
+| Dirk, read before | 1 800 | 1 400 | 1 600 | 1 200 |
+| queue `f178f72e` (read after) | 1 500 | 1 300 | 1 600 | 1 200 |
+| queue, patch 13 amended | 1 500 | 1 300 | 2 000 | 1 200 |
+
+**Fix, in patch 13.** Without an emulated cache, the expired DBcc reads
+the word before the cycles are counted; with one, the order stays
+upstream's, so the 68020/68030 are untouched and nothing goes to Dirk. The
+68040 is back on the accounting its etalons were calibrated on (the 040
+half of patch 13 stays [F], tied to the 16-bit `dsack()` of its wrappers).
+`icache020_test` gained `checkExpiredDbcc040`: a 16-bit port costs 800
+cycles more than a 32-bit one per 100 passes (two charged words); it reads
+400 on the tree before the fix.
+
+**Left open.** Two AFP etalons fail on a 4-cycle shift of one
+instruction's cost: either a race in the guest's AppleShare client or in
+POM68K's AFP server that a real Quadra could also lose, or a gate whose
+pass depends on exact timing. Logged in `TODO.md`; not settled here.
 
 <a id="2026-11-28-rebase-35d79ce1"></a>
 ## 2026-11-28 (second) — Dirk merges #53: the whole first wave is upstream; the queue rebased onto 35d79ce1, 18 patches to 17

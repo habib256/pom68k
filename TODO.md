@@ -227,6 +227,13 @@ défaut CPU, dans cet ordre :
   `addrerr30` : SR $2012 au lieu de $201A). Trancher avant toute PR. (Le
   tampon de sortie de données 68020, qui faisait différer `ExceptionUAE020`
   sur `frame.dob`, est tranché : Dirk a fusionné #51 le 2026-11-28.)
+- [ ] **Les etalons AFP du Quadra 605 dépendent d'un décalage de 4
+  cycles.** `q605_afp_rename_etalon` et `q605_afp_outage_resource_etalon`
+  échouaient au second cycle de connexion quand la charge du mot jeté d'un
+  DBcc expiré passait d'une instruction à la suivante (`CHANGELOG`
+  2026-11-29). Trancher : course du client AppleShare invité, du serveur
+  AFP de POM68K, ou gate dont la réussite tient au timing exact ; un
+  balayage de la cadence (`taskset` + variation du seul budget) le dira.
 - [ ] **[F] Largeur de port des wrappers 68040 et moitié 68040 du
   correctif 13.** `Moira040Cpu` répond `DSACK_16` (explicite depuis le
   2026-11-26, valeur héritée de Moira), contre MC68040UM §7.2 (p. 7-3 :

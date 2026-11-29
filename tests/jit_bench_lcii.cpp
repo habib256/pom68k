@@ -336,31 +336,11 @@ int main() {
     std::printf("  SCSI=%ld  pc=$%08X  %s\n", mem.scsi().commands, cpu.getPC(),
                 cpu.isHalted() ? "HALTED" : "running");
 
-    // The 68030 on-chip i-cache (Moira.h § PomIcache). Reported here because
-    // it is the ONE piece of 030 timing the JIT has to reproduce and cannot
-    // inherit: the fetch window and the threaded backend charge it through
-    // mmuFetchWord like the interpreter does, but generated code fetches no
-    // instructions at all and would charge nothing. These three numbers must
-    // therefore be IDENTICAL across engines at a fixed cycle budget — they
-    // are the 030 half of the fingerprint. See docs/JIT_BRINGUP.md § B.
-    const Cpu030::ICacheStats ic = cpu.icacheStats();
-    const double hitPct = ic.hits + ic.misses
-                        ? 100.0 * double(ic.hits) / double(ic.hits + ic.misses) : 0.0;
-    std::printf("  icache: %lld fetches, %lld hits, %lld misses (%.2f%% hit)%s\n",
-                (long long)ic.fetches, (long long)ic.hits, (long long)ic.misses,
-                hitPct, cpu.icacheEnabled() ? "" : "  [CACR bit 0 clear]");
-
-    // The interpreter data window (POM68K_DATA_WINDOW, Moira.h § pomJitData).
-    // Printed unconditionally because its predecessor was invisible: until
-    // 2026-09-04 the window was unreachable on the 68030 and a knob-on run
-    // was indistinguishable from a knob-off one — "identical fingerprints and
-    // identical ZERO fills, a dead path, not a passing test"
-    // (docs/JIT_BRINGUP.md § C.2). Zero hits with the knob on is the
-    // regression this line exists to make visible.
-    std::printf("  data window: %llu hits, %llu refusals%s\n",
-                (unsigned long long)cpu.pomJitData030Hits,
-                (unsigned long long)cpu.pomJitData030Refusals,
-                cpu.pomJitDtlbFillFn ? "" : "  [POM68K_DATA_WINDOW off]");
+    // The fork's 68030 i-cache counters and its interpreter data window
+    // (`PomIcache`, `pomJitData030*`) were printed here; neither exists on
+    // Dirk Hoffmann's core, which runs its own instruction cache, and the JIT
+    // is compiled out. The JIT rebuild (TODO § Phase 2) takes them back from
+    // `main_old` together with the 030 half of the fingerprint.
 
     if (periphStatsOn) {
         const Cpu030::PeriphStats& st = cpu.periphStats();

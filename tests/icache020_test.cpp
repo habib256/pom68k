@@ -507,6 +507,40 @@ void checkManualLoops(Model model)
     }
 }
 
+// ── 68040: the discarded word of an expired DBcc is charged in the DBcc ──
+// Without an emulated instruction cache (the 68040 family), queue patch 13
+// sends the discarded refill through readInstr(), which charges a word
+// fetched from a narrow port. Upstream reads the word of an expired DBcc
+// after CYCLES_68020(10), and the next instruction resets the penalty, so
+// that charge was lost; patch 13 reads it first on a model without a cache.
+// The DBcc then pays two narrow-port words on a 16-bit port (the refetch and
+// the discarded word) where a 32-bit port pays none: 8 cycles per pass.
+// [F] The 16-bit dsack of the 68040 wrappers is itself a tuned setting
+// (TODO, port width of the 68040 wrappers); this cell pins the queue's
+// accounting, which the Quadra 605 AFP etalons are sensitive to.
+long long expiredDbcc040(u32 base, int n)
+{
+    auto c = std::make_unique<TestCpu>();
+    c->setModel(Model::M68040);
+    Asm a{*c, base};
+    for (int i = 0; i < n; i++) { a.w(0x7200); a.w(0x51C9).w(0x0002); }  // MOVEQ #0,D1 ; DBF D1,*+4
+    a.w(0x4EF9).l(kEnd);                                                  // JMP kEnd
+    c->put16(kEnd, 0x60FE);
+    c->put32(0, kStack); c->put32(4, base);
+    c->reset();
+    for (int k = 0; c->getPC0() != kEnd && k < 100000; k++) c->execute();
+    return c->getClock();
+}
+
+void checkExpiredDbcc040()
+{
+    // Two lengths cancel the reset and the final jump.
+    const long long p32 = expiredDbcc040(0x01000, 200) - expiredDbcc040(0x01000, 100);
+    const long long p16 = expiredDbcc040(0x41000, 200) - expiredDbcc040(0x41000, 100);
+    CHECK(p16 - p32 == 800, "68040 expired DBcc: a 16-bit port costs %lld cycles more "
+          "per 100 passes than a 32-bit port, expected 800 (two charged words)", p16 - p32);
+}
+
 // ── Save state: lines, latch and cycle budget travel (MoiraCompat.h) ────
 struct Writer {
     static constexpr bool loading = false;
@@ -609,6 +643,8 @@ int main(int argc, char **argv)
         checkManualLoops(m);
         checkSaveState(m);
     }
+    modelName = "68040";
+    checkExpiredDbcc040();
     if (failures) {
         std::printf("[icache020_test] FAIL: %d check(s)\n", failures);
         return 1;

@@ -1,4 +1,4 @@
-From 2fbcc5133431d8f7a6f0e379ca7334c937cd9c74 Mon Sep 17 00:00:00 2001
+From 6646081fc21b71f4e2efa802b64f984043ca19d9 Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Fri, 27 Nov 2026 14:58:33 +0400
 Subject: [PATCH 17/17] 68020/68030: report a locked read-modify-write fault
@@ -182,7 +182,7 @@ index a3a2234..170f8d1 100644
          // Remember how to restart the instruction
          restart.valid = saved != nullptr;
 diff --git a/Moira/MoiraExec_cpp.h b/Moira/MoiraExec_cpp.h
-index a12f977..f3258d4 100644
+index 695044a..bf68eef 100644
 --- a/Moira/MoiraExec_cpp.h
 +++ b/Moira/MoiraExec_cpp.h
 @@ -1629,7 +1629,12 @@ Moira::execCas(u16 opcode)
@@ -235,7 +235,7 @@ index a12f977..f3258d4 100644
  
          prefetch<C, POLL>();
          CYCLES_68020(15)
-@@ -5113,6 +5123,23 @@ Moira::readRteFrame68020(u16 &newsr, u32 &newpc)
+@@ -5117,6 +5127,23 @@ Moira::readRteFrame68020(u16 &newsr, u32 &newpc)
              u16 ssw = (u16)read<C, AddrSpace::DATA, Word>(frameBase + 0xA);
              bool data = !(ssw & (SSW030::FC | SSW030::FB | SSW030::RM | SSW030::DF));
  
@@ -259,7 +259,7 @@ index a12f977..f3258d4 100644
              completed.armed = false;
              if (data) {
  
-@@ -5464,12 +5491,23 @@ Moira::execTasEa(u16 opcode)
+@@ -5468,12 +5495,23 @@ Moira::execTasEa(u16 opcode)
          constexpr int delay = M == Mode::PI ? 4 : (M == Mode::AI || M == Mode::PD || M == Mode::IX) ? 2 : 0;
          if constexpr (delay) SYNC(delay);
  

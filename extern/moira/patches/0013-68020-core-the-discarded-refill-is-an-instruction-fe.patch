@@ -1,4 +1,4 @@
-From 538759a4f6762d9b63f391f940689c7ac000014f Mon Sep 17 00:00:00 2001
+From 96a045726e247e8e7e67f17dc356556c03d5688e Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Tue, 24 Nov 2026 16:10:16 +0400
 Subject: [PATCH 13/17] 68020 core: the discarded refill is an instruction
@@ -29,9 +29,17 @@ through readStatusRefill(). The charge follows the host's dsack() answer,
 and with the default 16-bit answer a 68040 pays it although MC68040UM 7.2
 says the 68040 does not size its bus dynamically: a host that models a
 68040 bus answers DSACK_32, and then nothing changes.
+
+Upstream reads the discarded word of an expired DBcc after
+CYCLES_68020(10), so that an instruction cache fill adds nothing. The
+penalty readInstr() books after that point is reset by the next
+instruction, so on a model without an emulated cache the word would cost
+nothing at all. Without an emulated cache, the expired DBcc now reads the
+word before the cycles are counted; with one, the order stays upstream's.
 ---
  Moira/MoiraDataflow_cpp.h | 6 ++----
- 1 file changed, 2 insertions(+), 4 deletions(-)
+ Moira/MoiraExec_cpp.h     | 6 +++++-
+ 2 files changed, 7 insertions(+), 5 deletions(-)
 
 diff --git a/Moira/MoiraDataflow_cpp.h b/Moira/MoiraDataflow_cpp.h
 index 99a4a6f..92535b2 100644
@@ -50,6 +58,24 @@ index 99a4a6f..92535b2 100644
      }
      (void)read<C, AddrSpace::PROG, Word>(addr);
  }
+diff --git a/Moira/MoiraExec_cpp.h b/Moira/MoiraExec_cpp.h
+index a12f977..695044a 100644
+--- a/Moira/MoiraExec_cpp.h
++++ b/Moira/MoiraExec_cpp.h
+@@ -2470,8 +2470,12 @@ Moira::execDbcc(u16 opcode)
+                 // read after the cycles have been counted, like the refetch, so
+                 // that a cache fill adds nothing. The 13 clocks of the 68030
+                 // without a cache hit (MC68030UM 11.6.15) are not modelled.
++                // Without an emulated cache there is no fill: the word is read
++                // first, so that what readInstr() charges for it is part of
++                // this instruction (the next one resets the penalty).
++                if (!iCache.emulated) readStatusRefill<C>();
+                 CYCLES_68020(10);
+-                readStatusRefill<C>();
++                if (iCache.emulated) readStatusRefill<C>();
+                 fullPrefetchAt<C, POLL>(reg.pc + 2);
+             }
+ 
 -- 
 2.53.0
 
