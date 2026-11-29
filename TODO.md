@@ -57,7 +57,7 @@ ses gates enregistrés absents dans `cmake/pom68k_jit_gates.tsv`. Bascule et
 Tout le reste (jalons produit, vitesse hors CPU, NeoST, dépôt) est après les
 deux phases, hors du chemin principal.
 
-**Reprendre ici (état au 2026-11-29, sur x86-64, passation vers le M4).**
+**Reprendre ici (état au 2026-11-29, sur le M4).**
 `main` = Moira de Dirk `35d79ce1` + 17 correctifs, tous locaux. Dirk a
 fusionné le 2026-11-28 toute la première vague : #50 (ancien correctif 18),
 #51 (ancien 10), #52 (moitié DBcc du 1) et #53 (ancien 12, rebasée à sa
@@ -77,11 +77,20 @@ Les branches vivent sur le fork GitHub `habib256/Moira`. Dans l'ordre :
    `STATUS.md`) — les deux etalons AFP Q605 réparés par le correctif 13
    passent. Vitesse de l'interprète mesurée seul sur l'hôte (NULL ABBA ×3,
    écart ≤ 0,1 %) : Plus ×45,9, Mac II ×9,7, LC II ×2,04, Quadra 605
-   ×1,09 temps réel (`CHANGELOG.md` 2026-11-29). Reste : le palier complet
-   sur les deux hôtes (commencer par AArch64 sur le M4), et la mesure de vitesse de `MEASURING.md` (même recette :
+   ×1,09 temps réel (`CHANGELOG.md` 2026-11-29). Sur AArch64 (M4) le
+   2026-11-29 : `moira_queue`, `asset-none`, build `-Werror`, les 13 gates
+   SST sur leur plancher et le palier machines **321/321, 320 exécutés**
+   (`cd_pressed_toc_etalon` saute faute de disque pressé), enregistré dans
+   `STATUS.md`. Reste : (a) le palier complet sur x86-64 ; (b) la mesure
+   de vitesse AArch64 sur hôte au repos — celle du 2026-11-29 est
+   provisoire (`HOST BUSY` : Plus ×75,8, Mac II ×16,2, LC II ×3,86,
+   Quadra 605 ×1,99) ; (c) l'empreinte de `jit_bench` (Quadra 605) diffère
+   entre les hôtes — comparer le SHA-256 de `hdv/MacOS-8.1-boot.vhd` sur
+   x86-64 avec `b0553e21…` (M4), le banc démarrant sur une image de
+   travail non verrouillée (`CHANGELOG.md` 2026-11-29, second). Recette du palier :
    `cmake --build build --parallel 4`, `asset-none`, `moira_queue.py
    check`, `ctest -L 'm040|m030|etalon' -j3`, `status_md.py
-   --record-run`). Sur x86-64, 313 gates s'exécutent sur 321 : les 8
+   --record-run`. Sur x86-64, 313 gates s'exécutent sur 321 : les 8
    etalons de disquette (`*_moof_*`, `lcii_floppy144_etalon`,
    `maciifdhd_floppy_boot_etalon`) sautent faute de leurs images
    (`Disk605.moof`, `Oids v1.4.moof`, `System 6.0.8 - System Startup.img`,

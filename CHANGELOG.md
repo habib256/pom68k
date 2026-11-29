@@ -629,6 +629,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-11-29 (second) — AArch64 machine tier green on 35d79ce1 + 17; interpreter speed provisional (host busy); the Quadra 605 bench fingerprint differs between hosts](#2026-11-29-aarch64-tier-17)
 - [2026-11-29 — Upstream's DBcc order voided queue patch 13's charge on the 68040: two Quadra 605 AFP etalons failed, bisected, fixed in patch 13](#2026-11-29-dbcc-penalty-afp)
 - [2026-11-28 (second) — Dirk merges #53: the whole first wave is upstream; the queue rebased onto 35d79ce1, 18 patches to 17](#2026-11-28-rebase-35d79ce1)
 - [2026-11-28 — Dirk merges #50-#52; #53 rebased at his request; the queue rebased onto c6fbb4ea, 20 patches to 18](#2026-11-28-rebase-c6fbb4ea)
@@ -1474,6 +1475,51 @@ Newest first.
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
 
 ---
+
+<a id="2026-11-29-aarch64-tier-17"></a>
+## 2026-11-29 (second) — AArch64 machine tier green on 35d79ce1 + 17; interpreter speed provisional (host busy); the Quadra 605 bench fingerprint differs between hosts
+
+**Tier.** On the M4 (AArch64, Apple clang 21.0.0), tree `3a101c5d` (source
+of `e3c2366c`: Dirk's `35d79ce1` + 17 patches, JIT compiled out):
+`moira_queue.py check` green, `asset-none` 156/156, and the machine tier
+`m040|m030|etalon -j3` **321/321 passed, 320 executed**, 17 640 s, recorded
+in `STATUS.md`. The one soft-skip is `cd_pressed_toc_etalon` (no pressed
+disc under `cd/` on this host), as on every earlier AArch64 run; the 8
+floppy etalons that skip on x86-64 executed here. The `-Werror` build
+(`build-werror`: RelWithDebInfo, `POM68K_LTO=ON`, `POM68K_WERROR=ON`) is
+clean, and the 13 SST gates each sit exactly on their floor
+(`tests/sst_floors/`). Dirk's `master` was fetched the same day and is
+still `35d79ce1`; the three unposted branches are one commit ahead of it.
+The x86-64 leg of this tree remains interrupted at 247/321.
+
+**Speed — PROVISIONAL, not quotable.** The four benches were rebuilt
+explicitly (all four binaries were stale) and run with
+`POM68K_BENCH_NULL=1 POM68K_BENCH_COMPARE=3` at 30000 frames (Plus) and
+6000 frames (the others), the budgets that reproduce the x86-64 guest
+times. Every run was refused `HOST BUSY` (`docs/MEASURING.md` § 4 rule
+1bis): an unrelated user program held about 30 % of a core and the
+1-minute load stayed between 2.2 and 3.0 against a bar of 2.5. macOS
+offers no core pinning, so that part of the x86-64 recipe does not apply.
+
+| Bench | Machine | Guest time | Wall (median) | Real time | Fingerprint |
+|---|---|---|---|---|---|
+| `jit_bench_plus` | Plus 68000, 7.83 MHz | 498.8 s | 6.58 s | ×75.8 | `2283edc5fcee695d` |
+| `jit_bench_macii` | Mac II 68020, 15.67 MHz | 100.0 s | 6.18 s | ×16.2 | `1862f2c020d6acdf` |
+| `jit_bench_lcii` | LC II 68030, 15.67 MHz | 99.8 s | 25.86 s | ×3.86 | `9a5567e06c4005ed` |
+| `jit_bench` | Quadra 605 68LC040, 25 MHz | 100.0 s | 50.27 s | ×1.99 | `905fd13f77a879d5` |
+
+Spread 0.2-1.0 %, null delta within ±0.6 %. To be re-run on a quiet host.
+
+**Fingerprint — open.** Plus, Mac II and LC II print the x86-64
+fingerprints; the Quadra 605 does not (`905fd13f77a879d5` here,
+`5d545198d2e483c4` on x86-64), reproducibly. `jit_bench` boots
+`hdv/MacOS-8.1-boot.vhd`, a writable work image, not the locked reference:
+its SHA-256 here starts `b0553e21`, the reference `hdv/ref/` one `0a798fa4`,
+and a run on a clone of the reference gives a third fingerprint
+(`4a5363379117a798`) — the fingerprint follows the disk payload. The likely
+cause is a different work image on the x86-64 host; unproven until that
+file's SHA-256 is read there. Until then the Quadra 605 fingerprint is not
+a cross-host conformance witness.
 
 <a id="2026-11-29-dbcc-penalty-afp"></a>
 ## 2026-11-29 — Upstream's DBcc order voided queue patch 13's charge on the 68040: two Quadra 605 AFP etalons failed, bisected, fixed in patch 13
