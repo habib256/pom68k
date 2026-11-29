@@ -57,7 +57,7 @@ ses gates enregistrés absents dans `cmake/pom68k_jit_gates.tsv`. Bascule et
 Tout le reste (jalons produit, vitesse hors CPU, NeoST, dépôt) est après les
 deux phases, hors du chemin principal.
 
-**Reprendre ici (état au 2026-11-28, sur x86-64).**
+**Reprendre ici (état au 2026-11-29, sur x86-64, passation vers le M4).**
 `main` = Moira de Dirk `35d79ce1` + 17 correctifs, tous locaux. Dirk a
 fusionné le 2026-11-28 toute la première vague : #50 (ancien correctif 18),
 #51 (ancien 10), #52 (moitié DBcc du 1) et #53 (ancien 12, rebasée à sa
@@ -70,8 +70,15 @@ Les branches vivent sur le fork GitHub `habib256/Moira`. Dans l'ordre :
    `39bc2955` — et sur x86-64 avec le correctif RM (`329fdb1d`, 18 depuis le rebase), plus
    `asset-none`, les 13 gates SST (tous sur leur plancher) et le build
    `-Werror` ; enregistrés dans `STATUS.md`.
-2. **Le palier machines sur la file rebasée** (`35d79ce1` + 17), sur les
-   deux hôtes, et la mesure de vitesse de `MEASURING.md` (même recette :
+2. **Le palier machines sur la file rebasée** (`35d79ce1` + 17, arbre
+   `e3c2366c`). Sur x86-64 le 2026-11-29 : build, build `-Werror`,
+   `asset-none` et les 13 gates SST verts ; palier machines **interrompu à
+   247/321 passés, 0 échec** (départ de l'hôte, non enregistré dans
+   `STATUS.md`) — les deux etalons AFP Q605 réparés par le correctif 13
+   passent. Vitesse de l'interprète mesurée seul sur l'hôte (NULL ABBA ×3,
+   écart ≤ 0,1 %) : Plus ×45,9, Mac II ×9,7, LC II ×2,04, Quadra 605
+   ×1,09 temps réel (`CHANGELOG.md` 2026-11-29). Reste : le palier complet
+   sur les deux hôtes (commencer par AArch64 sur le M4), et la mesure de vitesse de `MEASURING.md` (même recette :
    `cmake --build build --parallel 4`, `asset-none`, `moira_queue.py
    check`, `ctest -L 'm040|m030|etalon' -j3`, `status_md.py
    --record-run`). Sur x86-64, 313 gates s'exécutent sur 321 : les 8

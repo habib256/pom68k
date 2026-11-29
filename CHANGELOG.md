@@ -1522,6 +1522,25 @@ instruction's cost: either a race in the guest's AppleShare client or in
 POM68K's AFP server that a real Quadra could also lose, or a gate whose
 pass depends on exact timing. Logged in `TODO.md`; not settled here.
 
+**Verification on `e3c2366c` (x86-64, host otherwise idle).** Build,
+`-Werror` build, `asset-none` and the 13 SST gates green. The machine tier
+was stopped at 247/321 passed, 0 failed, when the host was handed back
+(not recorded in `STATUS.md`); both AFP etalons passed alone on the fixed
+tree. Interpreter speed, JIT compiled out, each bench pinned to one core,
+`POM68K_BENCH_NULL=1` ABBA ×3, spread 0.0-0.1 % (guest time = frames ×
+cycles per frame ÷ nominal clock):
+
+| Bench | Machine | Guest time | Wall (median) | Real time | Fingerprint |
+|---|---|---|---|---|---|
+| `jit_bench_plus` | Plus 68000, 7.83 MHz | 498.8 s | 10.87 s | ×45.9 | `2283edc5fcee695d` |
+| `jit_bench_macii` | Mac II 68020, 15.67 MHz | 100.0 s | 10.33 s | ×9.7 | `1862f2c020d6acdf` |
+| `jit_bench_lcii` | LC II 68030, 15.67 MHz | 99.8 s | 48.95 s | ×2.04 | `9a5567e06c4005ed` |
+| `jit_bench` | Quadra 605 68LC040, 25 MHz | 100.0 s | 91.98 s | ×1.09 | `5d545198d2e483c4` |
+
+Earlier figures ran other trees or stale binaries and are not compared;
+the recorded 1 % noise floor for this host is left to the owner.
+`jit_bench_lcii` no longer printed fork-only statistics and now builds.
+
 <a id="2026-11-28-rebase-35d79ce1"></a>
 ## 2026-11-28 (second) — Dirk merges #53: the whole first wave is upstream; the queue rebased onto 35d79ce1, 18 patches to 17
 
