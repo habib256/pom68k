@@ -23,6 +23,7 @@ The halt covers both prefetch words, not only the vectors:
 The change catches `BusError` around the vector reads and the prefetch in `reset<C>()`. The rest of `reset()` runs as before: the debugger is reset and `didResetCPU()` is called. Then the CPU halts through `halt()`, so `didHaltCPU()` follows, and `execute()` only lets time pass until the next `reset()`. A reset without a fault is unchanged. The doc comments of `reset()` and `isHalted()` and the "Double Bus Faults" paragraph of the bus error guide now mention the halt during `reset()`.
 
 What a host sees after such a reset:
+- With `MOIRA_NOTIFY_PC`, `didChangePC()` stays where master calls it, inside the guarded block before the prefetch: it is called with the initial PC when the vectors were read, including when a prefetch word then faults, and not at all when a vector read faults.
 - When `didResetCPU()` runs, the registers are partially loaded and `isHalted()` is still false.
 - Afterwards, `isHalted()` is true and SR is $2700. `getPC()` and `getPC0()` return 0 in every case, including a fault on the first instruction word after PC $1000 has been loaded, because `halt()` sets the PC from PC0, which is still 0.
 - The SSP holds whatever had been assembled before the fault. In the test, that is 0 for a fault at 0 or 2 (the high word there is 0), and $0F00 for a fault at 4, 6 or either instruction word.
@@ -35,7 +36,7 @@ The test "A bus error during reset halts the CPU" faults each of the six reads o
 
 On master the test fails 120 of its 210 assertions (`CHECK_NOTHROW(cpu.reset())`, `isHalted()`, the delegate order and the debugger check, in all 30 cases); with the change it passes. Each of these mutations makes the test fail: skipping `debugger.reset()` or `didResetCPU()` (30 failures each), or halting and returning from the catch block (60).
 
-What was run: `ctest -LE dasm` passes on this commit (24/24), the set the CI runs for a pull request.
+What was run: `ctest -LE dasm` passes on this commit (25/25), the set the CI runs for a pull request, including MusashiCallbacks (the Musashi facade, built with `MOIRA_VIRTUAL_API=false`, whose `didHaltCPU()` is called on this path). `unit` passes (6651 assertions). The change adds no state to serialize: the fault is a local of `reset<C>()`, and the halt is the `HALTED` flag.
 
 Not covered:
 - The catch type is not pinned by the test: `catch (...)` would also pass it. I did not add a test that a host exception of another type leaves `reset()`, because that would make an undesirable behaviour part of the contract.
