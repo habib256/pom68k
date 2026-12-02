@@ -629,6 +629,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-03 (third) — /CDIS is modelled: Moira takes the pin (queue patch 18, format v43) and the GLUE boards drive it from VIA2 PB0, which no ROM writes](#2026-12-03-cdis-glue)
 - [2026-12-03 (second) — CIIN is each board's answer (negated everywhere), and the MMU mapping the ROMs build was measured at the Finder: no 68030 profile leaves I/O cachable](#2026-12-03-ciin-cimap)
 - [2026-12-03 — Save states adopt Dirk's Moira::serialize() for the CPU; the ATCs now travel (format v42)](#2026-12-03-moira-serialize)
 - [2026-12-02 — The queue rebased onto Dirk's 5011f37 (#55, #56, #58 merged), 17 patches; our #58 had made instruction fetches read-modify-write cycles (patch 17); upstream's 68000 MOVEM.L now matches the manual, and the Portable pins moved](#2026-12-02-rebase-5011f37)
@@ -1478,6 +1479,57 @@ Newest first.
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
 
 ---
+
+<a id="2026-12-03-cdis-glue"></a>
+## 2026-12-03 (third) — /CDIS is modelled: Moira takes the pin (queue patch 18, format v43) and the GLUE boards drive it from VIA2 PB0, which no ROM writes
+
+**Core.** Dirk's core had no cache disable input. Queue patch 18
+("68020/68030: the CDIS input disables the caches", prepared on
+`queue-5011f37-cdis` in the PR workspace, `f08759a`) adds
+`setCDIS(bool)`/`getCDIS()` beside `setIPL()`: while the pin is asserted
+`ICache::refresh()` and `DCache::refresh()` keep both caches inactive,
+nothing is flushed and the CACR keeps its value — MC68030UM-1989 § 6.1
+(p. 305, "regardless of the state of the enable bits in CACR"), § 5.11.1
+(p. 301, "does not flush"), MC68020UM-1992 § 4.3 (p. 47) and § 3.10
+(p. 43) for the 68020's instruction cache. A write hit bypasses the cache,
+as with ED cleared (§ 7.6, p. 399: the manual does not say; [F]). The pin
+is negated at power-up, kept across `reset()` and serialized right after
+`ipl`, so `sav::kVersion` went to 43 and `tests/CpuChunkMap.h` gained the
+byte. The upstream branch `68030-cdis` (`9814442`, with a `MmuExecTests`
+case) has its draft in `extern/moira/pr-drafts/68030-cdis.md`; nothing was
+posted. The locators were added to `tests/core_manuals.lock` after reading
+each page (also MC68030UM § 6.3.1.6, § 6.3.1.11, MC68040UM § 5.7.1).
+
+**Board.** `MacIIMemory`, owner of VIA2, is the one driver
+(`cdisAsserted()`/`updateCdis()`): asserted while DDRB bit 0 = 1 and ORB
+bit 0 = 0, recomputed on every VIA2 ORB or DDRB write, on reset and after a
+load. The container restores the machine chunk before the CPU chunk, so
+the CPU byte would overwrite the relay; `Cpu020::visit` re-asks the board
+after its own load and `MacIIMemory::visit` does the same, so the pin
+follows the restored VIA2 in either order. An input PB0 is taken as
+negated ([F]: no pull-up is drawn; settled by the 65C22's input-pin level
+on that net, a voltmeter on a real board). The wiring is [B] for the IIcx
+and SE/30 (schematics) and for the Mac II and IIx (GMFH Table 4-15);
+every other board's /CDIS is pulled up or unread, and gets no code.
+
+**Gates.** `icache020_test` § `checkCdis` (68020, 68EC020, 68030): no hit
+and no fill under the pin with the CACR enabled, the entries filled before
+it served again after negation with no bus cycle, CACR unchanged, the pin
+restored by a state load and kept by `reset()`; removing `!moira.cdis`
+from both `refresh()` fails 8 of its checks. New `glue_cdis_test`
+(asset-none, 71 checks): on the five GLUE profiles DDRB/ORB writes through
+the bus assert and negate the pin, the ROM's VIA2 init and a board reset
+leave it negated, a save state restores it, and a CPU chunk that
+contradicts the restored VIA2 loses in both restore orders; `setCDIS()`
+has one caller. Forcing the relay to `false` fails 31 of its checks.
+**Verified (AArch64).** `moira_queue.py check`: BASE + 18. `asset-none`:
+158/158 (157 + `glue_cdis_test`). The save-state rigs and machine
+savestate/relaunch etalons, 14/14 executed (format v43). The GLUE boot,
+agent, 8•24, POST, persist and soak etalons and the IIx, IIcx and SE/30
+`*_cimap_etalon`, 26/26 executed and unchanged: as expected, since no ROM
+drives the pin. Not run: the x86-64 leg, the optional-asset CPU corpora
+(`sst68030*`), the other machines' etalons (the patch defaults to the
+negated pin, and only `MacIIMemory` calls it).
 
 <a id="2026-12-03-ciin-cimap"></a>
 ## 2026-12-03 (second) — CIIN is each board's answer (negated everywhere), and the MMU mapping the ROMs build was measured at the Finder: no 68030 profile leaves I/O cachable

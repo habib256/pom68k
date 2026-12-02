@@ -5,8 +5,9 @@ CIOUT, DSACKx, STERM and CBREQ/CBACK, what each Macintosh board POM68K
 emulates wires to those pins, what the ROMs do with them, and what POM68K
 and Moira model today. Implemented 2026-12-03: CIIN answered by each board
 (§ 2, § 6) and the MMU mapping each ROM and System sets up, measured at the
-Finder (§ 4.3); the gates are in § 7. /CDIS and bus termination remain
-plans.*
+Finder (§ 4.3); the gates are in § 7. /CDIS implemented the same day:
+Moira's input (queue patch 18) and the GLUE boards' VIA2 PB0 relay (§ 3,
+§ 6). Bus termination remains a plan.*
 
 Grades follow `CLAUDE.md` § Evidence grades. Schematic page numbers are
 one-based PDF pages; sheet numbers are the drawing's own where it prints
@@ -92,8 +93,22 @@ Conflicts with the ROM source:
 - ROMSRC `Internal/Asm/HardwarePrivateEqu.a:774` reads `v2CDis2 EQU 6 ; On Tim the CDIS is on pb6`, and `OS/IoPrimitives/PowerMgrPrimitives.a:3381` clears that bit before sleep [C]. Sheet 050-0410 shows a pull-up only. The [B] schematic decides for that board; the equate may describe another board revision ([F]).
 - ROMSRC `Interfaces/AIncludes/HardwareEqu.a:547` comments `v2CDis` as "cache disable (when 1)". GMFH and the direct wire onto an active-low pin say 0 disables. [B] wins.
 
-The 68020's /CDIS (Mac II) is not described here: MC68020UM-1992 was not
-read for this note.
+The 68020's /CDIS (Mac II, II FDHD) acts on its instruction cache the
+same way: "The assertion of CDIS disables the cache, regardless of the
+state of the E-bit in the CACR" (MC68020UM-1992 § 4.3, PDF p. 47), and
+"CDIS does not flush the instruction cache; entries remain unaltered and
+become available again when CDIS is negated" (§ 3.10, p. 43) [B].
+
+**Modelled (2026-12-03).** Moira takes the pin as an input
+(`setCDIS()`/`getCDIS()`, queue patch 18): while it is asserted both caches
+are inactive, nothing is flushed and the CACR keeps its value. Only
+`MacIIMemory` drives it, from VIA2 PB0, for the five GLUE profiles (II,
+II FDHD, IIx, IIcx, SE/30): asserted while DDRB bit 0 = 1 and ORB bit 0 = 0,
+recomputed on every VIA2 ORB or DDRB write, on reset and after a state load
+(`MacIIMemory::cdisAsserted`, `updateCdis`). An input PB0 is taken as
+negated, which is [F] (§ 8, item 1). Every other board leaves the pin
+negated: its /CDIS is pulled up (the rows above) or not read ([F]), and
+`glue_cdis_test` fails if another source file calls `setCDIS()`.
 
 ## 4. What the ROMs do [C]
 
@@ -234,9 +249,10 @@ cycle for the three extra long words. `ciin()`
 (`extern/moira/Moira/MoiraInterface.h:160`) is asked on a 68030 miss
 (`externallyInhibited`, `extern/moira/Moira/Cache/Cache.cpp:84-87`).
 
-Moira has **no /CDIS input**. `ICache::refresh()` and `DCache::refresh()`
-(`extern/moira/Moira/Cache/Cache.cpp:109-113`, `:209-213`) compute
-`active` from the CACR and `emulated` only. The data paths test it before
+Moira's /CDIS input is queue patch 18: `ICache::refresh()` and
+`DCache::refresh()` (`extern/moira/Moira/Cache/Cache.cpp:109-113`,
+`:209-213`) compute `active` from `emulated`, the CACR and `!cdis`, and
+`Moira::setCDIS()` calls both on a change. The data paths test it before
 `readDataCache` (`extern/moira/Moira/MoiraDataflow_cpp.h:828`) and
 `writeDataCache` (`extern/moira/Moira/MoiraDataflow_cpp.h:1065`).
 
@@ -244,7 +260,7 @@ POM68K answers one width per wrapper:
 
 | Wrapper | `dsack()` | Boards | Where |
 |---|---|---|---|
-| `Cpu020` | `DSACK_32` | II, II FDHD, IIx, IIcx, SE/30 | `src/Cpu020.h:81` |
+| `Cpu020` | `DSACK_32` | II, II FDHD, IIx, IIcx, SE/30 | `src/Cpu020.h:86` |
 | `Cpu030` | `DSACK_16` | LC, LC II, Classic II, Color Classic, Mac TV | `src/Cpu030.h:166` |
 | `Moira040Cpu` | `DSACK_16` | 68040 boards (the 040 has no DSACK sizing; a calibration choice) | `src/Moira040Cpu.h:215` |
 | all other 030 wrappers | Moira default `DSACK_16` | IIci, IIsi, IIfx, Sonora, VASP, PowerBooks, Duos | — |
@@ -254,8 +270,9 @@ POM68K answers one width per wrapper:
 (`src/MoiraCompat.h:313-319`). The cache `refresh()` is
 called after a state load, by Dirk's `serialize()`
 (`extern/moira/Moira/MoiraSerialize_cpp.h:90-91`). The GLUE VIA2
-port B reads PB0 high as an input (`setInB`, `src/MacIIMemory.cpp:168`),
-with nothing routed to the CPU. The IIci RBV's cache-card bits drive
+port B reads PB0 high as an input (`setInB`, `src/MacIIMemory.cpp:168`);
+`MacIIMemory::updateCdis()` routes PB0, when the VIA drives it, to the
+CPU's /CDIS (§ 3). The IIci RBV's cache-card bits drive
 nothing, which is correct since no cache card is emulated.
 
 ## 7. Consequences, plan and gates
@@ -280,7 +297,7 @@ nothing, which is correct since no cache card is emulated.
   - Charge three clocks for a DSACK cycle, two for STERM, one per further burst long word.
 - **Each board answers for itself** ("one concern per owner"):
   - every `*Memory` returns its region's width, termination and burst capability, and the wrapper's `dsack()` only forwards;
-  - `MacIIMemory`, owner of VIA2, raises /CDIS when DDRB bit 0 is 1 and ORB bit 0 is 0;
+  - `MacIIMemory`, owner of VIA2, raises /CDIS when DDRB bit 0 is 1 and ORB bit 0 is 0 (done 2026-12-03);
   - no other board has a CDIS wire to model.
 
 **Gates in place (2026-12-03)**
@@ -306,10 +323,22 @@ nothing, which is correct since no cache card is emulated.
   CI instead of the OR of both, MMU030::translate; UM030 § 9.7.3, p. 477,
   and § 9.3, p. 447). No measured machine reaches one.
 
+- `icache020_test` § `checkCdis` (asset-none, the core): 68020, 68EC020
+  and 68030 — with the pin asserted and the CACR enabled an instruction
+  (and, on the 68030, a data) access neither hits nor fills, as with the
+  enable bit cleared; entries filled before it are served again, with no
+  bus cycle, once it is negated; the CACR reads back unchanged; the pin is
+  negated at power-up, kept across `reset()` and restored by a state load.
+- `glue_cdis_test` (asset-none, the boards): on the II, II FDHD, IIx, IIcx
+  and SE/30, VIA2 DDRB/ORB writes through the bus assert and negate the
+  pin, PB0 as an input leaves it negated, the ROM's VIA2 initialisation and
+  a board reset negate it, a save state restores it, and when the CPU
+  chunk's pin byte contradicts the restored VIA2 the pin follows VIA2 in
+  both restore orders; `setCDIS()` has one caller, `MacIIMemory.cpp`.
+
 **Gates still planned**
 
 - Asset-none, CPU level (extend `icache020_test` and `berr020_test`, which already switch the port width):
-  - CDIS asserted: no hit and no fill with the CACR enabled; entries served again after negation;
   - a 32-bit DSACK miss with IBE set fills one entry, STERM with CBACK fills four;
   - cycle counts per port width;
   - `tools/dirk_moira` replays unchanged.
@@ -328,7 +357,7 @@ nothing, which is correct since no cache card is emulated.
 4. **V8 DSACK code per region** (ROM 32-bit is inferred from wiring; I/O) — the V8 ERS or a bus capture on an LC II.
 5. **ROM termination on the IIci and IIsi; NuBus width and termination** through the NuChip/BIU — schematics or a bus capture.
 6. **Color Classic, Mac TV, Sonora, VASP, Niagra and Pangola widths**, and whether the production Duo MSC bursts — their schematics.
-7. **The 68020 /CDIS semantics** — MC68020UM-1992.
+7. ~~The 68020 /CDIS semantics~~ — settled on 2026-12-03 by MC68020UM-1992 § 3.10 and § 4.3 (§ 3).
 8. **The MMU CI ranges each ROM maps** — settled for the 31 profiles and the modes measured in § 4.3 (as built in POM68K, [C]). Open: the template data itself (decoded from each ROM), the modes not measured (GLUE 32-bit, Duo 32-bit, PowerBook 150 24-bit), and System versions other than the etalons' own.
 9. **The CACR each System version writes** on each 030 board — a `didChangeCACR` trace per System.
 10. **Patches 0003 and 0009** — a capture on a real 16-bit port.

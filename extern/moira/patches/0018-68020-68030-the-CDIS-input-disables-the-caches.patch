@@ -1,0 +1,194 @@
+From f08759a2c8942a5e63c5ac4b904c41a508b740d5 Mon Sep 17 00:00:00 2001
+From: VERHILLE Arnaud <gist974@gmail.com>
+Date: Thu, 3 Dec 2026 00:09:28 +0400
+Subject: [PATCH 18/18] 68020/68030: the CDIS input disables the caches
+
+The 68030 has a cache disable input. Its assertion "disables the caches,
+regardless of the state of the enable bits in CACR" (MC68030UM 6.1), and
+an access is cachable only if "the CDIS signal is negated" (6.1). The pin
+"does not flush the data and instruction caches; entries remain
+unaltered, and become available again when CDIS is negated" (5.11.1).
+The 68020 has the same input on its instruction cache: "The assertion of
+CDIS disables the cache, regardless of the state of the E-bit in the
+CACR" (MC68020UM 4.3), and "CDIS does not flush the instruction cache"
+(3.10).
+
+setCDIS() drives the pin and getCDIS() reads it back. While the pin is
+asserted, refresh() keeps both caches inactive, exactly as a cleared
+enable bit does: lookups don't hit and misses don't fill. The entries
+and the CACR keep their values.
+
+The manual doesn't say what a write that hits an entry does while the
+pin is asserted. It updates the cache "if the data cache is enabled and
+the write cycle results in a hit" (MC68030UM 7.6), and the cache is
+disabled here. The write bypasses the cache, as it does with ED cleared.
+
+The pin is negated in the power-up state, so existing hosts are not
+affected. It keeps its value across a reset (it is driven from outside)
+and is part of a snapshot, like the IPL pins. The 68040 has a CDIS input,
+too, but its caches are not emulated.
+---
+ Moira/Cache/Cache.cpp      |  4 ++--
+ Moira/Cache/Cache.h        | 13 ++++++++++---
+ Moira/Moira.cpp            | 12 ++++++++++++
+ Moira/Moira.h              | 26 ++++++++++++++++++++++++++
+ Moira/MoiraSerialize_cpp.h |  2 +-
+ 5 files changed, 51 insertions(+), 6 deletions(-)
+
+diff --git a/Moira/Cache/Cache.cpp b/Moira/Cache/Cache.cpp
+index 38b44aa..521b095 100644
+--- a/Moira/Cache/Cache.cpp
++++ b/Moira/Cache/Cache.cpp
+@@ -108,7 +108,7 @@ Cache::burstFill(u32 logical, u32 physical, bool supervisor)
+ void
+ ICache::refresh()
+ {
+-    active = emulated && (moira.reg.cacr & CACR::E);
++    active = emulated && (moira.reg.cacr & CACR::E) && !moira.cdis;
+     frozen = moira.reg.cacr & CACR::F;
+ }
+ 
+@@ -208,7 +208,7 @@ ICache::fetch(u32 addr, bool &busAccess, u32 &phys)
+ void
+ DCache::refresh()
+ {
+-    active = emulated && (moira.reg.cacr & CACR::ED);
++    active = emulated && (moira.reg.cacr & CACR::ED) && !moira.cdis;
+     frozen = moira.reg.cacr & CACR::FD;
+ }
+ 
+diff --git a/Moira/Cache/Cache.h b/Moira/Cache/Cache.h
+index 8343f0c..88aaa35 100644
+--- a/Moira/Cache/Cache.h
++++ b/Moira/Cache/Cache.h
+@@ -78,6 +78,13 @@ namespace MOIRA_NAMESPACE {
+  * valid keep being served as hits (and are updated by writes). The clear-entry
+  * bits invalidate the longword selected by the CAAR register.
+  *
++ * Cache disable
++ *
++ * The CDIS input disables the caches, regardless of the enable bits in the
++ * CACR (see Moira::setCDIS). While it is asserted, the caches behave as if
++ * the enable bits were cleared. The entries are not flushed and are served
++ * again once the pin is negated.
++ *
+  * Misses and burst fills
+  *
+  * A miss reads the missing longword. If burst fills are enabled, the cache is
+@@ -159,7 +166,7 @@ public:
+     // Indicates whether this cache is part of the emulated CPU (change via setEmulated)
+     bool emulated = false;
+ 
+-    // Indicates whether the cache is emulated and enabled in the CACR
++    // Indicates whether the cache is emulated, enabled in the CACR and not disabled by CDIS
+     bool active = false;
+ 
+     // Indicates whether the CACR freezes the cache (no new entries are allocated)
+@@ -168,7 +175,7 @@ public:
+     // Selects whether this cache is part of the emulated CPU
+     void setEmulated(bool value) { emulated = value; refresh(); }
+ 
+-    // Derives the active and frozen flags from the CACR (call whenever it changes)
++    // Derives the active and frozen flags from the CACR and CDIS (call whenever one of them changes)
+     virtual void refresh() = 0;
+ 
+     // Indicates whether a miss at a physical address is served by a burst fill.
+@@ -245,7 +252,7 @@ public:
+ 
+     /* The contents cover the cached longwords, the tags and the valid bits.
+      * The layout is derived from the CPU model, and the active and frozen
+-     * flags are derived from CACR (see Moira::serialize()).
++     * flags are derived from CACR and CDIS (see Moira::serialize()).
+      */
+ 
+     // Erases the contents (power-up state)
+diff --git a/Moira/Moira.cpp b/Moira/Moira.cpp
+index ccffd27..65209f0 100644
+--- a/Moira/Moira.cpp
++++ b/Moira/Moira.cpp
+@@ -208,6 +208,7 @@ Moira::clearState()
+     queue = { };
+     budget = { };
+     ipl = 0;
++    cdis = false;
+     nmiTaken = false;
+     fcl = 2;
+     fcSource = 0;
+@@ -421,6 +422,17 @@ Moira::setIPL(u8 val)
+     }
+ }
+ 
++void
++Moira::setCDIS(bool val)
++{
++    if (cdis != val) {
++
++        cdis = val;
++        iCache.refresh();
++        dCache.refresh();
++    }
++}
++
+ InstrInfo
+ Moira::getInstrInfo(u16 op) const
+ {
+diff --git a/Moira/Moira.h b/Moira/Moira.h
+index 223c8a0..1020cee 100644
+--- a/Moira/Moira.h
++++ b/Moira/Moira.h
+@@ -133,6 +133,9 @@ protected:
+     // Current value on the IPL (Interrupt Priority Level) pins
+     u8 ipl {};
+ 
++    // Current value on the CDIS (Cache Disable) pin (68020, 68030)
++    bool cdis {};
++
+     // Set when a level 7 interrupt is taken; cleared when the pins leave level 7
+     bool nmiTaken {};
+     
+@@ -880,6 +883,29 @@ public:
+      */
+     void setIPL(u8 val);
+ 
++    /** @brief Retrieves the value on the Cache Disable (CDIS) pin
++     *  @return true if the pin is asserted
++     */
++    bool getCDIS() const { return cdis; }
++
++    /** @brief Sets the value on the Cache Disable (CDIS) pin
++     *
++     * Asserting the pin disables the on-chip caches, regardless of the enable
++     * bits in the CACR. Lookups don't hit and misses don't fill the caches.
++     * The caches are not flushed: Their entries remain unaltered and are
++     * served again once the pin is negated. The CACR keeps its value. While
++     * the pin is asserted, the caches behave as if the enable bits were
++     * cleared. This includes writes, which don't update an entry they hit.
++     *
++     * The pin affects the caches that are emulated, i.e., the instruction
++     * cache of the 68020 and both caches of the 68030. The 68040 has a CDIS
++     * pin, too, but its caches are not emulated. The pin is negated in the
++     * power-up state and keeps its value across a reset.
++     *
++     * @param val  true asserts the pin, false negates it
++     */
++    void setCDIS(bool val);
++
+ 
+     //
+     // Disassembling
+diff --git a/Moira/MoiraSerialize_cpp.h b/Moira/MoiraSerialize_cpp.h
+index 292d38e..fccae99 100644
+--- a/Moira/MoiraSerialize_cpp.h
++++ b/Moira/MoiraSerialize_cpp.h
+@@ -58,7 +58,7 @@ Moira::serialize(A &ar)
+     serialize(ar, reg);
+     ar << queue.edb << queue.irc << queue.ird;
+     ar << budget.penalty << budget.accumulated << budget.stalled;
+-    ar << ipl << nmiTaken << fcl << fcSource << loopModeDelay << readBuffer << writeBuffer;
++    ar << ipl << cdis << nmiTaken << fcl << fcSource << loopModeDelay << readBuffer << writeBuffer;
+ 
+     // The debugger flags keep their current values
+     auto debug = flags & debuggerFlags;
+-- 
+2.54.0 (Apple Git-157)
+

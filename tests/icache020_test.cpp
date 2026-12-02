@@ -24,7 +24,10 @@
 //
 // It also holds the 68030's answer to the CIIN input (checkCiin030, both
 // caches, [B] MC68030UM-1989 § 5.7.1, § 6.1, § 6.1.2.1), the core half of
-// the board answers ciin_board_test holds (docs/CACHE_BUS_030.md).
+// the board answers ciin_board_test holds (docs/CACHE_BUS_030.md), and
+// the /CDIS input of the 68020 and the 68030 (checkCdis, queue patch 18,
+// [B] MC68020UM-1992 § 3.10, § 4.3; MC68030UM-1989 § 5.11.1, § 6.1), the
+// core half of glue_cdis_test.
 
 #include "MoiraCompat.h"
 
@@ -79,10 +82,16 @@ public:
     // while `ciinOn`; a program byte write to kCiinSwitch sets it.
     static constexpr u32 kCiinLo = 0x20000, kCiinHi = 0x30000, kCiinSwitch = 0x3FFF0;
     bool ciinOn = false;
+    // CDIS (checkCdis): a program byte write to kCdisSwitch drives the pin
+    // (non-zero asserts it), as a board's port bit would.
+    static constexpr u32 kCdisSwitch = 0x3FFF4;
 
 private:
     bool ciin(u32 a) const override { return ciinOn && a >= kCiinLo && a < kCiinHi; }
-    void control(u32 a, u32 v) const { if (a == kCiinSwitch) const_cast<TestCpu *>(this)->ciinOn = v != 0; }
+    void control(u32 a, u32 v) const {
+        if (a == kCiinSwitch) const_cast<TestCpu *>(this)->ciinOn = v != 0;
+        if (a == kCdisSwitch) const_cast<TestCpu *>(this)->setCDIS(v != 0);
+    }
     void note(bool w, int s, u32 a, u32 v) const { bus.push_back({w, s, a, v, getClock()}); }
     u8 read8(u32 a) const override { u8 v = get8(a); note(false, 1, a, v); return v; }
     u16 read16(u32 a) const override { u16 v = get16(a); note(false, 2, a, v); return v; }
@@ -129,6 +138,7 @@ struct Asm {
     Asm &moveLAbsD2(u32 a)        { return w(0x2439).l(a); }                   // MOVE.L a,D2
     Asm &moveLD0Abs(u32 a)        { return w(0x23C0).l(a); }                   // MOVE.L D0,a
     Asm &moveB1Abs(u32 a)         { return w(0x13FC).w(0x0001).l(a); }         // MOVE.B #1,a
+    Asm &moveB0Abs(u32 a)         { return w(0x13FC).w(0x0000).l(a); }         // MOVE.B #0,a
     // D0 = n-1; loop: ADDQ.L #1,D1 ; NOP ; DBRA D0,loop
     Asm &loop(int n) { moveqD0(int8_t(n - 1)); u32 top = pc; addqL1D1(); nop(); return dbraD0(top); }
 };
@@ -741,6 +751,124 @@ void checkSaveState(Model model)
           whole.d1);
 }
 
+// ── /CDIS: the cache disable input (68020 i-cache, 68030 both caches) ──
+// Queue patch 18 (Moira::setCDIS). MMU off, no CIIN; the program drives the
+// pin through kCdisSwitch, or the host asserts it before the run.
+//   [B] MC68030UM-1989 § 6.1 (PDF p. 305): "The assertion of CDIS disables
+//       the caches, regardless of the state of the enable bits in CACR";
+//       (p. 307) an access is cachable only if "the CDIS signal is negated".
+//   [B] MC68030UM-1989 § 5.11.1 (PDF p. 301): "CDIS does not flush the data
+//       and instruction caches; entries remain unaltered, and become
+//       available again when CDIS is negated."
+//   [B] MC68020UM-1992 § 4.3 (PDF p. 47): "The assertion of CDIS disables
+//       the cache, regardless of the state of the E-bit in the CACR";
+//       § 3.10 (p. 43): "CDIS does not flush the instruction cache; entries
+//       remain unaltered and become available again when CDIS is negated."
+struct CdisRun { std::vector<Access> bus; u32 d2 = 0; u32 cacr = 0; bool pin = false; };
+
+CdisRun runCdis(Model model, void (*build)(Asm &), bool cdisFromStart)
+{
+    auto c = std::make_unique<TestCpu>();
+    c->setModel(model);
+    c->put32(0x20000, 0x12345678);
+    { Asm s{*c, 0x21000}; s.loop(3).rts(); }
+    Asm a{*c, 0x1000};
+    build(a);
+    c->put16(kEnd, 0x60FE);
+    c->put32(0, kStack); c->put32(4, 0x1000);
+    c->reset();
+    c->setCDIS(cdisFromStart);
+    std::vector<Step> steps;
+    run(*c, 100000, steps);
+    CdisRun r;
+    for (auto &s : steps) r.bus.insert(r.bus.end(), s.bus.begin(), s.bus.end());
+    r.d2 = c->getD(2); r.cacr = c->getCACR(); r.pin = c->getCDIS();
+    return r;
+}
+
+void cdisCall(Asm &a)     { a.setCacr(CACR::E).jsr(0x21000).end(); }
+void cdisCallOff(Asm &a)  { a.setCacr(0).jsr(0x21000).end(); }
+// Fill (pin negated) | call under the pin | call after negation.
+void cdisPulse(Asm &a)
+{
+    a.setCacr(CACR::E).jsr(0x21000).moveB1Abs(TestCpu::kCdisSwitch).jsr(0x21000)
+     .moveB0Abs(TestCpu::kCdisSwitch).jsr(0x21000).end();
+}
+void cdisData(Asm &a)     { a.setCacr(CACR::ED).moveLAbsD2(0x20000).moveLAbsD2(0x20000).moveLAbsD2(0x20000).end(); }
+// Fill (pin negated) | two reads under the pin | one read after negation.
+void cdisDataPulse(Asm &a)
+{
+    a.setCacr(CACR::ED).moveLAbsD2(0x20000).moveB1Abs(TestCpu::kCdisSwitch)
+     .moveLAbsD2(0x20000).moveLAbsD2(0x20000).moveB0Abs(TestCpu::kCdisSwitch)
+     .moveLAbsD2(0x20000).end();
+}
+
+void checkCdis(Model model)
+{
+    // ── The pin's default, and the CACR it leaves alone ──────────────────
+    {
+        TestCpu c;
+        c.setModel(model);
+        CHECK(!c.getCDIS(), "CDIS: asserted in the power-up state");
+    }
+    const CdisRun on = runCdis(model, cdisCall, true);
+    CHECK(on.pin && on.cacr == CACR::E,
+          "CDIS asserted: pin %d, CACR %X, expected the pin kept and CACR = E", on.pin, on.cacr);
+
+    // ── Instruction cache: no hit, no fill ───────────────────────────────
+    const int filled = reads(runCdis(model, cdisCall, false).bus, 0x21000, 0x2100C);
+    const int off = reads(runCdis(model, cdisCallOff, false).bus, 0x21000, 0x2100C);
+    const int disabled = reads(on.bus, 0x21000, 0x2100C);
+    CHECK(filled == 3, "CDIS negated: %d reads of the subroutine's lines, expected 3 fills", filled);
+    CHECK(off > filled && disabled == off,
+          "CDIS asserted with E set: %d reads of the subroutine's lines, expected %d as "
+          "with E clear (no hit, no fill)", disabled, off);
+
+    // ── Instruction cache: entries survive and serve again ───────────────
+    // First call fills (3 reads), the second under the pin reads as a call
+    // with E clear, the third after negation makes no read at all: the
+    // entries filled before the pin are served again.
+    const int pulse = reads(runCdis(model, cdisPulse, false).bus, 0x21000, 0x2100C);
+    CHECK(pulse == filled + off,
+          "CDIS pulse: %d reads of the subroutine's lines, expected %d (fill %d, "
+          "disabled call %d, then hits)", pulse, filled + off, filled, off);
+
+    // ── Save state: the pin travels, and still disables after the load ───
+    for (bool pin : { false, true }) {
+        auto a = std::make_unique<TestCpu>();
+        a->setModel(model);
+        a->reset();
+        a->setCDIS(pin);
+        std::vector<u8> state;
+        Writer w{state}; a->pomVisitState(w);
+        auto b = std::make_unique<TestCpu>();
+        b->setModel(model);
+        Reader r{state}; b->pomVisitState(r);
+        CHECK(r.pos == state.size() && b->getCDIS() == pin,
+              "CDIS save state: pin %d restored as %d (%zu of %zu bytes)",
+              pin, b->getCDIS(), r.pos, state.size());
+        b->reset();
+        CHECK(b->getCDIS() == pin, "CDIS: reset() changed the pin (%d -> %d)", pin, b->getCDIS());
+    }
+
+    if (model != Model::M68030) return;
+
+    // ── Data cache (68030): no hit, no fill ──────────────────────────────
+    const CdisRun dn = runCdis(model, cdisData, false), dd = runCdis(model, cdisData, true);
+    CHECK(reads(dn.bus, 0x20000, 0x20004) == 1,
+          "data, CDIS negated: %d reads of $20000 for three MOVE.L, expected 1",
+          reads(dn.bus, 0x20000, 0x20004));
+    CHECK(reads(dd.bus, 0x20000, 0x20004) == 3 && dd.d2 == 0x12345678,
+          "data, CDIS asserted: %d reads of $20000 for three MOVE.L, expected 3 (no hit, "
+          "no fill); D2=%08X", reads(dd.bus, 0x20000, 0x20004), dd.d2);
+
+    // ── Data cache (68030): the entry survives and serves again ──────────
+    const CdisRun dp = runCdis(model, cdisDataPulse, false);
+    CHECK(reads(dp.bus, 0x20000, 0x20004) == 3 && dp.d2 == 0x12345678,
+          "data, CDIS pulse: %d reads of $20000, expected 3 (fill, two under the pin, "
+          "then a hit); D2=%08X", reads(dp.bus, 0x20000, 0x20004), dp.d2);
+}
+
 // --dump: every program's trace, for comparing cores (icache_compare).
 void dump()
 {
@@ -777,16 +905,18 @@ int main(int argc, char **argv)
         checkModel(m);
         checkManualLoops(m);
         checkSaveState(m);
+        checkCdis(m);
     }
     modelName = "68040";
     checkExpiredDbcc040();
     modelName = "68030";
     checkCiin030();
+    checkCdis(Model::M68030);
     if (failures) {
         std::printf("[icache020_test] FAIL: %d check(s)\n", failures);
         return 1;
     }
     std::printf("[icache020_test] OK: 68020/EC020 i-cache hit/miss, port split, "
-                "E/F/CE/C, FC2 tag, stale code, cycles, save state; 68030 CIIN\n");
+                "E/F/CE/C, FC2 tag, stale code, cycles, save state, CDIS; 68030 CIIN, CDIS\n");
     return 0;
 }

@@ -296,6 +296,10 @@ JIT translations directly, via `jitMapChanged()` ([§4](#4-jit--the-second-execu
   not see the local patch queue). The host owns the configuration: a load
   never changes it. `moira_state_test` loads fresh bare CPUs at executed
   PMMU/FPU continuation boundaries and checks resumed execution.
+- **Format v43** adds the CPU's /CDIS pin to Dirk's stream (queue patch
+  18), one byte after `ipl`. On the GLUE boards it is a copy of VIA2 PB0:
+  `MacIIMemory::updateCdis` re-drives it after either chunk is restored
+  (`glue_cdis_test`). Versions through v42 are refused.
 - **Format v42** replaces the CPU payload with Dirk's `serialize()`: his
   order and field set, and the ATCs of both MMUs, which were flushed on
   load before. A restored machine keeps the table-search timing of one

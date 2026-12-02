@@ -345,7 +345,11 @@ inline constexpr char     kMagic[8]  = {'P','O','M','6','8','K','S','S'};
 // order and his field set, the ATCs of both MMUs included (they were
 // flushed on load), behind POM68K's LC040 soft-FPU flag. Same state,
 // another layout: a v41 snapshot cannot be read.
-inline constexpr u32      kVersion   = 42;
+// v43 (2026-12-03): Dirk's stream carries the CPU's /CDIS pin, one byte
+// right after `ipl` (queue patch 18, "68020/68030: the CDIS input disables
+// the caches"); on the GLUE boards it follows VIA2 PB0 (MacIIMemory). A v42
+// reader would read it as nmiTaken.
+inline constexpr u32      kVersion   = 43;
 
 struct Header {
     u32 version     = kVersion;

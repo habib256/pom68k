@@ -16,10 +16,10 @@ its 158 rows against Dirk's rewrite).
 | distinct `pom*` extension identifiers | **0** (0 of them `pomJit*`) | `grep -rhoE '\bpom[A-Za-z0-9_]*' Moira/ \| sort -u \| wc -l` |
 | `POM68K`-marked lines | **0** | `grep -rn POM68K Moira/ \| wc -l` |
 | source files carrying a marker | **0 of 50** | `grep -rln POM68K Moira/ \| wc -l` |
-| patches in the queue below | **17** | `ls extern/moira/patches/*.patch` |
+| patches in the queue below | **18** | `ls extern/moira/patches/*.patch` |
 
 Each patch is one commit on top of the base, with its gate or reproducer
-listed below. Patches 1-4, 7, 12-17 cite the manual passages they
+listed below. Patches 1-4, 7, 12-18 cite the manual passages they
 implement (12's 68040 half is [F]); 9 infers its rule from three passages;
 5, 6 and 8 cite none; 10 and 11 rest on SingleStepTests only. `patches/queue.tsv` records
 each patch's evidence, upstream pull request and gates, and
@@ -106,6 +106,13 @@ reproduced on unmodified `5011f37`, absent before #58). Upstream's Musashi
 facade, built with `MOIRA_VIRTUAL_API=false`, does not define patch 5's
 delegate: its `callbacksmoira` and `sim` targets do not link with the queue.
 
+**Patch 18 (2026-12-03).** The core had no /CDIS input, so a board that
+wires the pin (the GLUE family, VIA2 PB0; `docs/CACHE_BUS_030.md` § 3)
+could not express it. Patch 18 adds `setCDIS()`/`getCDIS()`; its stream
+byte moved POM68K's save-state format to v43. It is prepared upstream as
+branch `68030-cdis` (`9814442` on `5011f37`, with a `MmuExecTests` case),
+draft in `pr-drafts/68030-cdis.md`.
+
 **Updating the base.** Fetch his `master`, read every new commit touching
 `Moira/` (he fixes things in parallel: his `58e0405b` made one of ours
 redundant), rebase the queue (`git am` the patches on a clone at the new
@@ -133,6 +140,7 @@ on the pristine and the patched tree, then the machine tiers.
 | 15 | MMU: a misaligned access that crosses a page translates its second page | `Moira.h`, `MoiraDataflow.h`, `MoiraDataflow_cpp.h`, `MoiraExecMMU_cpp.h` | MC68040UM 8.4.6.2 (MA, original SIZE), 8.4.6.4 (FA = first byte); MC68030UM 9, 9.7.2 (pages of at least 256 bytes: only an access past a 256-byte boundary is checked): the second part went to `phys + 2`, a wrong physical page under a non-contiguous mapping, and an invalid second page took no fault. `translateAcross()` translates the second long word; `readAcross()`/`writeAcross()` split a crossing word into bytes. 68030 frame of a second-page fault (second page's logical address, original size) is [F]; MC68040UM 4.1's double access to the first page is not modelled (both pages are translated first) | `moira_rules_test` |
 | 16 | 68020: report a locked read-modify-write fault with RM too | `MoiraDataflow_cpp.h`, `MoiraExceptions.h`, `MoiraExceptions_cpp.h`, `MoiraExec_cpp.h` | MC68020UM 6.2.1-6.2.3: RM marks a fault in a data cycle of TAS, CAS or CAS2; with RM set and DF cleared RTE continues behind the instruction, with DF set it reruns it. Upstream (PR #56, #58) does this on the 68030 and later; the patch sets RM on the 68020 and stacks the end of the instruction in the same internal word (SP + $14) of the 68020 long frame; RTE then cancels the 68020 restart, whose rollback took an indexed operand's frame (PC behind the instruction words) for an untouched one. A 68020 handler that emulated TAS looped before (findings_repro case 6: 14 bus errors). The 68040 LK bit is not covered | `berr020_test` |
 | 17 | 68030: instruction fetches are not read-modify-write cycles for the MMU | `MoiraExecMMU_cpp.h` | MC68030UM 7.1.1: RMC "is asserted at the beginning of the first bus cycle of a read-modify-write operation, and remains asserted until completion of the final bus cycle of the operation"; 7.3.3, Figure 7-29: the bus is locked for the operand read and write only; 8.2.3 and 9.5.1.1: the MMU takes a cycle with RMC asserted as a write. Upstream (PR #58, `22ab31b`) passed the mark for every translation while `rmwCycle` is set, the extension words and the final prefetch included: the code page was marked modified and a write-protected code page faulted on the fetch. The mark now goes with data space only. Corrects our own merged PR; to be proposed upstream | `moira_rules_test` |
+| 18 | 68020/68030: the CDIS input disables the caches | `Cache/Cache.h`, `Cache/Cache.cpp`, `Moira.h`, `Moira.cpp`, `MoiraSerialize_cpp.h` | MC68030UM 6.1: the assertion of CDIS "disables the caches, regardless of the state of the enable bits in CACR"; 5.11.1: it "does not flush" them, the entries serve again once it is negated; MC68020UM 4.3 and 3.10 say the same of the 68020 instruction cache. `setCDIS()`/`getCDIS()` beside `setIPL()`; while asserted `refresh()` keeps both caches inactive; a write hit bypasses the cache as with ED cleared (7.6; the manuals do not say, [F]); negated at power-up, kept across `reset()`, serialized after `ipl` (save-state format v43). POM68K drives it from VIA2 PB0 on the GLUE boards (`MacIIMemory::updateCdis`); no ROM writes that bit | `icache020_test`, `glue_cdis_test` |
 
 Patch 11 is exercised alone by `sst68000 --only DIVS,DIVU` on the
 SingleStepTests 68000/v1 corpus; `system_boot_etalon` is the Plus boot

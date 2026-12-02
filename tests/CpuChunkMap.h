@@ -60,7 +60,7 @@ inline constexpr Field kFields[] = {
     POM68K_CHUNK_REGS("reg."),
     {"queue.edb", 2}, {"queue.irc", 2}, {"queue.ird", 2},
     {"budget.penalty", 4}, {"budget.accumulated", 4}, {"budget.stalled", 4},
-    {"ipl", 1}, {"nmiTaken", 1}, {"fcl", 1}, {"fcSource", 1},
+    {"ipl", 1}, {"cdis", 1}, {"nmiTaken", 1}, {"fcl", 1}, {"fcSource", 1},
     {"loopModeDelay", 4}, {"readBuffer", 2}, {"writeBuffer", 2},
     {"flags", 4},
     {"restart.valid", 1},

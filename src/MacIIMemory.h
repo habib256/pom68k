@@ -377,6 +377,7 @@ public:
             // the engine replays blocks recorded against the previous
             // session's memory.
             if (jitGuard_) jitGuard_->invalidate();
+            updateCdis();                    // VIA2 PB0 was just restored
         }
     }
 
@@ -486,4 +487,33 @@ public:
     // [F] IIx: schematic not read. Settled by: the IIx logic board schematic.
     // Moira samples it on a 68030 only; the Mac II and II FDHD run a 68020.
     static constexpr bool ciin(uint32_t) noexcept { return false; }
+
+    // ── /CDIS, the CPU's cache disable input, from VIA2 PB0 ──
+    // This class owns VIA2, so it owns the pin: updateCdis() drives the
+    // CPU's /CDIS (Moira::setCDIS, queue patch 18) from cdisAsserted() after
+    // every VIA2 ORB or DDRB write, after reset() and after a load (here and
+    // in Cpu020::visit, so the pin follows the restored VIA2 whichever chunk
+    // is restored last). docs/CACHE_BUS_030.md § 3.
+    // [B] IIcx: SCH 050-0245-A, PDF pp. 1 and 4 — VIA2 UH6 PB0 (pin 10)
+    //     wired straight to the 68030's CDIS (UK10 H12).
+    // [B] SE/30: SCH se30_original.pdf (050-0253-01), PDF p. 4 — VIA2 UK11
+    //     PB0 (pin 10) to CDIS*.
+    // [B] Mac II (68020), IIx: Guide to the Macintosh Family Hardware 2nd
+    //     ed., Table 4-15, PDF p. 213 — v2CDis = VIA2 PB0, "0 = disable main
+    //     processor's instruction and data caches"; schematics not read.
+    // [B] MC68030UM-1989 § 5.11.1, § 6.1 and MC68020UM-1992 § 3.10, § 4.3:
+    //     asserted, the pin disables the caches whatever CACR says, without
+    //     flushing them.
+    // [C] mac-rom f40a647e HardwareEqu.a:1205-1221 and ROM 97221136
+    //     $00714-$0073C: the ROM keeps PB0 an input and no code writes
+    //     v2CDis, so a shipping ROM never asserts the pin.
+    // Asserted only while the VIA drives PB0 low (DDRB bit 0 = 1, ORB bit
+    // 0 = 0). An input PB0 is taken as negated:
+    // [F] Unknown: the level the pin sees while PB0 is an input — no pull-up
+    //     is drawn on that net. Settled by: the 65C22's input-pin level on
+    //     this net, a voltmeter on a real board.
+    bool cdisAsserted() const {
+        return (via2_.ddrb() & 0x01) && !(via2_.portB() & 0x01);
+    }
+    void updateCdis();
 };

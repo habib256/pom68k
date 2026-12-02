@@ -45,9 +45,14 @@ public:
     // dropped it would run the fan-out on a stale deadline until the next
     // flush. The savestate gates catch the omission — that is why the
     // contract in TODO § Fidélité names this line explicitly.
+    // The /CDIS byte in the CPU payload is a copy of a board line: after a
+    // load the board re-drives it from the restored VIA2 PB0
+    // (MacIIMemory::updateCdis), so a stale or inconsistent copy never
+    // outlives the load, whichever of the two chunks is restored last.
     template <class Ar> void visit(Ar& ar) {
         visitCpuCommon(ar);
         ar(lastPeriphClock_, periphDeadline_);
+        if constexpr (Ar::loading) mem_.updateCdis();
     }
 
 private:

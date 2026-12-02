@@ -133,6 +133,9 @@ protected:
     // Current value on the IPL (Interrupt Priority Level) pins
     u8 ipl {};
 
+    // Current value on the CDIS (Cache Disable) pin (68020, 68030)
+    bool cdis {};
+
     // Set when a level 7 interrupt is taken; cleared when the pins leave level 7
     bool nmiTaken {};
     
@@ -879,6 +882,29 @@ public:
      * @param val  The interrupt level (0 - 7)
      */
     void setIPL(u8 val);
+
+    /** @brief Retrieves the value on the Cache Disable (CDIS) pin
+     *  @return true if the pin is asserted
+     */
+    bool getCDIS() const { return cdis; }
+
+    /** @brief Sets the value on the Cache Disable (CDIS) pin
+     *
+     * Asserting the pin disables the on-chip caches, regardless of the enable
+     * bits in the CACR. Lookups don't hit and misses don't fill the caches.
+     * The caches are not flushed: Their entries remain unaltered and are
+     * served again once the pin is negated. The CACR keeps its value. While
+     * the pin is asserted, the caches behave as if the enable bits were
+     * cleared. This includes writes, which don't update an entry they hit.
+     *
+     * The pin affects the caches that are emulated, i.e., the instruction
+     * cache of the 68020 and both caches of the 68030. The 68040 has a CDIS
+     * pin, too, but its caches are not emulated. The pin is negated in the
+     * power-up state and keeps its value across a reset.
+     *
+     * @param val  true asserts the pin, false negates it
+     */
+    void setCDIS(bool val);
 
 
     //

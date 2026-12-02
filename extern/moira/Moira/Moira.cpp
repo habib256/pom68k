@@ -208,6 +208,7 @@ Moira::clearState()
     queue = { };
     budget = { };
     ipl = 0;
+    cdis = false;
     nmiTaken = false;
     fcl = 2;
     fcSource = 0;
@@ -418,6 +419,17 @@ Moira::setIPL(u8 val)
         
         ipl = val;
         flags |= State::CHECK_IRQ;
+    }
+}
+
+void
+Moira::setCDIS(bool val)
+{
+    if (cdis != val) {
+
+        cdis = val;
+        iCache.refresh();
+        dCache.refresh();
     }
 }
 

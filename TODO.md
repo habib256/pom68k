@@ -406,10 +406,25 @@ Chaque ligne d'une liste se corrige (correctif de la file), se tranche
   et PowerBook 150 : *se règle par* le schéma de chaque carte (ou une
   Developer Note qui nomme la broche) ; la Duo EVT et la feuille de rappel du
   SE/30 d'origine sont à relire.
-- [ ] **/CDIS sur les cartes GLUE (VIA2 PB0), en cours** — patch du cœur
-  préparé à part (`setCDIS`, sans vidage) puis `MacIIMemory` qui lève la
-  ligne quand DDRB0 = 1 et ORB0 = 0 ; niveau de PB0 en entrée [F]
-  (`docs/CACHE_BUS_030.md` § 3, § 7, § 8 items 1-2).
+- [ ] **/CDIS : ce qui reste [F] et la proposition amont.** Modélisé le
+  2026-12-03 (correctif 18 de la file, relais VIA2 PB0 de `MacIIMemory`,
+  `icache020_test` § `checkCdis`, `glue_cdis_test`). Restent : le niveau de
+  la broche quand PB0 est une entrée (pris comme relâché ; *se règle par* le
+  niveau d'entrée du 65C22 sur ce net, un voltmètre sur une vraie carte), la
+  latence de la broche et l'écriture qui touche une entrée pendant qu'elle
+  est levée (*se règle par* une capture sur 68030), et le câblage des cartes
+  non lues (`docs/CACHE_BUS_030.md` § 8 items 1-3). Proposer la branche
+  `68030-cdis` à Dirk (brouillon `extern/moira/pr-drafts/68030-cdis.md`,
+  jamais publié sans l'accord du propriétaire sur le texte exact).
+- [ ] **Traduction transparente 68030 avec TC.E = 0** — MC68030UM § 9.7.3
+  (p. 477) : les registres TT traduisent même MMU désactivée, alors que
+  `Moira::translate` rend la main avant le test TT. Aucune machine mesurée
+  ne l'atteint (`*_cimap*_etalon`, `docs/CACHE_BUS_030.md` § 7) ; correctif
+  amont en préparation (moira-pr), à ne pas vendre avant sa revue.
+- [ ] **Deux registres TT 68030 qui concordent : leurs bits CI se
+  combinent** — MC68030UM § 9.3 (p. 447) ; `MMU030::translate` prend le CI du
+  premier. Aucune machine mesurée ne l'atteint ; correctif amont en
+  préparation (moira-pr), à ne pas vendre avant sa revue.
 - [ ] **Terminaison de bus par région** (largeur DSACK, STERM, CBACK/rafale
   par carte, `docs/CACHE_BUS_030.md` § 5-7) : chaque `*Memory` répond pour
   sa région, `dsack()` ne fait que relayer ; délégué STERM/CBACK au cœur.

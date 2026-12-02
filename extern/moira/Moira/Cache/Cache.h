@@ -78,6 +78,13 @@ namespace MOIRA_NAMESPACE {
  * valid keep being served as hits (and are updated by writes). The clear-entry
  * bits invalidate the longword selected by the CAAR register.
  *
+ * Cache disable
+ *
+ * The CDIS input disables the caches, regardless of the enable bits in the
+ * CACR (see Moira::setCDIS). While it is asserted, the caches behave as if
+ * the enable bits were cleared. The entries are not flushed and are served
+ * again once the pin is negated.
+ *
  * Misses and burst fills
  *
  * A miss reads the missing longword. If burst fills are enabled, the cache is
@@ -159,7 +166,7 @@ public:
     // Indicates whether this cache is part of the emulated CPU (change via setEmulated)
     bool emulated = false;
 
-    // Indicates whether the cache is emulated and enabled in the CACR
+    // Indicates whether the cache is emulated, enabled in the CACR and not disabled by CDIS
     bool active = false;
 
     // Indicates whether the CACR freezes the cache (no new entries are allocated)
@@ -168,7 +175,7 @@ public:
     // Selects whether this cache is part of the emulated CPU
     void setEmulated(bool value) { emulated = value; refresh(); }
 
-    // Derives the active and frozen flags from the CACR (call whenever it changes)
+    // Derives the active and frozen flags from the CACR and CDIS (call whenever one of them changes)
     virtual void refresh() = 0;
 
     // Indicates whether a miss at a physical address is served by a burst fill.
@@ -245,7 +252,7 @@ public:
 
     /* The contents cover the cached longwords, the tags and the valid bits.
      * The layout is derived from the CPU model, and the active and frozen
-     * flags are derived from CACR (see Moira::serialize()).
+     * flags are derived from CACR and CDIS (see Moira::serialize()).
      */
 
     // Erases the contents (power-up state)

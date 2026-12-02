@@ -108,7 +108,7 @@ Cache::burstFill(u32 logical, u32 physical, bool supervisor)
 void
 ICache::refresh()
 {
-    active = emulated && (moira.reg.cacr & CACR::E);
+    active = emulated && (moira.reg.cacr & CACR::E) && !moira.cdis;
     frozen = moira.reg.cacr & CACR::F;
 }
 
@@ -208,7 +208,7 @@ ICache::fetch(u32 addr, bool &busAccess, u32 &phys)
 void
 DCache::refresh()
 {
-    active = emulated && (moira.reg.cacr & CACR::ED);
+    active = emulated && (moira.reg.cacr & CACR::ED) && !moira.cdis;
     frozen = moira.reg.cacr & CACR::FD;
 }
 

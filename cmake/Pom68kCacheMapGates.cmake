@@ -5,6 +5,14 @@ add_executable(ciin_board_test tests/ciin_board_test.cpp)
 target_link_libraries(ciin_board_test PRIVATE pom68k_core)
 add_test(NAME ciin_board_test COMMAND ciin_board_test)
 
+# /CDIS on the GLUE boards (docs/CACHE_BUS_030.md § 3): MacIIMemory relays
+# VIA2 PB0 to the CPU pin; the core half is icache020_test's checkCdis. Runs
+# from the source tree: it also checks that no other board calls setCDIS().
+add_executable(glue_cdis_test tests/glue_cdis_test.cpp)
+target_link_libraries(glue_cdis_test PRIVATE pom68k_core)
+add_test(NAME glue_cdis_test COMMAND glue_cdis_test
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 # What each 68030 ROM + System leaves cachable, measured at the Finder
 # (tests/CacheInhibitProbe.h, docs/CACHE_BUS_030.md § 4.3): the boot etalon
 # of the profile, with POM68K_TEST_CIMAP=<slug>, reads TC/CRP/SRP/TT0/TT1/CACR,

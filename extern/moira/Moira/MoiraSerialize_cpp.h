@@ -58,7 +58,7 @@ Moira::serialize(A &ar)
     serialize(ar, reg);
     ar << queue.edb << queue.irc << queue.ird;
     ar << budget.penalty << budget.accumulated << budget.stalled;
-    ar << ipl << nmiTaken << fcl << fcSource << loopModeDelay << readBuffer << writeBuffer;
+    ar << ipl << cdis << nmiTaken << fcl << fcSource << loopModeDelay << readBuffer << writeBuffer;
 
     // The debugger flags keep their current values
     auto debug = flags & debuggerFlags;

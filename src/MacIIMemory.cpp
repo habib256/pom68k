@@ -171,6 +171,11 @@ void MacIIMemory::reset() {
     via2_.setCb1(true);
     via2_.setCb2(true);
     refreshVia2PortA();
+    updateCdis();                            // VIA reset: PB0 an input, negated
+}
+
+void MacIIMemory::updateCdis() {
+    if (cpu_) cpu_->setCDIS(cdisAsserted());
 }
 
 void MacIIMemory::applyRamBank() {
@@ -413,6 +418,8 @@ uint16_t MacIIMemory::viaAccess(Via6522& via, uint32_t addr, bool write, uint16_
             }
             // MAME hmmu_via2_out_b: PB3=0 → HMMU_ENABLE_II, PB3=1 → disable.
             updateHmmuFromVia2();
+            // PB0 → the CPU's /CDIS (cdisAsserted, MacIIMemory.h).
+            updateCdis();
         }
         if (!isVia1 && reg == Via6522::IFR)
             via2Irq_ = via.irqAsserted();
