@@ -629,6 +629,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-03 (fourth) — x86-64 leg on 51acb33a: the -Werror build is clean, asset-free and unit tiers green, the 13 SST gates agree with AArch64 vector for vector; sst68030_solo sits 13 vectors above its floor on both hosts](#2026-12-03-x64-leg)
 - [2026-12-03 (third) — /CDIS is modelled: Moira takes the pin (queue patch 18, format v43) and the GLUE boards drive it from VIA2 PB0, which no ROM writes](#2026-12-03-cdis-glue)
 - [2026-12-03 (second) — CIIN is each board's answer (negated everywhere), and the MMU mapping the ROMs build was measured at the Finder: no 68030 profile leaves I/O cachable](#2026-12-03-ciin-cimap)
 - [2026-12-03 — Save states adopt Dirk's Moira::serialize() for the CPU; the ATCs now travel (format v42)](#2026-12-03-moira-serialize)
@@ -1479,6 +1480,38 @@ Newest first.
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
 
 ---
+
+<a id="2026-12-03-x64-leg"></a>
+## 2026-12-03 (fourth) — x86-64 leg on 51acb33a: the -Werror build is clean, asset-free and unit tiers green, the 13 SST gates agree with AArch64 vector for vector; sst68030_solo sits 13 vectors above its floor on both hosts
+
+**Build.** `build-x64-proof` (x86_64 under Rosetta on the M4, AppleClang
+21, RelWithDebInfo, `POM68K_JIT_BACKENDS=x64`, `POM68K_LTO=OFF`,
+`POM68K_NATIVE=OFF`) reconfigured with CI's warning recipe,
+`POM68K_WARNINGS=ON` and `POM68K_WERROR=ON`, and rebuilt from scratch at
+`-j4 -k`: every compile succeeds with no warning; only the GUI application
+fails to link (no x86_64 GLFW on this host, as before). No source edit was
+needed. 592 gates register here, the same 592 as on AArch64 (110 union
+gates absent on both: the JIT is compiled out); the x86_64 section of
+`STATUS.md` was regenerated from this configure (it still said 536, and
+`docs_test` failed on it).
+
+**Gates.** Run while the AArch64 machine tier occupied `build/`, so every
+gate labelled `m040`, `m030` or `etalon` was excluded (`-LE`), including 14
+asset-free component gates that carry those labels (`msc_parity_test`,
+`q605_*`, `swim2*`, `pb030_*`, …). `asset-none`: 140 executed, 3
+soft-skipped (the GUI smoke gates, no GUI binary), 0 failed after the
+`STATUS.md` regeneration; `unit|jit`: 168/168 executed, among them
+`ciin_board_test`, `glue_cdis_test`, `moira_queue_test` and the 13 SST
+gates, each on its floor. A scratch AArch64 tree built `sst68030` and
+`sst68040` alone from the same sources: the 71 per-file counts of the 12
+corpus gates are identical on both hosts. `sst68030_solo` reports 3652/5592
+against a floor of 3639 on both, with `RAISE` on four files
+(fault_identity 189, fault_tt 219, random_identity 265, random_tt 275):
+the gain does not depend on the host (which commit brought it was not
+bisected: the 030 corpora had not run since the floors were last set);
+the floors were left for the owner to raise. Not run: the machine
+tier `m040|m030|etalon` (with the new `*_cimap_etalon`) and the 14 gates
+above, to replay once the AArch64 tier has finished.
 
 <a id="2026-12-03-cdis-glue"></a>
 ## 2026-12-03 (third) — /CDIS is modelled: Moira takes the pin (queue patch 18, format v43) and the GLUE boards drive it from VIA2 PB0, which no ROM writes

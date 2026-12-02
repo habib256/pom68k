@@ -1,6 +1,6 @@
 # CHANGELOG — index by subsystem
 
-**Generated** by `tools/changelog_index.py` from the 911 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
+**Generated** by `tools/changelog_index.py` from the 912 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
 
 `CHANGELOG.md` carries two indexes of its own — [by date](CHANGELOG.md#index-by-date), newest first, and [by topic](CHANGELOG.md#index-by-topic), phrased as the question a reader arrives with. This third one answers a different question: *everything that ever happened to one subsystem*.
 
@@ -8,7 +8,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 
 | Subsystem | Entries |
 |---|---:|
-| [JIT — the second execution engine](#jit--the-second-execution-engine) | 117 |
+| [JIT — the second execution engine](#jit--the-second-execution-engine) | 118 |
 | [CPU cores, MMU, FPU and the WinUAE oracle](#cpu-cores-mmu-fpu-and-the-winuae-oracle) | 183 |
 | [MCU firmware LLE — Egret, Cuda, PIC, PG&E](#mcu-firmware-lle--egret-cuda-pic-pge) | 38 |
 | [Storage — SCSI, IWM, SWIM, media](#storage--scsi-iwm-swim-media) | 106 |
@@ -143,6 +143,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 - **2026-11-21 (eighth)** — [The JIT no longer runs a 68000 or a 68020: it lost on one and did nothing on the other; the 68000 interpreter keeps its fetch window](CHANGELOG.md#2026-11-21-no-jit-68000-68020)
 - **2026-11-22 (seventh)** — [The Moira release is published on GitHub, its README corrected; the firmware and media archives built; the Centris soak fails on the a64 backend, not because of D28](CHANGELOG.md#2026-11-22-moira-github-release)
 - **2026-11-22 (third)** — [The 68030 JIT reads PC-relative operands natively again, in program space](CHANGELOG.md#2026-11-22-jit-pc-relative-native)
+- **2026-12-03 (fourth)** — [x86-64 leg on 51acb33a: the -Werror build is clean, asset-free and unit tiers green, the 13 SST gates agree with AArch64 vector for vector; sst68030_solo sits 13 vectors above its floor on both hosts](CHANGELOG.md#2026-12-03-x64-leg)
 
 ## CPU cores, MMU, FPU and the WinUAE oracle
 

@@ -76,9 +76,13 @@ CAS2 et TAS traitées comme des cycles RMW par la MMU). Détail :
    `STATUS.md`.
 2. Le palier machines AArch64 sur `5011f37` + 17 : 317/321 verts
    (316 exécutés), seuls les quatre pins ci-dessus en rouge ; journal
-   conservé hors dépôt. Reste : (a) la jambe x86-64 (sur `35d79ce1` + 17
-   elle s'était arrêtée à 247/321), le build `-Werror` et les 13 gates
-   SST ; (b) la mesure de vitesse AArch64 sur hôte au repos — celle du
+   conservé hors dépôt. Reste : (a) sur x86-64, le palier machines
+   `m040|m030|etalon` et les 14 gates `asset-none` étiquetés `m030`/`m040`
+   (le build `-Werror`, `asset-none` et `unit|jit` hors ces étiquettes et
+   les 13 gates SST sont verts sur `51acb33a`, `CHANGELOG.md` 2026-12-03,
+   quatrième) ; relever les quatre lignes de
+   `tests/sst_floors/sst68030_solo.tsv` que le gate signale `RAISE`
+   (189, 219, 265, 275, identiques sur les deux hôtes) ; (b) la mesure de vitesse AArch64 sur hôte au repos — celle du
    2026-11-29 est provisoire (`HOST BUSY`) ; (c) l'empreinte de
    `jit_bench` (Quadra 605) diffère entre les hôtes — comparer le SHA-256
    de `hdv/MacOS-8.1-boot.vhd` sur x86-64 avec `b0553e21…` (M4)
