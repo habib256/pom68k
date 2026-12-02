@@ -133,7 +133,7 @@ Moira::setCPModel(CPModel model)
     configureUnits();
 
     // The FPU handlers and the disassembler entries depend on the coprocessor
-    if (moira::hasCPI(cpuModel) || moira::hasCPI(dasmModel)) createJumpTable(cpuModel, dasmModel);
+    if (MOIRA_NAMESPACE::hasCPI(cpuModel) || MOIRA_NAMESPACE::hasCPI(dasmModel)) createJumpTable(cpuModel, dasmModel);
 }
 
 void
@@ -155,7 +155,6 @@ Moira::reset()
 {
     mmu.reset();
     fpu.reset();
-    completed.armed = false;
 
     // A bus or address error while the reset vectors are fetched is a double
     // bus fault: the processor halts (MC68030UM 8.1.1)
@@ -178,6 +177,54 @@ Moira::reset()
 
         halt();
     }
+}
+
+void
+Moira::copyState(const Moira &other)
+{
+    // Writing doesn't change the instance, although serialize() is not const
+    ByteWriter writer;
+    const_cast<Moira &>(other).serialize(writer);
+
+    ByteReader reader(writer.data());
+    serialize(reader);
+}
+
+u64
+Moira::checksum() const
+{
+    // Inspecting doesn't change the instance, although serialize() is not const
+    Checksummer checksummer;
+    const_cast<Moira *>(this)->serialize(checksummer);
+
+    return checksummer.checksum();
+}
+
+void
+Moira::clearState()
+{
+    clock = 0;
+    reg = { };
+    queue = { };
+    budget = { };
+    ipl = 0;
+    nmiTaken = false;
+    fcl = 2;
+    fcSource = 0;
+    loopModeDelay = 2;
+    readBuffer = 0;
+    writeBuffer = 0;
+    flags &= debuggerFlags;
+    restart = { };
+    dataCycle = { };
+    rmwCycle = false;
+
+    iCache.clear();
+    dCache.clear();
+    iCache.refresh();
+    dCache.refresh();
+    mmu.reset();
+    fpu.reset();
 }
 
 i64
@@ -476,6 +523,8 @@ Moira::reset()
     fcl = 2;
     fcSource = 0;
     budget = { };
+    dataCycle = { };
+    rmwCycle = false;
 
     iCache.flush();
     dCache.flush();
@@ -495,6 +544,7 @@ Moira::reset()
     reg.pc = (read16OnReset(6) & ~0x1) | reg.pc << 16;
 
     // Fill the prefetch queue
+    if constexpr (MOIRA_NOTIFY_PC) didChangePC(reg.pc);
     SYNC(4);
     queue.irc = read16OnReset(reg.pc & addrMask<C>());
     SYNC(2);

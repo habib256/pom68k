@@ -55,9 +55,10 @@ A split row counts once, under the class of its first item.
    too (his `58e0405`; PR #42). What remains is a handler that completes a
    cycle and clears DF (MC68030UM-1989 §8.2.2), which upstream reruns (rows
    10, 77). **This matters for the Mac:** the ROMs' slot probing and NuBus
-   time-outs go through exactly this path (`berr030_test`); POM68K resolves
-   it locally with queue patch 3 (with 9 and 10), a completed-cycle record
-   that RTE arms when DF is clear.
+   time-outs go through exactly this path (`berr030_test`); his `67e7a46`
+   and PR #56 (`bd510e0`) now complete the cycle on the 68030 from the
+   frame RTE unstacks; queue patch 2 (with 3 and 9) extends it to the 68020
+   and to the second word of a split long word.
 2. **FPU exception delivery is partial.** Since his `186f904` and
    `6946378` and PRs #48/#49: vectors 48-54 are taken pre-instruction
    (format $0) at the next FPU instruction, a 68040 FMOVE out takes a
@@ -76,7 +77,7 @@ A split row counts once, under the class of its first item.
 
 ## Candidates to report first
 
-PRs #42-#53 are merged; the queue's 17 patches are local
+PRs #42-#53, #55, #56 and #58 are merged; the queue's 17 patches are local
 (`extern/moira/patches/queue.tsv`). Small, general, checkable — each still
 to be confirmed in the manual and by a reproducer on his `master` before
 posting:
@@ -113,7 +114,7 @@ U = UNSURE. "Split" marks a row whose items fall in different classes.
 | Row | Class | Note |
 |---|---|---|
 | 1 | C | config macros are `#ifndef`; `MOIRA_MIMIC_MUSASHI` became `MOIRA_COMPATIBILITY` |
-| 2 | C | SST 100 % in his MAME mode; in DEFAULT the 68000 address-error idle and DIV overflow flags/timing are queue patches 11 and 12 (local, SST evidence only) |
+| 2 | C | SST 100 % in his MAME mode; in DEFAULT the 68000 address-error idle and DIV overflow flags/timing are queue patches 10 and 11 (local, SST evidence only) |
 | 3 | C | PMOVE/PTEST/PFLUSH/PLOAD on `MMU030` |
 | 4 | G | malformed PMMU words take illegal, not Line-F; no vector-56 configuration exception |
 | 5 | C | 030 ATC, TT, walk, $A/$B frames — restart model |
@@ -121,7 +122,7 @@ U = UNSURE. "Split" marks a row whose items fall in different classes.
 | 7 | C | his own FPU, compared with UAE's softfloat |
 | 8 | G | no FPU timing; FRESTORE refuses an unknown version or size since PR #48, but a BUSY frame restores nothing and a 68882 refuses a 68881-size frame (the fork and WinUAE accept it; unsettled) |
 | 9 | C | split: the SSW of a host /BERR is completed on the 030/040 (Dirk's 58e0405) and the 020 (PR #42); RTE $A still restarts (restart model, see row 10) |
-| 10 | G | RTE ignores a software-cleared DF upstream; queue patch 3 (with 9 and 10, local) honours it |
+| 10 | C | RTE honours a software-cleared DF upstream on the 68030 since `67e7a46` and PR #56 (`bd510e0`), from the frame, nested faults included; queue patch 2 (with 3 and 9, local) adds the 68020 and the second word of a split long |
 | 11 | G | PMOVE to TC: no prefetch-pipe carry (LC II ROM, grade C) |
 | 12 | C | `isStopped()` |
 | 13 | U | not carried: the inert `irqDelay` left the Mac layer on 2026-11-25; whether a guest needs an IRQ delay after mask lowering is open, grade F, settled by a hardware trace |
@@ -137,7 +138,7 @@ U = UNSURE. "Split" marks a row whose items fall in different classes.
 | 23 | M | save-state ATC flush |
 | 24 | M | 68010 read/write buffers |
 | 25 | G | CALLM/RTM are stubs |
-| 26 | C | 6888x exceptions are taken pre-instruction, format $0, at the next FPU instruction (Dirk's 186f904); no post-instruction frame, which POM68K's 2026-11-24 ruling holds right except for FMOVE FPn,<ea>: that exception is a mid-instruction one, format $9, taken after the store (row 113, queue patch 14) |
+| 26 | C | 6888x exceptions are taken pre-instruction, format $0, at the next FPU instruction (Dirk's 186f904); no post-instruction frame, which POM68K's 2026-11-24 ruling holds right except for FMOVE FPn,<ea>: that exception is a mid-instruction one, format $9, taken after the store (row 113, queue patch 13) |
 | 27 | G | split: vector 11 with format $2 (Dirk's 6946378) and the UNIMP FSAVE frame (PR #49) exist; the vector-55 unsupported-data-type trap and the BUSY/E3 frame are missing |
 | 28 | G | no 040 data-bearing caches |
 | 29 | G | no 6888x mid-instruction state (format $9, BUSY) |
@@ -163,7 +164,7 @@ U = UNSURE. "Split" marks a row whose items fall in different classes.
 | 49 | O | no environment reads |
 | 50 | G | enabled exceptions are posted and taken pre-instruction (format $0); left: OVFL/UNFL not nonmaskable on the 040, the destination kept only for SNAN/OPERR/DZ, FMOVE out takes an enabled exception at once with format $3, integer-destination SNAN/OPERR nonmaskable only with queue patch 7 |
 | 51 | G | FSAVE writes NULL/IDLE/UNIMP (UNIMP since PR #49); no BUSY/E1/E3 frame with the intermediate result, and FSAVE discards a pending trap |
-| 52 | G | split: CLR covered; the last write is the restart-model difference; a handler's DF-clear completion is honoured only with queue patches 3 and 9 (local) |
+| 52 | G | split: CLR covered; the last write is the restart-model difference; a handler's DF-clear completion is honoured upstream on the 68030 (`67e7a46`, PR #56); the 68020 and the second word of a split long need queue patches 2 and 3 (local) |
 | 53 | C | FRESTORE takes a format error for a foreign version or an unknown size; a 6888x refuses $41 (PR #48) |
 | 54 | C | PTEST invalid at level limit |
 | 55 | M | split: interpreter-armed window; assert part O |
@@ -188,7 +189,7 @@ U = UNSURE. "Split" marks a row whose items fall in different classes.
 | 74 | G | 040 MOVEM restarts (repeats memory indirection) |
 | 75 | G | split: 040 ATC fully associative, not 16×4; JIT accounting is M |
 | 76 | M | `MOIRA_ENABLE_JIT` |
-| 77 | G | plain 020 RTE ignores DF upstream; queue patches 3 and 9 (local) serve a cleared-DF read or write, and the second word of a split long, from the frame |
+| 77 | G | plain 020 RTE ignores DF upstream (the 68030 honours it since PR #56); queue patches 2 and 3 (local) serve a cleared-DF read or write on the 68020, and the second word of a split long, from the frame |
 | 78 | C | per-instance FPU environment |
 | 79 | G | bit fields always access a longword (+ byte 5) |
 | 80 | O | 030 MOVES fixup slot |
@@ -224,7 +225,7 @@ U = UNSURE. "Split" marks a row whose items fall in different classes.
 | 110 | C | split: PTEST and the bus share the walk (indirection, target size by DT) — C; a descriptor-read fault returning the preceding address/count is G (the /BERR escapes PTEST, as row 56) |
 | 111 | G | split: a direct-root write leaves the ATC M bit clear — G; the DT=1 root limit with FCL is U [F]: MC68030UM 9.7.1 vs Figure 9-28, the core keeps Dirk's reading (CHANGELOG 2026-11-25) |
 | 112 | C | Dirk's `MMU::peek()` (side-effect free, descriptors via `read16Dasm`); the POM68K debugger uses it since 2026-11-25 |
-| 113 | G | 6888x arithmetic exceptions delivered since Dirk's 186f904: pre-instruction format $0 at the next FPU instruction (BSUN at once); the fork's post-instruction format $2 below the 040 cannot arise; FMOVE out to memory or Dn is mid-instruction format $9 in MC68881UM 6.1 (scan PC at +2, the FMOVE's address at +8, MC68030UM Figure 10-43): Dirk's core defers it, local queue patch 14 (not yet proposed) takes it at once and RTE resumes at the scan PC |
+| 113 | G | 6888x arithmetic exceptions delivered since Dirk's 186f904: pre-instruction format $0 at the next FPU instruction (BSUN at once); the fork's post-instruction format $2 below the 040 cannot arise; FMOVE out to memory or Dn is mid-instruction format $9 in MC68881UM 6.1 (scan PC at +2, the FMOVE's address at +8, MC68030UM Figure 10-43): Dirk's core defers it, local queue patch 13 (not yet proposed) takes it at once and RTE resumes at the scan PC |
 | 114 | O | packed zero (no SoftFloat) |
 | 115 | C | group-2 format $2 instruction address |
 | 116 | O | odd-target checks already gated |

@@ -1,7 +1,7 @@
-From a8281e4ccd9e546496ddeb89a713530ce07aecb1 Mon Sep 17 00:00:00 2001
+From d93a6076bbba88b0209d637769a6baec3af52c40 Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Tue, 24 Nov 2026 01:21:44 +0400
-Subject: [PATCH 10/17] 68020/68030: report the size of the faulted cycle of a
+Subject: [PATCH 09/17] 68020/68030: report the size of the faulted cycle of a
  split long word
 
 When the second word of a long word access faults, the special status word
@@ -29,24 +29,24 @@ also classifies a fault on the second page's word as the second word.
  2 files changed, 16 insertions(+), 2 deletions(-)
 
 diff --git a/Moira/MoiraDataflow.h b/Moira/MoiraDataflow.h
-index 41557bf..2969a7e 100644
+index 4825cdc..d83b69e 100644
 --- a/Moira/MoiraDataflow.h
 +++ b/Moira/MoiraDataflow.h
-@@ -173,7 +173,8 @@ template <Flags F = 0> StackFrame makeFrame(u32 addr, u32 pc);
- template <Flags F = 0> StackFrame makeFrame(u32 addr);
+@@ -174,7 +174,8 @@ template <Flags F = 0> StackFrame makeFrame(u32 addr);
  
  // Adds the special status word to a bus error signaled by the host (68020 and later).
--// addr is the logical address of the access, the fault address of a 68040.
-+// addr is the logical address of the access, the fault address of a 68040; on the
-+// 68020 and 68030 it tells the cycles of a split long word apart.
+ // addr is the logical address of the access. The fault address of a 68030
+-// and a 68040 is derived from it.
++// and a 68040 is derived from it; on the 68020 and 68030 it also tells the
++// cycles of a split long word apart.
  template <Size S, bool W> void completeBusError(BusError &e, u32 addr, bool instructionFetch = false);
  
- // Creates an address error that is raised before the bus cycle has started
+ // Checks whether an access completes a faulted data cycle (68020, 68030). If so, a
 diff --git a/Moira/MoiraDataflow_cpp.h b/Moira/MoiraDataflow_cpp.h
-index 897eefb..99a4a6f 100644
+index 0b2ac21..f277cf9 100644
 --- a/Moira/MoiraDataflow_cpp.h
 +++ b/Moira/MoiraDataflow_cpp.h
-@@ -1261,7 +1261,20 @@ Moira::completeBusError(BusError &e, u32 addr, bool instructionFetch)
+@@ -1252,7 +1252,20 @@ Moira::completeBusError(BusError &e, u32 addr, bool instructionFetch)
  
          // A 68020 PC-relative operand uses program space but is a data cycle
          // (MC68020UM 6.2.1). Only an instruction fetch marks the pipe.
@@ -69,5 +69,5 @@ index 897eefb..99a4a6f 100644
  
          e.stackFrame.ssw = (prog ? SSW030::FB | SSW030::RB : SSW030::DF) | size | (fc & 7);
 -- 
-2.53.0
+2.54.0 (Apple Git-157)
 

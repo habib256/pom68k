@@ -508,7 +508,7 @@ void checkManualLoops(Model model)
 }
 
 // ── 68040: the discarded word of an expired DBcc is charged in the DBcc ──
-// Without an emulated instruction cache (the 68040 family), queue patch 13
+// Without an emulated instruction cache (the 68040 family), queue patch 12
 // sends the discarded refill through readInstr(), which charges a word
 // fetched from a narrow port. Upstream reads the word of an expired DBcc
 // after CYCLES_68020(10), and the next instruction resets the penalty, so

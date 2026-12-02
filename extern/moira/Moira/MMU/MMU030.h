@@ -104,6 +104,16 @@ public:
     /// Initializes all registers and invalidates the ATC
     void reset();
 
+    /// Passes the state to an archive (see MoiraSerialization.h)
+    template <class A> void serialize(A &ar)
+    {
+        ar << crp << srp << tc << tt0 << tt1 << mmusr;
+        for (auto &e : atc) {
+            ar << e.logical << e.physical << e.fc << e.valid << e.busError
+               << e.wp << e.modified << e.ci << e.history;
+        }
+    }
+
 
     //
     // Configuring
@@ -139,7 +149,7 @@ public:
 
     /// Translates a logical address to a physical address. If 'ci' is provided,
     /// it is set if the access must bypass the on-chip caches.
-    std::optional<u32> translate(u32 addr, u8 fc, bool write, bool *ci = nullptr);
+    std::optional<u32> translate(u32 addr, u8 fc, bool write, bool *ci = nullptr, bool rmw = false);
 
     /// Translates an address like translate(), but without side effects: The ATC
     /// is not changed, the U and M bits are not set, and the descriptors are read

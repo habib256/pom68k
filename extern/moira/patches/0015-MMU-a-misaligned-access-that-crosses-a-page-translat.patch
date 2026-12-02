@@ -1,7 +1,7 @@
-From 4dd34b7af3c210f690eb614da012ba8cecc83a90 Mon Sep 17 00:00:00 2001
+From 69438f426465d95a4eec9d44e97bcccd1b6a54a7 Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Thu, 26 Nov 2026 07:46:20 +0400
-Subject: [PATCH 16/17] MMU: a misaligned access that crosses a page translates
+Subject: [PATCH 15/17] MMU: a misaligned access that crosses a page translates
  its second page
 
 readBus() and writeBus() translated the first byte of an access only and
@@ -46,14 +46,14 @@ two.
  Moira/Moira.h             |  4 ++
  Moira/MoiraDataflow.h     |  5 +++
  Moira/MoiraDataflow_cpp.h | 77 +++++++++++++++++++++++++++++++++++++++
- Moira/MoiraExecMMU_cpp.h  | 48 ++++++++++++++++++++++++
- 4 files changed, 134 insertions(+)
+ Moira/MoiraExecMMU_cpp.h  | 49 +++++++++++++++++++++++++
+ 4 files changed, 135 insertions(+)
 
 diff --git a/Moira/Moira.h b/Moira/Moira.h
-index 462045c..caf0b52 100644
+index c86dc28..223c8a0 100644
 --- a/Moira/Moira.h
 +++ b/Moira/Moira.h
-@@ -1135,6 +1135,10 @@ private:
+@@ -1207,6 +1207,10 @@ private:
      // Translates a logical address to a physical address
      template <Core C, bool write, Size S> u32 translate(u32 addr, u8 fc, bool *ci = nullptr);
  
@@ -63,9 +63,9 @@ index 462045c..caf0b52 100644
 +
  
  private:
-     
+ 
 diff --git a/Moira/MoiraDataflow.h b/Moira/MoiraDataflow.h
-index 2969a7e..2066e54 100644
+index d83b69e..b3d8429 100644
 --- a/Moira/MoiraDataflow.h
 +++ b/Moira/MoiraDataflow.h
 @@ -147,6 +147,11 @@ template <Core C, Flags F = 0> void write2x8(u32 addr, u32 val);
@@ -81,10 +81,10 @@ index 2969a7e..2066e54 100644
  template <Core C, Flags F = 0> u32 readLongSplit(u32 addr);
  template <Core C, Flags F = 0> void writeLongSplit(u32 addr, u32 val);
 diff --git a/Moira/MoiraDataflow_cpp.h b/Moira/MoiraDataflow_cpp.h
-index 92535b2..d62110c 100644
+index 4bc176f..3c41550 100644
 --- a/Moira/MoiraDataflow_cpp.h
 +++ b/Moira/MoiraDataflow_cpp.h
-@@ -740,6 +740,57 @@ Moira::writeLongSplit(u32 addr, u32 val)
+@@ -743,6 +743,57 @@ Moira::writeLongSplit(u32 addr, u32 val)
      }
  }
  
@@ -142,7 +142,7 @@ index 92535b2..d62110c 100644
  template <Core C, AddrSpace AS, Size S, Flags F> u32
  Moira::read(u32 addr)
  {
-@@ -808,11 +859,24 @@ try
+@@ -805,11 +856,24 @@ try
      // Derive the physical address
      u32 addr = translate<C, false, S>(logical, getFC());
  
@@ -167,7 +167,7 @@ index 92535b2..d62110c 100644
      if constexpr (S == Byte) {
  
          if constexpr (F & POLL) POLL_IPL;
-@@ -1030,11 +1094,24 @@ try
+@@ -1022,11 +1086,24 @@ try
      // Derive the physical address
      u32 addr = translate<C, true, S>(logical, getFC(), ci);
  
@@ -193,10 +193,10 @@ index 92535b2..d62110c 100644
  
          if constexpr (F & POLL) POLL_IPL;
 diff --git a/Moira/MoiraExecMMU_cpp.h b/Moira/MoiraExecMMU_cpp.h
-index 1693fed..862f65c 100644
+index f92ea5e..a2b7d77 100644
 --- a/Moira/MoiraExecMMU_cpp.h
 +++ b/Moira/MoiraExecMMU_cpp.h
-@@ -198,6 +198,54 @@ Moira::translate(u32 addr, u8 fc, bool *ci)
+@@ -199,6 +199,55 @@ Moira::translate(u32 addr, u8 fc, bool *ci)
      }
  }
  
@@ -235,8 +235,9 @@ index 1693fed..862f65c 100644
 +        //     translate() sets it (the original size). MC68030UM Figure 8-9
 +        //     ("Size Code for Data Cycle") can also be read as the remaining
 +        //     size of the faulted cycle (1, 2 or 3 bytes), the reading of
-+        //     queue patch 10. Settled by: a 68030 long word access crossing
-+        //     into an invalid page.
++        //     the queue patch that reports the size of the faulted cycle of
++        //     a split long word. Settled by: a 68030 long word access
++        //     crossing into an invalid page.
 +        if (cpuModel >= CPUModel::M68EC040) {
 +
 +            e.stackFrame.addr = addr & addrMask<C>();
@@ -252,5 +253,5 @@ index 1693fed..862f65c 100644
  // Instruction handlers
  //
 -- 
-2.53.0
+2.54.0 (Apple Git-157)
 

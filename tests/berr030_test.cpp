@@ -45,22 +45,30 @@ public:
 
     bool inHole(moira::u32 a) const { return a >= HOLE_LO && a < HOLE_HI; }
     // Dirk Hoffmann's 68030 i-cache: 16 lines of four longwords, line n in
-    // slots 4n to 4n + 3 (Cache.h). Seeded and read through its save-state
-    // visitor (queue patch "Cache: let a host save and restore the cache
-    // contents").
+    // slots 4n to 4n + 3 (Cache.h). Seeded and read through his save-state
+    // interface, serialize() (aa884b1, renamed in 1805397): data, tag and
+    // valid bit of each slot in turn, then the two longwords of the latch.
+    template <class F> struct IcacheWorker {
+        F f;
+        int n = 0;
+        IcacheWorker& operator<<(moira::u32& v) { if (n < 192) f(n / 3, n % 3, &v, nullptr); n++; return *this; }
+        IcacheWorker& operator<<(bool& v) { f(n / 3, n % 3, nullptr, &v); n++; return *this; }
+    };
+    template <class F> void visitIcache(F f) {
+        IcacheWorker<F> w{f};
+        iCache.serialize(w);
+    }
     void seedIcacheLine(int line) {
-        int i = 0;
-        iCache.visitEntries([&](moira::u32&, moira::u32& tag, bool& valid) {
-            if (i / 4 == (line & 15)) { tag = 0; valid = true; }
-            i++;
+        visitIcache([&](int slot, int field, moira::u32* word, bool* valid) {
+            if (slot / 4 != (line & 15)) return;
+            if (field == 1) *word = 0;          // tag
+            if (field == 2) *valid = true;
         });
     }
     moira::u8 icacheValidMask(int line) {
         moira::u8 mask = 0;
-        int i = 0;
-        iCache.visitEntries([&](moira::u32&, moira::u32&, bool& valid) {
-            if (i / 4 == (line & 15) && valid) mask |= moira::u8(1 << (i % 4));
-            i++;
+        visitIcache([&](int slot, int field, moira::u32*, bool* valid) {
+            if (slot / 4 == (line & 15) && field == 2 && *valid) mask |= moira::u8(1 << (slot % 4));
         });
         return mask;
     }

@@ -1,4 +1,4 @@
-From 5594db7161d951368343070a02d8f731dd4dcc54 Mon Sep 17 00:00:00 2001
+From c3b48b1cf2e18dea55dfdab2895ae160635f40f4 Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Tue, 24 Nov 2026 00:56:58 +0400
 Subject: [PATCH 07/17] 68040: an FMOVE to an integer takes SNAN and OPERR
@@ -54,10 +54,10 @@ index 70a67e6..5af4968 100644
      return 0;
  }
 diff --git a/Moira/FPU/FPU.h b/Moira/FPU/FPU.h
-index 4f7d59a..d9e7a84 100644
+index 9266d18..536e8d0 100644
 --- a/Moira/FPU/FPU.h
 +++ b/Moira/FPU/FPU.h
-@@ -246,8 +246,9 @@ public:
+@@ -262,8 +262,9 @@ public:
      bool isEnabled(u32 exceptionBit) const { return fpcr & exceptionBit; }
  
      /// Returns the vector of the exception with the highest priority that is
@@ -110,5 +110,5 @@ index b165f13..998b6c2 100644
              execFpuTrap<C>(vector, true, ea);
              FINALIZE
 -- 
-2.53.0
+2.54.0 (Apple Git-157)
 

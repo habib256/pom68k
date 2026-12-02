@@ -39,10 +39,8 @@
 1	68030 BFEXTU (A0){4:8},D1: bus "w0 w2" (want "w0"), memory ok, D1 00000023, PC0 00001004
 1	68030 BFINS D1,(A0){12:4}: bus "w1 w3 W1 W3" (want "b1 B1"), memory ok, D1 0000000A, PC0 00001004
 1	68030 BSR.W push fault: format A008, stacked PC 00001000 (want 00001000), USP=00080004 (want 00080004), 68030 log 00000000 idx byte 00 (want 00000040, 12)
-1	68030 CAS.W, compare failing: M on the operand pages 0/0 (want 1/0), on the code page 0 (want 0)
 1	68030 CAS2 first-operand fault: format B008, log 00000000 (want 808090C1), idx byte 00 (want 12)
 1	68030 CAS2.W D0:D0 with a failing comparison: D0=11115678 (want 11111234)
-1	68030 CAS2.W, compare failing: M on the operand pages 0/0 (want 1/1), on the code page 0 (want 0)
 1	68030 EORI #0,SR with the second refill word on a /BERR hole: PC0=00002000 (want 00001004), 0 fault(s) taken (want 0)
 1	68030 JMP (16.W,A0,D1) to an odd target: PC0=00002000 format B00C, stacked PC 00001000 (want 00001008)
 1	68030 JMP (A0) to an odd target: PC0=00002000 format B00C, stacked PC 00001000 (want 00001002)

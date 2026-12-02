@@ -252,7 +252,9 @@ Moira::computeEAfull(u32 an)
     // Check if index is present
     if (!is) xn = (lw ? readR(rn) : SEXT<Word>(readR(rn))) << scale;
 
-    // Compute effective address
+    // Compute effective address (fetching the indirect address is no read-modify-write cycle)
+    bool rmw = rmwCycle;
+    rmwCycle = false;
     if (iis & 0b100) {
         result = readM<C, M, Long>(an + bd) + xn + od;
     } else if (iis & 0b011) {
@@ -260,6 +262,7 @@ Moira::computeEAfull(u32 an)
     } else {
         result = an + bd + xn;
     }
+    rmwCycle = rmw;
 
     // Add the number of extra cycles consumed in this addressing mode
     budget.penalty += penaltyCycles<C, M, S>(ext);
@@ -804,9 +807,25 @@ Moira::read(u32 addr)
         throw AddressError(makeFrame<F>(addr));
     }
 
-    // Route data accesses through the data cache (68030)
+    // Skip a read that the bus error handler has completed (68020, 68030)
+    if constexpr (C == Core::C68020) {
+        if (dataCycle.completed) {
+
+            u32 val;
+            if (completesDataCycle<S, false>(addr, val)) return val;
+
+            // If the second word of a long word has faulted, the first word is read again
+            if constexpr (S == Long) {
+                if (completesDataCycle<Word, false>(U32_ADD(addr, 2), val)) return readBus<C, Word, F>(addr) << 16 | val;
+            }
+        }
+    }
+
+    // Route data accesses through the data cache (68030). "The read portion of
+    // a read-modify-write operation is forced to miss in the data cache"
+    // (MC68030UM 7.3.3).
     if constexpr (C == Core::C68020 && AS == AddrSpace::DATA) {
-        if (dCache.active) return readDataCache<C, S, F>(addr);
+        if (dCache.active && !rmwCycle) return readDataCache<C, S, F>(addr);
     }
 
     if constexpr (C == Core::C68000) {
@@ -831,28 +850,6 @@ Moira::readBus(u32 logical)
 try
 {
     if constexpr (MOIRA_REPORT_BUS_ACCESS) willAccessBus(logical, S, false);
-
-    // A read that a bus error handler has completed is served from its frame
-    if constexpr (C == Core::C68020) {
-        if (completed.armed && !completed.write && completed.pc == reg.pc0) {
-
-            if (completed.addr == logical) {
-                completed.armed = false;
-                return CLIP<S>(completed.data);
-            }
-
-            // The second word of a long word read failed: the handler supplies
-            // it right-justified in the data input buffer (MC68030UM 8.2.2) and
-            // the rerun reads the first word from the bus again
-            if constexpr (S == Long) {
-                if (completed.addr == ((logical + 2) & addrMask<C>())) {
-                    completed.armed = false;
-                    u32 hi = readBus<C, Word, F>(logical);
-                    return hi << 16 | (completed.data & 0xFFFF);
-                }
-            }
-        }
-    }
 
     u32 result;
 
@@ -959,6 +956,7 @@ Moira::readInstr(u32 addr)
         if constexpr (F & POLL) POLL_IPL;
 
         bool busAccess = true;
+        bool fill;
         u32 phys;
         u16 result;
 
@@ -967,12 +965,14 @@ Moira::readInstr(u32 addr)
             if (iCache.emulated) {
 
                 result = iCache.fetch(addr & addrMask<C>(), busAccess, phys);
+                fill = busAccess;
 
             } else {
 
-                // Without a cache, every fetch is a bus access
+                // Without a cache, every fetch is a bus access. The 68020 and 68030 fetch longwords.
                 phys = translate<C, false, Word>(addr & addrMask<C>(), getFC()) & addrMask<C>();
                 result = read16(phys);
+                fill = cpuModel < CPUModel::M68EC040 && iCache.trackFetch(addr & addrMask<C>());
             }
 
         } catch (BusError &e) {
@@ -982,11 +982,10 @@ Moira::readInstr(u32 addr)
             throw;
         }
         // The 020/030 instruction timings already include a cached fetch.
-        // Charge the cache fill on a miss, plus the existing narrow-port penalty.
-        if (busAccess) {
-            if (iCache.emulated) budget.penalty += 2;
-            if (portSize(dsack(phys)) != 4) budget.penalty += 4;
-        }
+        // Charge the fill of a longword that misses the cache, plus the narrow-port penalty.
+        // Without cache emulation, every new longword is a miss.
+        if (fill) budget.penalty += 2;
+        if (busAccess && portSize(dsack(phys)) != 4) budget.penalty += 4;
 
         return result;
 
@@ -1047,6 +1046,20 @@ Moira::write(u32 addr, u32 val)
         throw AddressError(makeFrame<F|AE_WRITE>(addr));
     }
 
+    // Skip a write that the bus error handler has completed (68020, 68030)
+    if constexpr (C == Core::C68020) {
+        if (dataCycle.completed) {
+
+            u32 unused;
+            if (completesDataCycle<S, true>(addr, unused)) return;
+
+            // If the second word of a long word has faulted, the first word is written again
+            if constexpr (S == Long) {
+                if (completesDataCycle<Word, true>(U32_ADD(addr, 2), unused)) { writeBus<C, Word, F>(addr, val >> 16); return; }
+            }
+        }
+    }
+
     // Keep the data cache coherent (68030)
     if constexpr (C == Core::C68020 && AS == AddrSpace::DATA) {
         if (dCache.active) { writeDataCache<C, S, F>(addr, val); return; }
@@ -1069,27 +1082,6 @@ Moira::writeBus(u32 logical, u32 val, bool *ci)
 try
 {
     if constexpr (MOIRA_REPORT_BUS_ACCESS) willAccessBus(logical, S, true);
-
-    // A write that a bus error handler has completed is not repeated
-    if constexpr (C == Core::C68020) {
-        if (completed.armed && completed.write && completed.pc == reg.pc0) {
-
-            if (completed.addr == logical) {
-                completed.armed = false;
-                return;
-            }
-
-            // The second word of a long word write failed and the handler wrote
-            // it: the rerun writes the first word only
-            if constexpr (S == Long) {
-                if (completed.addr == ((logical + 2) & addrMask<C>())) {
-                    completed.armed = false;
-                    writeBus<C, Word, F>(logical, val >> 16, ci);
-                    return;
-                }
-            }
-        }
-    }
 
     // Derive the physical address
     u32 addr = translate<C, true, S>(logical, getFC(), ci);
@@ -1311,9 +1303,8 @@ Moira::completeBusError(BusError &e, u32 addr, bool instructionFetch)
     /* A host that throws BusError(addr) only provides the address of the failed
      * bus cycle. The 68020 and later processors report the cause of the fault in
      * the special status word, which is built here like for a fault detected by
-     * the MMU. The 68040 stacks the logical address of the access as the fault
-     * address. Faults detected by the MMU and frames supplied by the host are
-     * left untouched.
+     * the MMU. The 68030 and the 68040 stack a logical fault address. Faults
+     * detected by the MMU and frames supplied by the host are left untouched.
      */
     if (e.complete || cpuModel < CPUModel::M68EC020) return;
 
@@ -1354,33 +1345,50 @@ Moira::completeBusError(BusError &e, u32 addr, bool instructionFetch)
 
         e.stackFrame.ssw = (prog ? SSW030::FB | SSW030::RB : SSW030::DF) | size | (fc & 7);
         if (!W) e.stackFrame.ssw |= SSW030::RW;
+
+        // A read-modify-write cycle (CAS, CAS2, TAS) is marked by RM (MC68020UM
+        // 6.2.1, MC68030UM 8.2.1). The program
+        // counter points behind the instruction, as all extension words have been
+        // consumed. It is stacked to let RTE skip the instruction (see DataCycle).
+        if (rmwCycle && !prog) {
+            e.stackFrame.ssw |= SSW030::RM;
+            e.stackFrame.pc = reg.pc;
+        }
+
+        // The 68030 stacks the logical address of the faulted data cycle. A
+        // handler accesses "the location indicated by the data fault address in
+        // the address space defined by the SSW" (MC68030UM 8.2.2). The host has
+        // signaled the physical address of the failed bus cycle, which shares
+        // the offset inside the page with the logical address.
+        if (!prog && cpuModel >= CPUModel::M68EC030) {
+            e.stackFrame.addr = addr + u32(i32(i8(u8(e.stackFrame.addr - addr))));
+        }
     }
 
     e.stackFrame.fc = fc;
     e.complete = true;
 }
 
-template <Core C> void
-Moira::lockedBusError(BusError &e)
+template <Size S, bool W> bool
+Moira::completesDataCycle(u32 addr, u32 &val)
 {
-    /* The data cycles of TAS, CAS and CAS2 form an indivisible read-modify-write
-     * operation. The 68020 and 68030 mark a fault in any of them with RM, so that
-     * a handler can emulate the entire instruction (MC68020UM 6.2.1, 6.2.2;
-     * MC68030UM 8.2.1, 8.2.2). Frames supplied by the host are left untouched.
-     *
-     * All instruction words have been read when a locked cycle runs. The end
-     * of the instruction is kept for RTE, which continues there after a
-     * handler that has emulated the operation (see execRte).
-     */
-    if constexpr (C == Core::C68020) {
+    // A completed cycle belongs to the restarted instruction, only
+    if (reg.pc0 != dataCycle.pc) { dataCycle.completed = false; return false; }
 
-        if (e.custom || cpuModel >= CPUModel::M68EC040) return;
-        if (e.stackFrame.ssw & SSW030::DF) {
+    // The access must match the faulted cycle
+    u16 ssw = dataCycle.ssw;
+    u16 size = S == Byte ? SSW030::SIZ_B : S == Word ? SSW030::SIZ_W : SSW030::SIZ_L;
+    bool write = !(ssw & SSW030::RW);
 
-            e.stackFrame.ssw |= SSW030::RM;
-            e.stackFrame.next = reg.pc;
-        }
-    }
+    if (addr != dataCycle.addr) return false;
+    if (write != W) return false;
+    if ((ssw & (SSW030::SIZ_B | SSW030::SIZ_W)) != size) return false;
+    if ((ssw & 7) != getFC()) return false;
+
+    // A read returns the value of the data input buffer (right-justified, like UAE)
+    dataCycle.completed = false;
+    val = CLIP<S>(dataCycle.data);
+    return true;
 }
 
 template <Flags F> StackFrame
@@ -1520,6 +1528,7 @@ Moira::fetchFirstAt(u32 newpc, u32 framePc)
 {
     reg.pc = newpc;
     iCache.flushLatch();
+    if constexpr (MOIRA_NOTIFY_PC) didChangePC(reg.pc);
 
     try { queue.irc = readInstr<C>(reg.pc); }
     catch (BusError &e) { if constexpr (C == Core::C68000) e.stackFrame.pc = framePc; throw; }
@@ -1538,6 +1547,7 @@ Moira::fullPrefetch()
     assert(!misaligned<C>(reg.pc));
 
     iCache.flushLatch();
+    if constexpr (MOIRA_NOTIFY_PC) didChangePC(reg.pc);
     queue.irc = readInstr<C>(reg.pc);
     if (delay) SYNC(delay);
     prefetch<C, F>();
@@ -1646,6 +1656,8 @@ Moira::jumpToVector(int nr)
         }
         return;
     }
+
+    if constexpr (MOIRA_NOTIFY_PC) didChangePC(reg.pc);
 
     // Update the prefetch queue
     if constexpr (C == Core::C68000) {

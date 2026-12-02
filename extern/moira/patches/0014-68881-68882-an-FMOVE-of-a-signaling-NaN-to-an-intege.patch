@@ -1,7 +1,7 @@
-From 5ac9cbc7d9325655d4923ac8c0d44fbc7142afc0 Mon Sep 17 00:00:00 2001
+From adaf90177d470565170d3831870ee00c3999f12f Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Thu, 26 Nov 2026 09:00:00 +0400
-Subject: [PATCH 15/17] 68881/68882: an FMOVE of a signaling NaN to an integer
+Subject: [PATCH 14/17] 68881/68882: an FMOVE of a signaling NaN to an integer
  is not an operand error
 
 MC68881/MC68882UM Table 6-2 lists the operand errors of an FMOVE to a byte,
@@ -36,7 +36,7 @@ its Table 9-11 has the wording of Table 6-2 ("nonsignaling NAN"), and
  3 files changed, 17 insertions(+), 12 deletions(-)
 
 diff --git a/Moira/FPU/FpuFormats.cpp b/Moira/FPU/FpuFormats.cpp
-index 7560442..25edeae 100644
+index 42defe6..dadf873 100644
 --- a/Moira/FPU/FpuFormats.cpp
 +++ b/Moira/FPU/FpuFormats.cpp
 @@ -25,17 +25,20 @@ int bcd(u32 w, int shift) { return int((w >> shift) & 0xF); }
@@ -123,5 +123,5 @@ index a5f17a3..3253100 100644
              break;
          }
 -- 
-2.53.0
+2.54.0 (Apple Git-157)
 

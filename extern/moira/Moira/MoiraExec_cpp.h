@@ -79,6 +79,14 @@ Moira::execIllegal(u16 opcode)
 {
     AVAILABILITY(Core::C68000)
 
+    // Let the host handle the instruction
+    if (u32 pc = reg.pc; handleIllegal(opcode, pc)) {
+
+        if (pc == reg.pc) prefetch<C, POLL>(); else fullPrefetchAt<C, POLL>(pc & ~1);
+        FINALIZE
+        return;
+    }
+
     execException<C>(M68kException::ILLEGAL);
 
     CYCLES_68000(34)
@@ -1498,6 +1506,14 @@ Moira::execBkpt(u16 opcode)
     willExecute(CpuSpaceType::BREAKPOINT, opcode & 7);
     didExecute(CpuSpaceType::BREAKPOINT, opcode & 7);
 
+    // Without a breakpoint handler, BKPT raises an illegal instruction exception. Let the host handle it.
+    if (u32 pc = reg.pc; handleIllegal(opcode, pc)) {
+
+        if (pc == reg.pc) prefetch<C, POLL>(); else fullPrefetchAt<C, POLL>(pc & ~1);
+        FINALIZE
+        return;
+    }
+
     execException<C>(M68kException::BKPT);
 
     //           00  10  20        00  10  20        00  10  20
@@ -1628,13 +1644,11 @@ Moira::execCas(u16 opcode)
 
     u32 ea, data;
 
-    readExt<C>();
+    // The operand is accessed in a read-modify-write cycle
+    RmwGuard rmw(rmwCycle);
 
-    // The operand cycles are locked, the cycles that compute the address are not
-    ea = computeEA<C, M, S, STD_AE_FRAME>(dst);
-    updateAnPD<M, S>(dst);
-    try { data = readM<C, M, S, STD_AE_FRAME>(ea); } catch (BusError &e) { lockedBusError<C>(e); throw; }
-    updateAnPI<M, S>(dst);
+    readExt<C>();
+    readOp<C, M, S, STD_AE_FRAME>(dst, &ea, &data);
 
     auto compare = readD(dc);
 
@@ -1657,7 +1671,7 @@ Moira::execCas(u16 opcode)
 
     } else {
 
-        try { writeM<C, M, S>(ea, readD<S>(du)); } catch (BusError &e) { lockedBusError<C>(e); throw; }
+        writeM<C, M, S>(ea, readD<S>(du));
 
         //           00  10  20        00  10  20        00  10  20
         //           .b  .b  .b        .w  .w  .w        .l  .l  .l
@@ -1684,6 +1698,9 @@ Moira::execCas2(u16 opcode)
     int du1 = _______xxx______(queue.irc);
     int rn1 = xxxx____________(queue.irc);
 
+    // The operands are accessed in a read-modify-write cycle
+    RmwGuard rmw(rmwCycle);
+
     readExt<C>();
 
     int dc2 = _____________xxx(queue.irc);
@@ -1694,11 +1711,8 @@ Moira::execCas2(u16 opcode)
 
     u32 ea1 = reg.r[rn1];
     u32 ea2 = reg.r[rn2];
-    u32 data1, data2;
-    try {
-        data1 = readM<C, M, S>(ea1);
-        data2 = readM<C, M, S>(ea2);
-    } catch (BusError &e) { lockedBusError<C>(e); throw; }
+    u32 data1 = readM<C, M, S>(ea1);
+    u32 data2 = readM<C, M, S>(ea2);
 
     auto compare1 = readD(dc1);
     auto compare2 = readD(dc2);
@@ -1712,10 +1726,8 @@ Moira::execCas2(u16 opcode)
     }
     if (reg.sr.z) {
 
-        try {
-            writeM<C, M, S>(ea1, reg.d[du1]);
-            writeM<C, M, S>(ea2, reg.d[du2]);
-        } catch (BusError &e) { lockedBusError<C>(e); throw; }
+        writeM<C, M, S>(ea1, reg.d[du1]);
+        writeM<C, M, S>(ea2, reg.d[du2]);
 
         prefetch<C, POLL>();
         CYCLES_68020(15)
@@ -2345,7 +2357,7 @@ Moira::execDbcc(u16 opcode)
             if (!cond<I>()) {
 
                 int dn = _____________xxx(opcode);
-                u32 newpc = U32_ADD(reg.pc, -4);
+                u32 newpc = U32_ADD(reg.pc, -2);
                 bool takeBranch = readD<Word>(dn) != 0;
 
                 if (misalignedPC<C>(newpc)) {
@@ -2665,6 +2677,7 @@ Moira::execJsr(u16 opcode)
         // Fetch the first word of the subroutine before pushing
         u32 ret = reg.pc;
         reg.pc = ea;
+        if constexpr (MOIRA_NOTIFY_PC) didChangePC(ea);
         bool pushing = false;
         try {
             queue.irc = (u16)read<C, AddrSpace::PROG, Word>(ea);
@@ -3598,7 +3611,8 @@ Moira::execMovemEaRg(u16 opcode)
     }
 
     // MAME does not read ahead, it reads one word too many at the end. UAE neither reads ahead nor too far.
-    if constexpr (S == Long && compat != Compatibility::MAME && compat != Compatibility::UAE) (void)read<C, AddrSpace::DATA, Word>(ea);
+    constexpr bool readAhead = S == Long && compat != Compatibility::MAME && compat != Compatibility::UAE;
+    if constexpr (readAhead) (void)read<C, AddrSpace::DATA, Word>(ea);
 
     if constexpr (C == Core::C68000) {
 
@@ -3621,8 +3635,8 @@ Moira::execMovemEaRg(u16 opcode)
             ea += S;
         }
 
-        // The 68000 reads one word too many
-        (void)read<C, isPrgMode(M) ? AddrSpace::PROG : AddrSpace::DATA, Word, AE_INC_PC>(ea);
+        // The 68000 reads one word too many (unless it has read ahead)
+        if constexpr (!readAhead) (void)read<C, isPrgMode(M) ? AddrSpace::PROG : AddrSpace::DATA, Word, AE_INC_PC>(ea);
         
         if constexpr (M == Mode::PI) writeA(src, ea);
 
@@ -3674,7 +3688,7 @@ Moira::execMovemRgEa(u16 opcode)
 
         // MAME does not decrement the stacked PC if the mask refill fails
         if constexpr (C == Core::C68000) {
-            e.stackFrame.pc += M == Mode::IX ? -2 : (M == Mode::AI || M == Mode::PI || M == Mode::PD) ? 2 : 0;
+            e.stackFrame.pc = U32_ADD(e.stackFrame.pc, M == Mode::IX ? -2 : (M == Mode::AI || M == Mode::PI || M == Mode::PD) ? 2 : 0);
         }
         throw;
     }
@@ -5089,7 +5103,9 @@ Moira::readRteFrame68020(u16 &newsr, u32 &newpc)
         // Like UAE, read the status register, the program counter and the format word, in this order
         newsr = (u16)read<C, AddrSpace::DATA, Word>(frameBase);
         newpc = read<C, AddrSpace::DATA, Long>(frameBase + 2);
-        u16 format = (u16)(read<C, AddrSpace::DATA, Word>(frameBase + 6) >> 12);
+        u16 word = (u16)read<C, AddrSpace::DATA, Word>(frameBase + 6);
+        u16 format = word >> 12;
+        u16 offset = word & 0xFFF;
 
         if (!supportsFrameFormat(cpuModel, format)) {
 
@@ -5114,43 +5130,41 @@ Moira::readRteFrame68020(u16 &newsr, u32 &newpc)
             case 0b1011: size = 92; break;  // Long bus fault frame
         }
 
-        /* A handler that has completed the faulted data cycle itself clears DF
-         * in the special status word. The processor then does not run the cycle
-         * again: it uses the data input buffer for a read and assumes that a
-         * write has been done (MC68020UM 6.2.1, MC68030UM 8.2.1 and 8.2.2).
-         * Moira restarts the instruction instead of continuing it, so the cycle
-         * is recorded here and served without a bus cycle when the restarted
-         * instruction issues it again.
-         */
-        if ((format == 0b1010 || format == 0b1011) && cpuModel < CPUModel::M68EC040) {
+        // Check whether the handler has completed a faulted data cycle (68020, 68030).
+        // A bus fault frame without a pending data fault and without a faulted
+        // pipe stage belongs to a data cycle that needs no rerun: "it assumes
+        // that the data input buffer value on the stack is valid for a read or
+        // that the data has been correctly written to memory for a write (or
+        // that no data fault occurred)" (MC68030UM 8.2.1).
+        bool busFault = (format == 0b1010 || format == 0b1011) && offset == 2 * 4;
 
-            u16 ssw = (u16)read<C, AddrSpace::DATA, Word>(frameBase + 0xA);
-            bool data = !(ssw & (SSW030::FC | SSW030::FB | SSW030::RM | SSW030::DF));
+        if (busFault) {
 
-            /* A handler that has emulated a read-modify-write operation clears DF
-             * and leaves RM set. RTE then expects the entire instruction to be
-             * completed, even if the fault occurred on the first read cycle
-             * (MC68020UM 6.2.2; MC68030UM 8.2.2), and continues behind it. Its
-             * end is kept in an internal register of the frame (0 if the host
-             * has supplied the frame). With DF set, the instruction is rerun
-             * from its start (MC68020UM 6.2.3; MC68030UM 8.2.3).
-             */
-            if ((ssw & SSW030::RM) && !(ssw & SSW030::DF)) {
+            u16 ssw = (u16)read<C, AddrSpace::DATA, Word>(frameBase + 0x0A);
 
-                if (u32 next = read<C, AddrSpace::DATA, Long>(frameBase + 0x1C)) {
+            if (!(ssw & (SSW030::DF | SSW030::FB | SSW030::FC))) {
 
-                    newpc = next;
-                    restart.valid = false;
+                if (ssw & SSW030::RM) {
+
+                    // The handler has emulated the entire instruction (CAS, CAS2, TAS).
+                    // It is not rolled back: with an indexed operand, the 68020 stacks
+                    // the address behind the instruction words as its PC, and the frame
+                    // would pass for one the handler has left alone (see Restart).
+                    if (u32 next = read<C, AddrSpace::DATA, Long>(frameBase + 0x14); next) {
+
+                        newpc = next;
+                        restart.valid = false;
+                    }
+
+                } else if (bool write = !(ssw & SSW030::RW); write || format == 0b1011) {
+
+                    // A read takes its value from the data input buffer (long format only)
+                    dataCycle.data = write ? 0 : read<C, AddrSpace::DATA, Long>(frameBase + 0x2C);
+                    dataCycle.addr = read<C, AddrSpace::DATA, Long>(frameBase + 0x10);
+                    dataCycle.ssw = ssw;
+                    dataCycle.pc = newpc;
+                    dataCycle.completed = true;
                 }
-            }
-
-            completed.armed = false;
-            if (data) {
-
-                completed.write = !(ssw & SSW030::RW);
-                completed.addr = read<C, AddrSpace::DATA, Long>(frameBase + 0x10);
-                completed.data = completed.write ? 0 : read<C, AddrSpace::DATA, Long>(frameBase + 0x2C);
-                completed.armed = format == 0b1011 || completed.write;
             }
         }
 
@@ -5165,6 +5179,9 @@ Moira::readRteFrame68020(u16 &newsr, u32 &newpc)
                 newpc = restart.pc;
                 newsr = restart.preSr;
                 rollback = true;
+
+                // A completed data cycle belongs to the restarted instruction
+                dataCycle.pc = newpc;
             }
             restart.valid = false;
         }
@@ -5173,9 +5190,6 @@ Moira::readRteFrame68020(u16 &newsr, u32 &newpc)
         if (format != 0b0001) break;
         setSR(newsr);
     }
-
-    // The completed cycle belongs to the instruction RTE returns to
-    if (completed.armed) completed.pc = newpc;
 
     // Roll back the registers that the restarted instruction has modified
     if (rollback) {
@@ -5487,7 +5501,9 @@ Moira::execTasEa(u16 opcode)
         data |= 0x80;
 
         if (!isRegMode(M)) SYNC(2);
-        writeOp<C, M, S, tas>(dst, ea, data);
+
+        // The host may reject the write cycle (the bus cycle still takes place)
+        if (acceptsTasWrite(ea)) writeOp<C, M, S, tas>(dst, ea, data); else SYNC(4);
         prefetch<C, POLL>();
 
     } else {
@@ -5495,23 +5511,16 @@ Moira::execTasEa(u16 opcode)
         constexpr int delay = M == Mode::PI ? 4 : (M == Mode::AI || M == Mode::PD || M == Mode::IX) ? 2 : 0;
         if constexpr (delay) SYNC(delay);
 
-        if constexpr (C == Core::C68020) {
+        // The operand is accessed in a read-modify-write cycle
+        RmwGuard rmw(rmwCycle);
 
-            // The operand cycles are locked, the cycles that compute the address are not
-            ea = computeEA<C, M, Byte>(dst);
-            updateAnPD<M, Byte>(dst);
-            try { data = readM<C, M, Byte>(ea); } catch (BusError &e) { lockedBusError<C>(e); throw; }
-            updateAnPI<M, Byte>(dst);
-
-        } else {
-
-            readOp<C, M, Byte>(dst, &ea, &data);
-        }
+        readOp<C, M, Byte>(dst, &ea, &data);
 
         setMoveFlags<Byte>(data);
         data |= 0x80;
 
-        try { writeOp<C, M, S>(dst, ea, data); } catch (BusError &e) { lockedBusError<C>(e); throw; }
+        // The host may reject the write cycle (the bus cycle still takes place)
+        if (acceptsTasWrite(ea)) writeOp<C, M, S>(dst, ea, data); else SYNC(4);
         prefetch<C, POLL>();
         SYNC(2);
     }
@@ -5535,6 +5544,14 @@ Moira::execTrap(u16 opcode)
     AVAILABILITY(Core::C68000)
 
     int nr = ____________xxxx(opcode);
+
+    // Let the host handle the instruction
+    if (u32 pc = reg.pc; handleTrap(u8(nr), pc)) {
+
+        if (pc == reg.pc) prefetch<C, POLL>(); else fullPrefetchAt<C, POLL>(pc & ~1);
+        FINALIZE
+        return;
+    }
 
     SYNC(4);
     execException<C>(M68kException::TRAP, nr);

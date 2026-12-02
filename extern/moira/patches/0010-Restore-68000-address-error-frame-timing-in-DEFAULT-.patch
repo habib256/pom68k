@@ -1,7 +1,7 @@
-From bbfa8b08dd56d4e23420c0403ffac6f4f6d42812 Mon Sep 17 00:00:00 2001
+From 52b4af72f51a164bcf4831f6f342dfd11f03b64e Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Tue, 24 Nov 2026 07:53:08 +0400
-Subject: [PATCH 11/17] Restore 68000 address error frame timing in DEFAULT
+Subject: [PATCH 10/17] Restore 68000 address error frame timing in DEFAULT
  mode
 
 In the default configuration, the idle before the group-0 frame of a 68000
@@ -16,7 +16,7 @@ this timing. A capture of an address error on a real 68000 settles it.
  1 file changed, 12 insertions(+), 3 deletions(-)
 
 diff --git a/Moira/MoiraExceptions_cpp.h b/Moira/MoiraExceptions_cpp.h
-index ffac228..f66c973 100644
+index 87f27d9..d8575e7 100644
 --- a/Moira/MoiraExceptions_cpp.h
 +++ b/Moira/MoiraExceptions_cpp.h
 @@ -388,7 +388,17 @@ Moira::execAddressError(StackFrame frame, int delay)
@@ -49,5 +49,5 @@ index ffac228..f66c973 100644
  
      } else if constexpr (C == Core::C68010) {
 -- 
-2.53.0
+2.54.0 (Apple Git-157)
 

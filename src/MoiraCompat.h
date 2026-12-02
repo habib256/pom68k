@@ -212,6 +212,10 @@ public:
     // and the i-cache latch travel, so a restored machine keeps the timing
     // of one that ran on (icache020_test § save state); the ATCs are emptied
     // on load, as the fork did (MOIRA_CONVERGENCE.md row 23).
+    template <class Ar> struct PomCacheWorker {
+        Ar& ar;
+        template <class T> PomCacheWorker& operator<<(T& v) { ar(v); return *this; }
+    };
     template <class Ar> void pomVisitState(Ar& ar) {
         auto regs = [&](moira::Registers& r) {
             ar(r.pc, r.pc0, r.prev_pc0, r.r, r.usp, r.isp, r.msp,
@@ -223,16 +227,18 @@ public:
         regs(reg);
 
         // A fault in flight at the boundary: the 68020's restart record and
-        // the data cycle a handler completed before RTE (queue patch "68020/
-        // 68030: do not rerun a data cycle a handler has completed"). A snapshot
-        // between that RTE and the restarted instruction needs both.
+        // the data cycle a handler completed before RTE (Dirk's DataCycle,
+        // 67e7a46, filled from the frame since his bd510e0 (PR #56); queue
+        // patch "68020: RTE takes a completed data cycle from the frame too").
+        // A snapshot between that RTE and the restarted instruction needs
+        // both.
         ar(restart.valid);
         regs(restart.pre);
         regs(restart.fault);
         ar(restart.preSr, restart.pc, restart.frameSp, restart.frameSr,
            restart.framePC, restart.entrySsp, restart.entryUsp);
-        ar(completed.armed, completed.pc, completed.addr, completed.write,
-           completed.data);
+        ar(dataCycle.completed, dataCycle.pc, dataCycle.addr, dataCycle.ssw,
+           dataCycle.data);
         ar(queue.edb, queue.irc, queue.ird);
         ar(budget.penalty, budget.accumulated, budget.stalled);
         ar(ipl, nmiTaken, fcl, fcSource, loopModeDelay, readBuffer, writeBuffer);
@@ -283,10 +289,13 @@ public:
             fpu.setFPIAR(fpiar);
             pomFlushAtcs();
         }
-        auto entry = [&](moira::u32& d, moira::u32& t, bool& v) { ar(d, t, v); };
-        iCache.visitEntries(entry);
-        dCache.visitEntries(entry);
-        iCache.visitLatch([&](moira::u32& a, moira::u32& d) { ar(a, d); });
+        // The caches' own serialize() (Dirk's aa884b1, renamed from
+        // serializeContents() in 1805397): every entry (data, tag, valid
+        // bit), then the i-cache latch, through operator<<. Only the cache
+        // contents go through it; the rest of this archive stays POM68K's.
+        PomCacheWorker<Ar> cacheWorker{ar};
+        iCache.serialize(cacheWorker);
+        dCache.serialize(cacheWorker);
         if constexpr (Ar::loading) {
             iCache.refresh();               // active/frozen follow the CACR
             dCache.refresh();
@@ -294,6 +303,13 @@ public:
     }
 
 protected:
+    // [F] Unknown: which Macintosh addresses assert CIIN on a 68030 is not
+    // modelled. No device inhibits caching, the core's behaviour before
+    // Dirk added this delegate (1805397). Settled by: the bus decoders'
+    // CIIN wiring (Guide to the Macintosh Family Hardware or a schematic)
+    // or a capture, per machine.
+    bool ciin(moira::u32) const override { return false; }
+
     moira::u32 read32(moira::u32 addr) const override {
         return moira::u32(read16(addr)) << 16 | read16(addr + 2);
     }

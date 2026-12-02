@@ -629,6 +629,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-02 — The queue rebased onto Dirk's 5011f37 (#55, #56, #58 merged), 17 patches; our #58 had made instruction fetches read-modify-write cycles (patch 17); upstream's 68000 MOVEM.L now matches the manual, and the Portable pins moved](#2026-12-02-rebase-5011f37)
 - [2026-11-29 (second) — AArch64 machine tier green on 35d79ce1 + 17; interpreter speed provisional (host busy); the Quadra 605 bench fingerprint differs between hosts](#2026-11-29-aarch64-tier-17)
 - [2026-11-29 — Upstream's DBcc order voided queue patch 13's charge on the 68040: two Quadra 605 AFP etalons failed, bisected, fixed in patch 13](#2026-11-29-dbcc-penalty-afp)
 - [2026-11-28 (second) — Dirk merges #53: the whole first wave is upstream; the queue rebased onto 35d79ce1, 18 patches to 17](#2026-11-28-rebase-35d79ce1)
@@ -1475,6 +1476,101 @@ Newest first.
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
 
 ---
+
+<a id="2026-12-02-rebase-5011f37"></a>
+## 2026-12-02 — The queue rebased onto Dirk's 5011f37 (#55, #56, #58 merged), 17 patches; our #58 had made instruction fetches read-modify-write cycles (patch 17); upstream's 68000 MOVEM.L now matches the manual, and the Portable pins moved
+
+**Base.** Dirk's `master` moved from `35d79ce1` to `5011f37`. His own
+commits: `aa884b1` (merged from vAmiga: 68000 `MOVEM.L <ea>,list` in DEFAULT
+mode, a 68010 loop-mode DBcc, the caches' contents for a snapshot),
+`67e7a46` (`completesDataCycle()`), `1713d64`/`1805397` (a serialization
+interface, `MoiraSerialization.h`; the cache `serializeContents()` became
+`serialize()`; the delegate `ciin()`), `df622d4` (`acceptsTasWrite()`),
+`633eb51` (`handleIllegal()`, `handleTrap()`), `a29c093`
+(`MOIRA_NOTIFY_PC`, `didChangePC()`), `MOIRA_NAMESPACE`, and a Musashi
+facade. He merged three of POM68K's pull requests: #55 `92abcb4` (the 68030
+fault address is the logical address of the faulted data cycle), #56
+`bd510e0` (RTE takes a completed data cycle from the frame; RM for CAS,
+CAS2 and TAS) and #58 `22ab31b` (the 68030 MMU treats read-modify-write
+cycles as writes).
+
+**Queue, 35d79ce1 + 17 → 5011f37 + 17.** Patch 2 (cache save and restore)
+left: `aa884b1` covers it, and `src/MoiraCompat.h` keeps `pomVisitState`
+over the caches' `serialize()` (save-state v41, unchanged byte stream).
+Patch 3 became patch 2 and shrank to the 68020 half of #56: the model check
+dropped (MC68020UM 6.2.1 is the 68030 text), the completed cycle tied to
+the restart address of a rolled-back 68020 instruction, a pending
+completion cancelled on entry to `execBusError()`. Patch 17 became patch 16
+and shrank to RM on the 68020 on #56's mechanism (the end of the
+instruction in the internal word at SP + $14); its own `lockedBusError`
+and $1C word were dropped. The trial resolution had also dropped the old
+patch's `restart.valid = false`: on the 68020 an indexed operand stacks the
+address behind the instruction words as PC, the frame passed for one the
+handler had left alone, and RTE rolled `TAS ([$100,A0])` back to its start
+(`berr020_test` lockedEa, 68EC020/68020); restored in patch 16. Patch 9
+moved to 3, 10-16 became 9-15. `findings_repro` on unmodified `5011f37`:
+case 6 still loops on the 68020 (no RM, 14 bus errors); with the queue both
+models match the manual. `ciin()` answers no inhibit in
+`src/MoiraCompat.h`, graded [F] (the core's behaviour before the delegate).
+
+**Patch 17: our #58 made instruction fetches read-modify-write cycles.**
+`moira_rules_test` `cas2IsReadModifyWrite030` failed on `5011f37`: TAS,
+CAS.W and CAS2.W marked the code page modified. `Moira::translate()`
+passes `rmwCycle` to the MMU whatever the function code, and `RmwGuard`
+(#56) sets it for the whole instruction, extension words and final
+prefetch included; a write-protected code page took a bus error on the
+fetch. Absent on `57a7035` (before #58). [B] MC68030UM-1989 § 7.1.1: RMC
+"is asserted at the beginning of the first bus cycle of a
+read-modify-write operation, and remains asserted until completion of the
+final bus cycle of the operation"; § 7.3.3, Figure 7-29: lock, operand
+read, write(s), unlock, then the next cycle; § 8.2.3: the MMU "treats any
+bus cycle with RMC asserted as a write operation for protection checking";
+§ 9.5.1.1: "An access is considered to be a write for updating purposes if
+either the R/W or RMC signal is low." The mark now goes with data space
+only (`rmwCycle && !prog`, the test bd510e0 already applies to RM). New
+gate case `rmwFetchesWriteProtectedCode030`; the two `moira_rules_test`
+known rows #58 fixed were removed. Prepared upstream as local branch
+`68030-rmw-instruction-fetch` (fix plus a `MmuExecTests` subcase; 4 of its
+8 assertions fail on master; his `ctest -LE dasm` 25/25), draft in
+`extern/moira/pr-drafts/`. With the queue, his Unit test fails only the
+known `FpuExecTests.cpp:601` 68882 sub-case (also on `queue-67e7a46`: it
+predates this rebase, queue patch 13's mid-instruction exception);
+RetryMoira030/040 pass. His Musashi facade, built with
+`MOIRA_VIRTUAL_API=false`, does not define queue patch 5's delegate: its
+`callbacksmoira` and `sim` targets no longer link with the queue.
+
+**MOVEM.L: upstream is right; the Portable and PB100 pins moved.** The
+machine tier failed four gates, `portable_boot_etalon`,
+`pb100_boot_etalon`, `portable_sleep_etalon` and `pb100_sleep_etalon`:
+Finder reached, pixel pin moved, the two profiles exchanging the two known
+hashes (`cc4a869f52d960ad`, `f3c9095a373a7f28`) — a phase shift. Reverting
+`aa884b1`'s MOVEM.L hunk alone restores `portable_boot_etalon`'s pin.
+[B] MC68000UM (M68000UM/AD, ninth edition, 1993) § 8.9, Table 8-10, 16-bit
+68000/68HC000: MOVEM M→R Long `12+8n (3+2n/0)` for (An) and (An)+,
+`16+8n (4+2n/0)` for (d16,An), (xxx).W, (d16,PC), `18+8n (4+2n/0)` for the
+indexed modes, `20+8n (5+2n/0)` for (xxx).L; Word `12+4n (3+n/0)` and so
+on. A harness on the core (Compatibility::DEFAULT, eight control modes,
+n = 1, 2, 4, 8, word and long): the current tree matches the table in all
+64 cases; the pre-`aa884b1` behaviour gives 4 clocks and one read too many
+in all 32 long cases (e.g. (An), n = 2: 32 clocks, 8 reads against 28 (7)).
+The table decides the totals and the read count — one extra word, not two
+— not the address of the extra read. The core reads it at the operand
+address before the registers (read-ahead); SingleStepTests 68000/v1 [D]
+and MAME [D] put it after the last register: the `sst68000` MOVEM.l count
+(2590/8065) did not move because those vectors fail on bus order either
+way (before: order and cycles; now: order only, cycles equal). Where the
+extra read lands is [F]: settled by a bus capture of a 68000 MOVEM.L.
+Re-pinning the two rows of `tools/pixel_pins.tsv` was not done in this
+session (the edit was refused by the session's permission policy); the
+four gates stay red until the owner swaps them.
+
+**Gates (AArch64, M4).** `moira_queue.py check` green (BASE + 17);
+`asset-none` 156/156; 68000 set (`sst68000` on its floor,
+`system_boot_etalon`, `se_boot_etalon`, `classic_boot_etalon`) 4/4; the 40
+compact gates 40/40; machine tier `m040|m030|etalon -j3` 317/321 green in
+17 809 s (316 executed and passed, `cd_pressed_toc_etalon` soft-skipped,
+the four Portable/PB100 pins above red). Not run: the x86-64 leg, the
+`-Werror` build, the 13 SST gates as a set.
 
 <a id="2026-11-29-aarch64-tier-17"></a>
 ## 2026-11-29 (second) — AArch64 machine tier green on 35d79ce1 + 17; interpreter speed provisional (host busy); the Quadra 605 bench fingerprint differs between hosts

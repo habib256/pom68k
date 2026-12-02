@@ -2,7 +2,7 @@
 
 **Since 2026-11-23 `extern/moira/Moira/` is Dirk W. Hoffmann's Moira**
 (<https://github.com/dirkwhoffmann/Moira>, MIT), branch `master`, at the
-commit recorded in `patches/BASE` (`863b8d02` since 2026-11-24), plus the
+commit recorded in `patches/BASE` (`5011f37` since 2026-12-02), plus the
 short queue of patches in `extern/moira/patches/`. POM68K's own needs live
 above the core, in `src/MoiraCompat.h` and the CPU wrappers; the fork that
 preceded this base is kept below as history (`docs/MOIRA_CONVERGENCE.md` sorts
@@ -15,13 +15,13 @@ its 158 rows against Dirk's rewrite).
 | base | Dirk's `master` @ `patches/BASE` | `cat extern/moira/patches/BASE` |
 | distinct `pom*` extension identifiers | **0** (0 of them `pomJit*`) | `grep -rhoE '\bpom[A-Za-z0-9_]*' Moira/ \| sort -u \| wc -l` |
 | `POM68K`-marked lines | **0** | `grep -rn POM68K Moira/ \| wc -l` |
-| source files carrying a marker | **0 of 48** | `grep -rln POM68K Moira/ \| wc -l` |
+| source files carrying a marker | **0 of 50** | `grep -rln POM68K Moira/ \| wc -l` |
 | patches in the queue below | **17** | `ls extern/moira/patches/*.patch` |
 
 Each patch is one commit on top of the base, with its gate or reproducer
-listed below. Patches 1, 3, 4, 7, 9, 13 and 14-17 cite the manual
-passages they implement (13's 68040 half is [F]); 10 infers its rule from
-three passages; 2, 5, 6 and 8 cite none; 11 and 12 rest on SingleStepTests only. `patches/queue.tsv` records
+listed below. Patches 1-4, 7, 12-17 cite the manual passages they
+implement (12's 68040 half is [F]); 9 infers its rule from three passages;
+5, 6 and 8 cite none; 10 and 11 rest on SingleStepTests only. `patches/queue.tsv` records
 each patch's evidence, upstream pull request and gates, and
 `tools/moira_queue.py check` (`moira_queue_test`) proves that `Moira/` is
 `patches/BASE` plus this queue. Dirk agreed to small PRs against `master`
@@ -76,6 +76,35 @@ word modulo 4, since `completeBusError()` receives the logical address;
 patch 16 was rewritten on upstream's `readBus(logical)`/`writeBus(logical)`;
 12-18 became 11-17.
 
+**Merged upstream on 2026-11-30.** Dirk merged three of POM68K's pull
+requests: #55 `92abcb4` (the 68030 fault address is the logical address of
+the faulted data cycle), #56 `bd510e0` (RTE takes a completed data cycle
+from the frame, nested faults and moved frames included, and honours RM
+for CAS, CAS2 and TAS) and #58 `22ab31b` (the 68030 MMU treats
+read-modify-write cycles as writes). Before them his own commits had
+covered two patches: `67e7a46` (`completesDataCycle()`, the completed data
+cycle of the 68030) and `aa884b1` (the caches' contents for a snapshot,
+`serialize()` since `1805397`). The queue was rebased from `35d79ce1` + 17
+to `5011f37` + 16, then 17: patch 2 (cache save and restore) left it; patch 3
+became patch 2 and shrank to the 68020 half of #56 (the model check
+dropped, the completed cycle tied to the restart address, a pending
+completion cancelled on every bus error); patch 17 became patch 16 and
+shrank to RM on the 68020, on #56's mechanism (the end of the instruction
+in the internal word at SP + $14), its own `lockedBusError` and $1C word
+dropped; patch 9 moved to 3, 4-8 kept their numbers, 10-16 became 9-15.
+Upstream also brought `MOIRA_NAMESPACE`, its serialization interface
+(`MoiraSerialization.h`, `MoiraSerialize_cpp.h`; POM68K keeps
+`pomVisitState`) and the delegates `ciin()`, `acceptsTasWrite()`,
+`handleIllegal()`, `handleTrap()` and `didChangePC()`; `src/MoiraCompat.h`
+answers `ciin()` with no inhibit ([F]) and leaves the others at their
+defaults. Patch 17 was added the same day: #58 had the MMU take the
+instruction fetches of CAS, CAS2 and TAS (extension words, final prefetch)
+as writes, since `rmwCycle` spans the whole instruction; it marked the code
+page modified and faulted on a write-protected one (`moira_rules_test`,
+reproduced on unmodified `5011f37`, absent before #58). Upstream's Musashi
+facade, built with `MOIRA_VIRTUAL_API=false`, does not define patch 5's
+delegate: its `callbacksmoira` and `sim` targets do not link with the queue.
+
 **Updating the base.** Fetch his `master`, read every new commit touching
 `Moira/` (he fixes things in parallel: his `58e0405b` made one of ours
 redundant), rebase the queue (`git am` the patches on a clone at the new
@@ -87,24 +116,24 @@ on the pristine and the patched tree, then the machine tiers.
 | # | Patch | Files | Why | Gate |
 |---|---|---|---|---|
 | 1 | Serve the trapping TRAPV refill from the instruction cache | `MoiraDataflow.h`, `MoiraExec_cpp.h` | MC68020UM 8.2.17; MC68030UM 11.6.17: no instruction access in the cache case; extends upstream `readStatusRefill()` (PR #43). The expired DBcc half went upstream as PR #52 | `icache020_test` |
-| 2 | Cache: let a host save and restore the cache contents | `Cache/Cache.h` | save states otherwise flush the caches and change the timing after a restore | `icache020_test`, `lcii_savestate_etalon` |
-| 3 | 68020/68030: do not rerun a data cycle a handler has completed | `MoiraTypes.h`, `Moira.h`, `Moira.cpp`, `MoiraExec_cpp.h`, `MoiraDataflow_cpp.h`, `MoiraExceptions_cpp.h` | MC68030UM 8.2.1-8.2.2: DF cleared by the handler; Mac OS slot-probe recovery entered 28.8 million times without it | `berr030_test` |
+| 2 | 68020: RTE takes a completed data cycle from the frame too | `Moira.h`, `MoiraDataflow.h`, `MoiraDataflow_cpp.h`, `MoiraExceptions_cpp.h`, `MoiraExec_cpp.h`, `MoiraSerialize_cpp.h`, `MoiraTypes.h` | MC68020UM 6.2.1 (MC68030UM 8.2.1 is the same text): DF cleared by the handler, the cycle is not rerun. Upstream (`67e7a46`, PR #56) checks the frame on the 68030 and later only; the patch drops the model check, ties the completed cycle to the restart address of a rolled-back 68020 instruction and cancels a pending completion on every bus error. Mac OS slot-probe recovery entered 28.8 million times without the 68030 half, now upstream | `berr020_test`, `berr030_test` |
+| 3 | Completed data cycles: the second word of a split long word | `MoiraDataflow_cpp.h` | MC68030UM 8.2.2: the handler completes that word through the buffers | `berr020_test` |
 | 4 | Halt on a double bus fault during reset; take a fault on the trace frame | `Moira.cpp` | MC68030UM 8.1.1: the processor halts on a bus or address error during reset; the BusError escaped to the host. 7.5.4: a double bus fault needs a fault during bus error, address error or reset processing, so a fault on the trace frame takes the bus error exception (`processException()`, like the interrupt path) and only a second one halts; MC68040UM 7.6.3 and Figures 8-1, 8-4 lean toward a halt on the 68040, interrupts included ([F]) | `machinehost_test`, `q605_boot_etalon`, `moira_rules_test` |
 | 5 | Report the kind of access to a watchpoint delegate | `MoiraInterface.h`, `MoiraDataflow_cpp.h` | a debugger must tell reads, writes and opcode fetches apart; the old delegate stays the default | `debug_session_test` |
 | 6 | Re-arm catchpoints after a reset | `MoiraDebugger.cpp` | `Debugger::reset()` set CHECK_BP and CHECK_WP again, not CHECK_CP. No effect on upstream, whose `jumpToVector()` does not read the flag; `src/MoiraCompat.h` does | `debug_session_test` |
 | 7 | 68040: an FMOVE to an integer takes SNAN and OPERR unconditionally | `FPU/FPU.h`, `FPU/FPU.cpp`, `MoiraExecFPU_cpp.h` | MC68040UM 9.7.2.2, 9.7.3.2: nonmaskable; 9.8, Table 9-16: the state frame the M68040FPSP handler completes the move from (CMDREG1B, ETEMP, STAG, E1, T), stored by a following FSAVE. Without it the Quadra 605 ROM's handler stored a ROM address for a signaling NaN | `fpu040_test`, `q605_fpsp_moveout_etalon` |
 | 8 | FPU: a restarted arithmetic instruction starts from its own operands | `MoiraExecFPU_cpp.h` | a fault on the final prefetch reran FADD on its own result | `fault_transparency_test` |
-| 9 | Completed cycles: the second word of a split long word | `MoiraDataflow_cpp.h` | MC68030UM 8.2.2: the handler completes that word through the buffers | `berr020_test` |
-| 10 | 68020/68030: report the size of the faulted cycle of a split long word | `MoiraDataflow.h`, `MoiraDataflow_cpp.h` | read from MC68020UM 6.2.1, MC68030UM 8.2.1-8.2.2 and MC68040UM 8.4.6.2 together (not one sentence); keeps upstream's `instructionFetch` argument (PR #42) | `berr020_test` |
-| 11 | Restore 68000 address error frame timing in DEFAULT mode | `MoiraExceptions_cpp.h` | SingleStepTests/680x0 68000/v1 (grade D, generated by an emulator, not a measurement) places the group-0 frame writes 2 or 4 clocks in | `sst68000`, `system_boot_etalon`, `se_boot_etalon`, `classic_boot_etalon` |
-| 12 | Restore 68000 divide overflow flags and signed timing in DEFAULT mode | `MoiraALU_cpp.h` | SingleStepTests/680x0 68000/v1 (grade D) holds the preserved N/Z flags and the 16/18-clock signed overflow path; M68000PRM calls N and Z undefined on overflow | `sst68000` |
-| 13 | 68020 core: the discarded refill is an instruction fetch without a cache too | `MoiraDataflow_cpp.h`, `MoiraExec_cpp.h` | MC68020UM Table 5-6, 8.2, 8.2.7, 8.2.15, 8.2.17; MC68030UM Table 7-6, 11.2.2, 11.3.3, 11.6.7, 11.6.15, 11.6.17, 12.7.1: the refill word costs what a prefetch bus cycle costs. The tables show the extra prefetch for MOVE EA,SR (11(0/2/0)) and the expired DBcc only; MOVE EA,CCR (5(0/1/0)) and a trapping TRAPV show none, their discarded read is Moira's model. Changes cycles only without an emulated instruction cache, the 68LC040/68040 (+4 Moira cycles = +1 machine cycle at the default boost) and a `MOIRA_EMULATE_ICACHE=false` build; a 68020/68030 with an emulated cache already went through `readInstr()`. The 040 half is [F]: it is charged because the 68040 wrappers answer a 16-bit `dsack()` (`src/Moira040Cpu.h`), which MC68040UM 7.2 contradicts — a speed setting tuned with `cacheBoost_`, until a recalibration switches to 32 bits. Without an emulated cache the expired DBcc reads its discarded word before `CYCLES_68020(10)`, where upstream (#52) reads it after: the next instruction resets the penalty, so the charge was lost (2026-11-29, it failed the Quadra 605 AFP etalons) | `icache020_test`, `q605_afp_rename_etalon`, `q605_afp_outage_resource_etalon` |
-| 14 | 68881/68882: an FMOVE to memory or to a data register takes a mid-instruction exception | `MoiraExceptions.h`, `MoiraExceptions_cpp.h`, `MoiraExecFPU_cpp.h` | MC68881UM 6.1, 6.1.3, 7.4.2.6 (Figure 7-16) and MC68030UM 10.4.19 (Figure 10-43): format $9 right after the store, scan PC at +2, instruction address at +8; RTE needs no change, it reloads +2 (MC68030UM 8.1.13, 10.4.1; MC68881UM 6.1.13 for the 68881). The 68882 takes the exception again after a handler without FSAVE (MC68881UM 7.5.4.2, Figure 7-34); the core takes it once, a known divergence for such a handler only. A traced FMOVE keeps its trace past the exception, taken before the handler as after a TRAP (MC68030UM 8.1.7, Table 8-6); taking it after the handler's RTE has MC68030UM 10.4.4, 10.4.19, 10.5.2.5 and 8.1.4 for it, so the point is [F]. Shares the move-out block of `execFMove` with patch 7; reverses the 2026-11-24 deferred reading | `fpu_sanity` |
-| 15 | 68881/68882: an FMOVE of a signaling NaN to an integer is not an operand error | `FPU/FpuFormats.h`, `FPU/FpuFormats.cpp`, `MoiraExecFPU_cpp.h` | MC68881UM 6.1.2, Table 6-2: OPERR for a non-signaling NaN only; the move set OPERR next to SNAN and took an OPERR trap with SNAN disabled. The 68040 keeps patch 7 (MC68040UM Table 9-11 and 9.7.3.2 disagree on an SNAN source). Contested: MC68881UM 4.5.4.2 read with Table 6-2 gives SNAN and OPERR together when the SNAN trap is disabled; [F] until a 68881/68882 capture | `fpu_sanity`, `sst68030`, `sst68030_fpu2`, `sst68030_fpuh` |
-| 16 | MMU: a misaligned access that crosses a page translates its second page | `Moira.h`, `MoiraDataflow.h`, `MoiraDataflow_cpp.h`, `MoiraExecMMU_cpp.h` | MC68040UM 8.4.6.2 (MA, original SIZE), 8.4.6.4 (FA = first byte); MC68030UM 9, 9.7.2 (pages of at least 256 bytes: only an access past a 256-byte boundary is checked): the second part went to `phys + 2`, a wrong physical page under a non-contiguous mapping, and an invalid second page took no fault. `translateAcross()` translates the second long word; `readAcross()`/`writeAcross()` split a crossing word into bytes. 68030 frame of a second-page fault (second page's logical address, original size) is [F]; MC68040UM 4.1's double access to the first page is not modelled (both pages are translated first) | `moira_rules_test` |
-| 17 | 68020/68030: report a locked read-modify-write fault with RM | `MoiraTypes.h`, `MoiraDataflow.h`, `MoiraDataflow_cpp.h`, `MoiraExceptions.h`, `MoiraExceptions_cpp.h`, `MoiraExec_cpp.h` | MC68020UM 6.2.1, MC68030UM 8.2.1: RM marks a fault in a data cycle of TAS, CAS or CAS2, read or write; the address computation and instruction fetches are not locked. MC68020UM 6.2.2-6.2.3, MC68030UM 8.2.2-8.2.3: with RM set and DF cleared RTE continues behind the instruction (its end is captured at the fault and kept in the frame's internal register at $1C), with DF set it reruns it; a handler that emulated the operation looped before. Host frames untouched; the 68040 LK bit is not covered. Registers an `(An)+`/`-(An)` handler sees follow the core's restart model (the 68030 path restores the start-of-instruction registers) | `berr020_test` |
+| 9 | 68020/68030: report the size of the faulted cycle of a split long word | `MoiraDataflow.h`, `MoiraDataflow_cpp.h` | read from MC68020UM 6.2.1, MC68030UM 8.2.1-8.2.2 and MC68040UM 8.4.6.2 together (not one sentence); keeps upstream's `instructionFetch` argument (PR #42) | `berr020_test` |
+| 10 | Restore 68000 address error frame timing in DEFAULT mode | `MoiraExceptions_cpp.h` | SingleStepTests/680x0 68000/v1 (grade D, generated by an emulator, not a measurement) places the group-0 frame writes 2 or 4 clocks in | `sst68000`, `system_boot_etalon`, `se_boot_etalon`, `classic_boot_etalon` |
+| 11 | Restore 68000 divide overflow flags and signed timing in DEFAULT mode | `MoiraALU_cpp.h` | SingleStepTests/680x0 68000/v1 (grade D) holds the preserved N/Z flags and the 16/18-clock signed overflow path; M68000PRM calls N and Z undefined on overflow | `sst68000` |
+| 12 | 68020 core: the discarded refill is an instruction fetch without a cache too | `MoiraDataflow_cpp.h`, `MoiraExec_cpp.h` | MC68020UM Table 5-6, 8.2, 8.2.7, 8.2.15, 8.2.17; MC68030UM Table 7-6, 11.2.2, 11.3.3, 11.6.7, 11.6.15, 11.6.17, 12.7.1: the refill word costs what a prefetch bus cycle costs. The tables show the extra prefetch for MOVE EA,SR (11(0/2/0)) and the expired DBcc only; MOVE EA,CCR (5(0/1/0)) and a trapping TRAPV show none, their discarded read is Moira's model. Changes cycles only without an emulated instruction cache, the 68LC040/68040 (+4 Moira cycles = +1 machine cycle at the default boost) and a `MOIRA_EMULATE_ICACHE=false` build; a 68020/68030 with an emulated cache already went through `readInstr()`. The 040 half is [F]: it is charged because the 68040 wrappers answer a 16-bit `dsack()` (`src/Moira040Cpu.h`), which MC68040UM 7.2 contradicts — a speed setting tuned with `cacheBoost_`, until a recalibration switches to 32 bits. Without an emulated cache the expired DBcc reads its discarded word before `CYCLES_68020(10)`, where upstream (#52) reads it after: the next instruction resets the penalty, so the charge was lost (2026-11-29, it failed the Quadra 605 AFP etalons) | `icache020_test`, `q605_afp_rename_etalon`, `q605_afp_outage_resource_etalon` |
+| 13 | 68881/68882: an FMOVE to memory or to a data register takes a mid-instruction exception | `MoiraExceptions.h`, `MoiraExceptions_cpp.h`, `MoiraExecFPU_cpp.h` | MC68881UM 6.1, 6.1.3, 7.4.2.6 (Figure 7-16) and MC68030UM 10.4.19 (Figure 10-43): format $9 right after the store, scan PC at +2, instruction address at +8; RTE needs no change, it reloads +2 (MC68030UM 8.1.13, 10.4.1; MC68881UM 6.1.13 for the 68881). The 68882 takes the exception again after a handler without FSAVE (MC68881UM 7.5.4.2, Figure 7-34); the core takes it once, a known divergence for such a handler only. A traced FMOVE keeps its trace past the exception, taken before the handler as after a TRAP (MC68030UM 8.1.7, Table 8-6); taking it after the handler's RTE has MC68030UM 10.4.4, 10.4.19, 10.5.2.5 and 8.1.4 for it, so the point is [F]. Shares the move-out block of `execFMove` with patch 7; reverses the 2026-11-24 deferred reading | `fpu_sanity` |
+| 14 | 68881/68882: an FMOVE of a signaling NaN to an integer is not an operand error | `FPU/FpuFormats.h`, `FPU/FpuFormats.cpp`, `MoiraExecFPU_cpp.h` | MC68881UM 6.1.2, Table 6-2: OPERR for a non-signaling NaN only; the move set OPERR next to SNAN and took an OPERR trap with SNAN disabled. The 68040 keeps patch 7 (MC68040UM Table 9-11 and 9.7.3.2 disagree on an SNAN source). Contested: MC68881UM 4.5.4.2 read with Table 6-2 gives SNAN and OPERR together when the SNAN trap is disabled; [F] until a 68881/68882 capture | `fpu_sanity`, `sst68030`, `sst68030_fpu2`, `sst68030_fpuh` |
+| 15 | MMU: a misaligned access that crosses a page translates its second page | `Moira.h`, `MoiraDataflow.h`, `MoiraDataflow_cpp.h`, `MoiraExecMMU_cpp.h` | MC68040UM 8.4.6.2 (MA, original SIZE), 8.4.6.4 (FA = first byte); MC68030UM 9, 9.7.2 (pages of at least 256 bytes: only an access past a 256-byte boundary is checked): the second part went to `phys + 2`, a wrong physical page under a non-contiguous mapping, and an invalid second page took no fault. `translateAcross()` translates the second long word; `readAcross()`/`writeAcross()` split a crossing word into bytes. 68030 frame of a second-page fault (second page's logical address, original size) is [F]; MC68040UM 4.1's double access to the first page is not modelled (both pages are translated first) | `moira_rules_test` |
+| 16 | 68020: report a locked read-modify-write fault with RM too | `MoiraDataflow_cpp.h`, `MoiraExceptions.h`, `MoiraExceptions_cpp.h`, `MoiraExec_cpp.h` | MC68020UM 6.2.1-6.2.3: RM marks a fault in a data cycle of TAS, CAS or CAS2; with RM set and DF cleared RTE continues behind the instruction, with DF set it reruns it. Upstream (PR #56, #58) does this on the 68030 and later; the patch sets RM on the 68020 and stacks the end of the instruction in the same internal word (SP + $14) of the 68020 long frame; RTE then cancels the 68020 restart, whose rollback took an indexed operand's frame (PC behind the instruction words) for an untouched one. A 68020 handler that emulated TAS looped before (findings_repro case 6: 14 bus errors). The 68040 LK bit is not covered | `berr020_test` |
+| 17 | 68030: instruction fetches are not read-modify-write cycles for the MMU | `MoiraExecMMU_cpp.h` | MC68030UM 7.1.1: RMC "is asserted at the beginning of the first bus cycle of a read-modify-write operation, and remains asserted until completion of the final bus cycle of the operation"; 7.3.3, Figure 7-29: the bus is locked for the operand read and write only; 8.2.3 and 9.5.1.1: the MMU takes a cycle with RMC asserted as a write. Upstream (PR #58, `22ab31b`) passed the mark for every translation while `rmwCycle` is set, the extension words and the final prefetch included: the code page was marked modified and a write-protected code page faulted on the fetch. The mark now goes with data space only. Corrects our own merged PR; to be proposed upstream | `moira_rules_test` |
 
-Patch 14 is exercised alone by `sst68000 --only DIVS,DIVU` on the
+Patch 11 is exercised alone by `sst68000 --only DIVS,DIVU` on the
 SingleStepTests 68000/v1 corpus; `system_boot_etalon` is the Plus boot
 etalon. The 68000 ASR past the operand width follows the manual (C and X
 take the last bit shifted out, the sign) since 2026-11-24: the patch that

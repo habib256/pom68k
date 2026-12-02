@@ -335,7 +335,11 @@ inline constexpr char     kMagic[8]  = {'P','O','M','6','8','K','S','S'};
 // v40 (2026-11-25): the 68040 unimplemented instruction frame is stored as
 // the twelve longwords FSAVE writes (Dirk's Moira since PR #49), not as
 // its fields.
-inline constexpr u32      kVersion   = 40;
+// v41 (2026-11-30): the completed data cycle is Dirk's DataCycle (67e7a46,
+// as reduced by his bd510e0: its special status word instead of a direction
+// flag), and the i-cache latch follows the i-cache entries (his cache
+// serialize(), named serializeContents() before 1805397).
+inline constexpr u32      kVersion   = 41;
 
 struct Header {
     u32 version     = kVersion;

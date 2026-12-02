@@ -252,18 +252,18 @@ Moira::writeStackFrame1001(u16 sr, u32 pc, u32 ia, u16 nr, u16 op, u32 ea)
 }
 
 template <Core C> void
-Moira::writeStackFrame1010(u16 sr, u32 pc, u16 nr, u16 ssw, u32 addr, u32 dataOut, u16 stageC, u16 stageB, u32 next)
+Moira::writeStackFrame1010(u16 sr, u32 pc, u16 nr, u16 ssw, u32 addr, u32 dataOut, u16 stageC, u16 stageB, u32 internal)
 {
-    // Internal registers (the end of a read-modify-write operation, see execRte)
-    push<C, Word>(u16(next));
-    push<C, Word>(u16(next >> 16));
+    // Internal registers
+    push<C, Word>(0);
+    push<C, Word>(0);
 
     // Data output buffer
     push<C, Long>(dataOut);
 
-    // Internal registers
-    push<C, Word>(0);
-    push<C, Word>(0);
+    // Internal registers (see DataCycle)
+    push<C, Word>(u16(internal));
+    push<C, Word>(u16(internal >> 16));
 
     // Data cycle fault address
     push<C, Long>(addr);
@@ -291,7 +291,7 @@ Moira::writeStackFrame1010(u16 sr, u32 pc, u16 nr, u16 ssw, u32 addr, u32 dataOu
 }
 
 template <Core C> void
-Moira::writeStackFrame1011(u16 sr, u32 pc, u32 ia, u16 nr, u16 ssw, u32 addr, u32 dataOut, u16 stageC, u16 stageB, u32 next)
+Moira::writeStackFrame1011(u16 sr, u32 pc, u32 ia, u16 nr, u16 ssw, u32 addr, u32 dataOut, u16 stageC, u16 stageB, u32 internal)
 {
     // Internal registers
     push<C, Long>(0);
@@ -320,16 +320,16 @@ Moira::writeStackFrame1011(u16 sr, u32 pc, u32 ia, u16 nr, u16 ssw, u32 addr, u3
     // Stage B address
     push<C, Long>(0);
 
-    // Internal registers (the end of a read-modify-write operation, see execRte)
+    // Internal registers
     push<C, Long>(0);
-    push<C, Long>(next);
+    push<C, Long>(0);
 
     // Data output buffer
     push<C, Long>(dataOut);
 
-    // Internal registers
-    push<C, Word>(0);
-    push<C, Word>(0);
+    // Internal registers (see DataCycle)
+    push<C, Word>(u16(internal));
+    push<C, Word>(u16(internal >> 16));
 
     // Data cycle fault address
     push<C, Long>(addr);
@@ -360,7 +360,7 @@ Moira::writeStackFrame1011(u16 sr, u32 pc, u32 ia, u16 nr, u16 ssw, u32 addr, u3
  * UAE reports the stacked PC, the SSW and the pipe stages by simple rules. Many internal
  * words are not modeled. All frames use the long format ($B).
  */
-static bool hasIndexedOperand(u16 ird)
+static inline bool hasIndexedOperand(u16 ird)
 {
     auto indexed = [](u16 m, u16 r) { return m == 6 || (m == 7 && r == 3); };
 
@@ -377,7 +377,7 @@ static bool hasIndexedOperand(u16 ird)
 }
 
 template <Core C> void
-Moira::writeStackFrame1011UAE(u16 sr, u16 nr, u32 pc, u16 ssw, u32 addr, u32 end, bool write, u32 dataOut, u32 next)
+Moira::writeStackFrame1011UAE(u16 sr, u16 nr, u32 pc, u16 ssw, u32 addr, u32 end, bool write, u32 dataOut, u32 internal)
 {
     u16 stageC = 0, stageB = 0;
     if (nr == 2 && !write) {
@@ -385,7 +385,7 @@ Moira::writeStackFrame1011UAE(u16 sr, u16 nr, u32 pc, u16 ssw, u32 addr, u32 end
         stageB = peekInstr((end + 4) & addrMask<C>());
     }
     // The data output buffer holds the value of a faulting write (MC68020UM 6.2.2)
-    writeStackFrame1011<C>(sr, 0, pc, nr, ssw, addr, write ? dataOut : 0, stageC, stageB, next);
+    writeStackFrame1011<C>(sr, 0, pc, nr, ssw, addr, write ? dataOut : 0, stageC, stageB, internal);
 }
 
 template <Core C> void
@@ -473,8 +473,8 @@ Moira::execAddressError(StackFrame frame, int delay)
 template <Core C> void
 Moira::execBusError(StackFrame frame, int delay, const Registers *saved)
 {
-    // A new fault cancels a cycle completed by the previous handler
-    completed.armed = false;
+    // A new fault cancels a data cycle that a handler has completed (see DataCycle)
+    dataCycle.completed = false;
 
     u16 status = getSR();
 
@@ -541,7 +541,9 @@ Moira::execBusError(StackFrame frame, int delay, const Registers *saved)
         bool write = !(frame.ssw & SSW030::RW) && (frame.ssw & SSW030::DF);
         u32 dataOut = write ? frame.data : 0;
 
-        u32 next = (frame.ssw & SSW030::RM) ? frame.next : 0;
+        // A read-modify-write instruction is skipped by RTE if the handler has
+        // emulated it. The address behind the instruction is kept in the frame.
+        u32 next = (frame.ssw & SSW030::RM) ? frame.pc : 0;
 
         if (write) {
             writeStackFrame1010<C>(status, reg.pc0, 2, frame.ssw, frame.addr, dataOut, stageC, stageB, next);
@@ -586,7 +588,8 @@ Moira::execBusError(StackFrame frame, int delay, const Registers *saved)
         if (ix && move && frame.write && indexed(srcMode, srcReg)) {
             if (dstMode == 5 || (dstMode == 7 && dstReg <= 1)) pc -= 2;
         }
-        u32 next = (frame.ssw & SSW030::RM) ? frame.next : 0;
+        // A read-modify-write instruction is skipped by RTE if the handler has emulated it
+        u32 next = (frame.ssw & SSW030::RM) ? frame.pc : 0;
         writeStackFrame1011UAE<C>(status, 2, pc, frame.ssw, frame.addr, end, frame.write, frame.data, next);
 
         // Remember how to restart the instruction

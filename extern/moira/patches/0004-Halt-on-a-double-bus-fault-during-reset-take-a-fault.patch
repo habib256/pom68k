@@ -1,4 +1,4 @@
-From 53884ca7a1b114e6545de1e24decf47c659485a9 Mon Sep 17 00:00:00 2001
+From a009e45ce9bccbac4a8147d03ee6da5d8b6b3d4d Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Tue, 24 Nov 2026 00:30:37 +0400
 Subject: [PATCH 04/17] Halt on a double bus fault during reset; take a fault
@@ -42,12 +42,12 @@ path; what the processor stacks there is not described.
  1 file changed, 29 insertions(+), 7 deletions(-)
 
 diff --git a/Moira/Moira.cpp b/Moira/Moira.cpp
-index b9ca9bc..55853b4 100644
+index dccc90a..ccffd27 100644
 --- a/Moira/Moira.cpp
 +++ b/Moira/Moira.cpp
-@@ -157,13 +157,26 @@ Moira::reset()
+@@ -156,13 +156,26 @@ Moira::reset()
+     mmu.reset();
      fpu.reset();
-     completed.armed = false;
  
 -    switch (cpuModel) {
 +    // A bus or address error while the reset vectors are fetched is a double
@@ -78,7 +78,7 @@ index b9ca9bc..55853b4 100644
      }
  }
  
-@@ -214,7 +227,16 @@ Moira::execute()
+@@ -261,7 +274,16 @@ Moira::execute()
  
              // Process pending trace exception (if any)
              if (flags & TRACE_EXC) {
@@ -97,5 +97,5 @@ index b9ca9bc..55853b4 100644
              }
  
 -- 
-2.53.0
+2.54.0 (Apple Git-157)
 

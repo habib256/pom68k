@@ -1,7 +1,7 @@
-From 96a045726e247e8e7e67f17dc356556c03d5688e Mon Sep 17 00:00:00 2001
+From e3b4bf3c795214bb63a41d58cc05b7a63fe833e8 Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Tue, 24 Nov 2026 16:10:16 +0400
-Subject: [PATCH 13/17] 68020 core: the discarded refill is an instruction
+Subject: [PATCH 12/17] 68020 core: the discarded refill is an instruction
  fetch without a cache too
 
 readStatusRefill() sent the discarded program word through readInstr() only
@@ -42,10 +42,10 @@ word before the cycles are counted; with one, the order stays upstream's.
  2 files changed, 7 insertions(+), 5 deletions(-)
 
 diff --git a/Moira/MoiraDataflow_cpp.h b/Moira/MoiraDataflow_cpp.h
-index 99a4a6f..92535b2 100644
+index f277cf9..4bc176f 100644
 --- a/Moira/MoiraDataflow_cpp.h
 +++ b/Moira/MoiraDataflow_cpp.h
-@@ -868,10 +868,8 @@ Moira::readStatusRefill()
+@@ -865,10 +865,8 @@ Moira::readStatusRefill()
  {
      u32 addr = C == Core::C68000 ? reg.pc : reg.pc + 2;
      if constexpr (C == Core::C68020) {
@@ -59,10 +59,10 @@ index 99a4a6f..92535b2 100644
      (void)read<C, AddrSpace::PROG, Word>(addr);
  }
 diff --git a/Moira/MoiraExec_cpp.h b/Moira/MoiraExec_cpp.h
-index a12f977..695044a 100644
+index bbb6cb9..af8d2fa 100644
 --- a/Moira/MoiraExec_cpp.h
 +++ b/Moira/MoiraExec_cpp.h
-@@ -2470,8 +2470,12 @@ Moira::execDbcc(u16 opcode)
+@@ -2492,8 +2492,12 @@ Moira::execDbcc(u16 opcode)
                  // read after the cycles have been counted, like the refetch, so
                  // that a cache fill adds nothing. The 13 clocks of the 68030
                  // without a cache hit (MC68030UM 11.6.15) are not modelled.
@@ -77,5 +77,5 @@ index a12f977..695044a 100644
              }
  
 -- 
-2.53.0
+2.54.0 (Apple Git-157)
 

@@ -7,9 +7,10 @@ exact text.
 
 | Draft | Branch | Commit | Queue patch |
 |---|---|---|---|
-| `6888x-fmove-out-mid-instruction.md` | `6888x-fmove-out-mid-instruction` | `557ae27` | 14 |
+| `6888x-fmove-out-mid-instruction.md` | `6888x-fmove-out-mid-instruction` | `557ae27` | 13 |
 | `trace-frame-fault.md` | `trace-frame-fault` | `7f776c6` | 4 (trace half) |
 | `reset-bus-fault.md` | `reset-bus-fault` | `f448640` | 4 (reset half) |
+| `68030-rmw-instruction-fetch.md` | `68030-rmw-instruction-fetch` (local, not pushed; on `5011f37`) | `f6ea3b4` | 17 |
 
 Each was verified twice (the manuals; reproduction and code) and passes his
 full `ctest` (26/26) on `bf98107f`; rebased on `c6fbb4ea` then `35d79ce1`, each passes

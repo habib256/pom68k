@@ -166,7 +166,12 @@ Moira::translate(u32 addr, u8 fc, bool *ci)
         // Only proceed if the MMU is present and enabled
         if (!mmu.isEnabled()) return addr;
 
-        std::optional<u32> physical = mmu.translate(addr, fc, write, ci);
+        // RMC is asserted for the operand cycles of CAS, CAS2, and TAS only. The
+        // instruction words fetched while such an instruction executes (extension
+        // words, the final prefetch) are ordinary reads (MC68030UM 7.1.1, 7.3.3).
+        bool prog = (fc & 3) == 2;
+
+        std::optional<u32> physical = mmu.translate(addr, fc, write, ci, rmwCycle && !prog);
     
         if (!physical) {
 
@@ -185,10 +190,10 @@ Moira::translate(u32 addr, u8 fc, bool *ci)
             } else {
 
                 u16 size = S == Byte ? SSW030::SIZ_B : S == Word ? SSW030::SIZ_W : SSW030::SIZ_L;
-                bool prog = (fc & 3) == 2;
 
                 frame.ssw = (prog ? SSW030::FB | SSW030::RB : SSW030::DF) | size | (fc & 7);
                 if (!write) frame.ssw |= SSW030::RW;
+                if (rmwCycle && !prog) frame.ssw |= SSW030::RM;
             }
 
             throw BusError(frame, false);
@@ -233,8 +238,9 @@ Moira::translateAcross(u32 addr, u32 phys, u32 &next)
         //     translate() sets it (the original size). MC68030UM Figure 8-9
         //     ("Size Code for Data Cycle") can also be read as the remaining
         //     size of the faulted cycle (1, 2 or 3 bytes), the reading of
-        //     queue patch 10. Settled by: a 68030 long word access crossing
-        //     into an invalid page.
+        //     the queue patch that reports the size of the faulted cycle of
+        //     a split long word. Settled by: a 68030 long word access
+        //     crossing into an invalid page.
         if (cpuModel >= CPUModel::M68EC040) {
 
             e.stackFrame.addr = addr & addrMask<C>();
@@ -250,6 +256,13 @@ Moira::translateAcross(u32 addr, u32 phys, u32 &next)
 // Instruction handlers
 //
 
+/* The 68EC030 has no MMU, but it does not trap the MMU instructions either.
+ * Like UAE, Moira executes them without translating any addresses: PMOVE
+ * stores and reloads the registers, PTEST clears MMUSR, and PLOAD and PFLUSH
+ * have no effect. Invalid encodings raise a Line-F exception like on the 68030.
+ * Software has to check whether the MMU translates addresses to tell the two
+ * processors apart.
+ */
 template <Core C, Instr I, Mode M, Size S> void
 Moira::execPGen(u16 opcode)
 {
@@ -406,7 +419,7 @@ Moira::execPLoad(u16 opcode)
     (void)readI<C, Word>();
 
     u32 ea = computeEA<C, M, Long>(reg);
-    mmu.mmu030.load(ea, mmuFC(ext), !rw);
+    if (mmu.isPresent()) mmu.mmu030.load(ea, mmuFC(ext), !rw);
 
     prefetch<C, POLL>();
 
@@ -591,7 +604,9 @@ Moira::execPMove(u16 opcode, MmuReg mmuReg, bool rw)
             case MmuReg::TC:
 
                 readOp<C, M, Long>(reg, &ea, &data32);
-                mmu.mmu030.setTC(data32);
+
+                // Without an MMU (68EC030), the register is a plain storage location
+                if (mmu.isPresent()) mmu.mmu030.setTC(data32); else mmu.mmu030.tc = data32;
                 break;
 
             case MmuReg::CRP:
@@ -641,9 +656,17 @@ Moira::execPTest(u16 opcode)
 
     // u8 fcode = mmuFC(ext);
 
-    u32 descrAddr;
-    mmu.mmu030.mmusr = mmu.mmu030.test(ea, mmuFC(ext), !rw, lvl, descrAddr);
-    if (a) writeA(areg, descrAddr);
+    if (mmu.isPresent()) {
+
+        u32 descrAddr;
+        mmu.mmu030.mmusr = mmu.mmu030.test(ea, mmuFC(ext), !rw, lvl, descrAddr);
+        if (a) writeA(areg, descrAddr);
+
+    } else {
+
+        // Without an MMU (68EC030), PTEST clears the status register (like UAE)
+        mmu.mmu030.mmusr = 0;
+    }
 
     prefetch<C, POLL>();
 

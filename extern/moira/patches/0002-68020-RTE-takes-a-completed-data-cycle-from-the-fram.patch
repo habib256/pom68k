@@ -1,0 +1,188 @@
+From f65e09f470e4b33071bd9e645089910983ec3e3c Mon Sep 17 00:00:00 2001
+From: VERHILLE Arnaud <gist974@gmail.com>
+Date: Mon, 30 Nov 2026 07:08:54 +0400
+Subject: [PATCH 02/17] 68020: RTE takes a completed data cycle from the frame
+ too
+
+Since PR #56 (bd510e0), RTE takes a completed data cycle from the bus
+fault frame it unstacks: a frame whose DF bit is clear and that reports
+no fault of the instruction pipe (FC, FB) carries a data cycle that is
+not rerun (MC68030UM 8.2.1). The check is made on the 68030 and later
+only. The special status word of the 68020 has the same DF bit, and
+MC68020UM 6.2.1 is the same text: "If the DF bit is clear when the
+processor reads the stack frame, the processor does not rerun the data
+cycle", it "assumes that the data input buffer value on the stack is
+valid for a read or that the data has been correctly written to memory
+for a write". A 68020 handler that completed the cycle saw the restarted
+instruction fault again.
+
+RTE now makes the check on every model of the 68020 core. Two details
+follow from the 68020 path, which reruns the instruction from its start
+(see Restart):
+
+- RTE moves the return address back to the start of the instruction when
+  the handler has left the stacked SR and PC alone. The completed cycle
+  is tied to that address, so that the restarted instruction finds it.
+
+- A pending completion was cancelled when a 68030 frame was stacked. It
+  is now cancelled on entry to execBusError(), for every model, so that a
+  68020 fault before the completed access drops it as well.
+---
+ Moira/Moira.h               | 2 +-
+ Moira/MoiraDataflow.h       | 2 +-
+ Moira/MoiraDataflow_cpp.h   | 4 ++--
+ Moira/MoiraExceptions_cpp.h | 6 +++---
+ Moira/MoiraExec_cpp.h       | 7 +++++--
+ Moira/MoiraSerialize_cpp.h  | 2 +-
+ Moira/MoiraTypes.h          | 8 ++++----
+ 7 files changed, 17 insertions(+), 14 deletions(-)
+
+diff --git a/Moira/Moira.h b/Moira/Moira.h
+index 5f736a9..c86dc28 100644
+--- a/Moira/Moira.h
++++ b/Moira/Moira.h
+@@ -161,7 +161,7 @@ protected:
+     // Restart information of a faulted instruction (68020+)
+     Restart restart {};
+ 
+-    // A faulted data cycle that the bus error handler may complete (68030)
++    // A faulted data cycle that the bus error handler has completed (68020, 68030)
+     DataCycle dataCycle {};
+ 
+     // Set while CAS, CAS2, or TAS accesses its operand (read-modify-write cycle)
+diff --git a/Moira/MoiraDataflow.h b/Moira/MoiraDataflow.h
+index 2bce024..4825cdc 100644
+--- a/Moira/MoiraDataflow.h
++++ b/Moira/MoiraDataflow.h
+@@ -177,7 +177,7 @@ template <Flags F = 0> StackFrame makeFrame(u32 addr);
+ // and a 68040 is derived from it.
+ template <Size S, bool W> void completeBusError(BusError &e, u32 addr, bool instructionFetch = false);
+ 
+-// Checks whether an access completes a faulted data cycle (68030). If so, a
++// Checks whether an access completes a faulted data cycle (68020, 68030). If so, a
+ // read returns the value supplied by the bus error handler in val.
+ template <Size S, bool W> bool completesDataCycle(u32 addr, u32 &val);
+ 
+diff --git a/Moira/MoiraDataflow_cpp.h b/Moira/MoiraDataflow_cpp.h
+index edd1ec1..1c35583 100644
+--- a/Moira/MoiraDataflow_cpp.h
++++ b/Moira/MoiraDataflow_cpp.h
+@@ -756,7 +756,7 @@ Moira::read(u32 addr)
+         throw AddressError(makeFrame<F>(addr));
+     }
+ 
+-    // Skip a read that the bus error handler has completed (68030)
++    // Skip a read that the bus error handler has completed (68020, 68030)
+     if constexpr (C == Core::C68020) {
+         if (dataCycle.completed) { u32 val; if (completesDataCycle<S, false>(addr, val)) return val; }
+     }
+@@ -975,7 +975,7 @@ Moira::write(u32 addr, u32 val)
+         throw AddressError(makeFrame<F|AE_WRITE>(addr));
+     }
+ 
+-    // Skip a write that the bus error handler has completed (68030)
++    // Skip a write that the bus error handler has completed (68020, 68030)
+     if constexpr (C == Core::C68020) {
+         if (dataCycle.completed) { u32 unused; if (completesDataCycle<S, true>(addr, unused)) return; }
+     }
+diff --git a/Moira/MoiraExceptions_cpp.h b/Moira/MoiraExceptions_cpp.h
+index 65d379a..87f27d9 100644
+--- a/Moira/MoiraExceptions_cpp.h
++++ b/Moira/MoiraExceptions_cpp.h
+@@ -443,6 +443,9 @@ Moira::execAddressError(StackFrame frame, int delay)
+ template <Core C> void
+ Moira::execBusError(StackFrame frame, int delay, const Registers *saved)
+ {
++    // A new fault cancels a data cycle that a handler has completed (see DataCycle)
++    dataCycle.completed = false;
++
+     u16 status = getSR();
+ 
+     // Inform the delegate
+@@ -518,9 +521,6 @@ Moira::execBusError(StackFrame frame, int delay, const Registers *saved)
+             writeStackFrame1011<C>(status, frame.pc, reg.pc0, 2, frame.ssw, frame.addr, dataOut, stageC, stageB, next);
+         }
+ 
+-        // A pending completion belongs to the instruction that has just faulted
+-        dataCycle.completed = false;
+-
+     } else {
+ 
+         // The 68020 follows UAE
+diff --git a/Moira/MoiraExec_cpp.h b/Moira/MoiraExec_cpp.h
+index 1452c26..bbb6cb9 100644
+--- a/Moira/MoiraExec_cpp.h
++++ b/Moira/MoiraExec_cpp.h
+@@ -5126,7 +5126,7 @@ Moira::readRteFrame68020(u16 &newsr, u32 &newpc)
+             case 0b1011: size = 92; break;  // Long bus fault frame
+         }
+ 
+-        // Check whether the handler has completed a faulted data cycle (68030).
++        // Check whether the handler has completed a faulted data cycle (68020, 68030).
+         // A bus fault frame without a pending data fault and without a faulted
+         // pipe stage belongs to a data cycle that needs no rerun: "it assumes
+         // that the data input buffer value on the stack is valid for a read or
+@@ -5134,7 +5134,7 @@ Moira::readRteFrame68020(u16 &newsr, u32 &newpc)
+         // that no data fault occurred)" (MC68030UM 8.2.1).
+         bool busFault = (format == 0b1010 || format == 0b1011) && offset == 2 * 4;
+ 
+-        if (busFault && cpuModel >= CPUModel::M68EC030) {
++        if (busFault) {
+ 
+             u16 ssw = (u16)read<C, AddrSpace::DATA, Word>(frameBase + 0x0A);
+ 
+@@ -5168,6 +5168,9 @@ Moira::readRteFrame68020(u16 &newsr, u32 &newpc)
+                 newpc = restart.pc;
+                 newsr = restart.preSr;
+                 rollback = true;
++
++                // A completed data cycle belongs to the restarted instruction
++                dataCycle.pc = newpc;
+             }
+             restart.valid = false;
+         }
+diff --git a/Moira/MoiraSerialize_cpp.h b/Moira/MoiraSerialize_cpp.h
+index 7ab814f..292d38e 100644
+--- a/Moira/MoiraSerialize_cpp.h
++++ b/Moira/MoiraSerialize_cpp.h
+@@ -73,7 +73,7 @@ Moira::serialize(A &ar)
+     ar << restart.preSr << restart.pc << restart.frameSp << restart.frameSr
+        << restart.framePC << restart.entrySsp << restart.entryUsp;
+ 
+-    // Completed data cycle (68030)
++    // Completed data cycle (68020, 68030)
+     ar << dataCycle.completed << dataCycle.pc << dataCycle.addr << dataCycle.ssw << dataCycle.data;
+ 
+     // Subcomponents
+diff --git a/Moira/MoiraTypes.h b/Moira/MoiraTypes.h
+index 6b417e9..bcc362c 100644
+--- a/Moira/MoiraTypes.h
++++ b/Moira/MoiraTypes.h
+@@ -508,12 +508,12 @@ struct Restart {
+     u32 entryUsp;               ///< User stack pointer (while in supervisor mode)
+ };
+ 
+-/// A faulted data cycle that the bus error handler has completed (68030)
++/// A faulted data cycle that the bus error handler has completed (68020, 68030)
+ /// If the bus error handler clears the DF bit in the special status word, the
+ /// processor does not rerun the faulted data cycle when the handler returns.
+ /// Instead, a read takes its value from the data input buffer of the frame,
+-/// and a write is regarded as done (MC68030UM 8.2.1). Moira restarts the
+-/// instruction and completes the matching access without a bus cycle.
++/// and a write is regarded as done (MC68020UM 6.2.1, MC68030UM 8.2.1). Moira
++/// restarts the instruction and completes the matching access without a bus cycle.
+ /// If the faulted cycle belongs to a read-modify-write instruction (CAS, CAS2,
+ /// TAS), RTE regards the entire instruction as done (MC68030UM 8.2.2).
+ ///
+@@ -525,7 +525,7 @@ struct DataCycle {
+     bool completed;             ///< The handler has completed the cycle
+     u32 pc;                     ///< Start of the faulted instruction
+     u32 addr;                   ///< Logical fault address
+-    u16 ssw;                    ///< Special status word of the fault
++    u16 ssw;                    ///< Special status word of the frame
+     u32 data;                   ///< Value of a completed read
+ };
+ 
+-- 
+2.54.0 (Apple Git-157)
+

@@ -1,4 +1,4 @@
-From 7721c6535b857fd030d1a897c11bbe8a248946ab Mon Sep 17 00:00:00 2001
+From 6366270fd176878aa5771f666d411b58d08d63cf Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Tue, 24 Nov 2026 00:47:16 +0400
 Subject: [PATCH 05/17] Report the kind of access to a watchpoint delegate
@@ -20,10 +20,10 @@ program read, such as the refill of jumpToVector(), reports false.
  2 files changed, 19 insertions(+), 5 deletions(-)
 
 diff --git a/Moira/MoiraDataflow_cpp.h b/Moira/MoiraDataflow_cpp.h
-index 2edc05e..92dd84a 100644
+index c10e895..0b2ac21 100644
 --- a/Moira/MoiraDataflow_cpp.h
 +++ b/Moira/MoiraDataflow_cpp.h
-@@ -796,7 +796,7 @@ try
+@@ -807,7 +807,7 @@ try
  
      // Check if a watchpoint has been reached
      if ((flags & State::CHECK_WP) && debugger.watchpointMatches(addr, S)) {
@@ -32,7 +32,7 @@ index 2edc05e..92dd84a 100644
      }
  
      if constexpr (S == Byte) {
-@@ -878,7 +878,7 @@ Moira::readInstr(u32 addr)
+@@ -889,7 +889,7 @@ Moira::readInstr(u32 addr)
  
          // The caches are addressed logically. The MMU is only involved on a miss.
          if ((flags & State::CHECK_WP) && debugger.watchpointMatches(addr, Word)) {
@@ -41,7 +41,7 @@ index 2edc05e..92dd84a 100644
          }
          if constexpr (F & POLL) POLL_IPL;
  
-@@ -921,7 +921,7 @@ Moira::readInstr(u32 addr)
+@@ -934,7 +934,7 @@ Moira::readInstr(u32 addr)
  
          // Check if a watchpoint has been reached
          if ((flags & State::CHECK_WP) && debugger.watchpointMatches(addr, Word)) {
@@ -50,7 +50,7 @@ index 2edc05e..92dd84a 100644
          }
  
          if constexpr (F & POLL) POLL_IPL;
-@@ -1007,7 +1007,7 @@ try
+@@ -1026,7 +1026,7 @@ try
  
      // Check if a watchpoint has been reached
      if ((flags & State::CHECK_WP) && debugger.watchpointMatches(addr, S)) {
@@ -59,7 +59,7 @@ index 2edc05e..92dd84a 100644
      }
  
      if constexpr (S == Byte) {
-@@ -1092,7 +1092,7 @@ Moira::readDataCache(u32 addr)
+@@ -1111,7 +1111,7 @@ Moira::readDataCache(u32 addr)
  
      // Check if a watchpoint has been reached
      if ((flags & State::CHECK_WP) && debugger.watchpointMatches(addr, S)) {
@@ -69,10 +69,10 @@ index 2edc05e..92dd84a 100644
  
      if constexpr (F & POLL) POLL_IPL;
 diff --git a/Moira/MoiraInterface.h b/Moira/MoiraInterface.h
-index f16b6fa..cd8fd71 100644
+index 9f754fc..1adfb29 100644
 --- a/Moira/MoiraInterface.h
 +++ b/Moira/MoiraInterface.h
-@@ -330,6 +330,20 @@ MOIRA_DELEGATE(void didReachBreakpoint(u32 addr))
+@@ -416,6 +416,20 @@ MOIRA_DELEGATE(void didReachBreakpoint(u32 addr))
   */
  MOIRA_DELEGATE(void didReachWatchpoint(u32 addr))
  
@@ -94,5 +94,5 @@ index f16b6fa..cd8fd71 100644
   *
   * The delegate is called when the CPU takes an exception for which a
 -- 
-2.53.0
+2.54.0 (Apple Git-157)
 

@@ -57,37 +57,32 @@ ses gates enregistrés absents dans `cmake/pom68k_jit_gates.tsv`. Bascule et
 Tout le reste (jalons produit, vitesse hors CPU, NeoST, dépôt) est après les
 deux phases, hors du chemin principal.
 
-**Reprendre ici (état au 2026-11-29, sur le M4).**
-`main` = Moira de Dirk `35d79ce1` + 17 correctifs, tous locaux. Dirk a
-fusionné le 2026-11-28 toute la première vague : #50 (ancien correctif 18),
-#51 (ancien 10), #52 (moitié DBcc du 1) et #53 (ancien 12, rebasée à sa
-demande). Trois branches sont prêtes mais sans PR (14, et les deux moitiés
-du 4), rebasées sur `35d79ce1` ; textes dans `extern/moira/pr-drafts/`.
-Les branches vivent sur le fork GitHub `habib256/Moira`. Dans l'ordre :
+**Reprendre ici (état au 2026-12-02, sur le M4).**
+`main` (arbre de travail, non commité) = Moira de Dirk `5011f37` + 17
+correctifs, tous locaux. Dirk a fusionné le 2026-11-30 #55 (`92abcb4`),
+#56 (`bd510e0`) et #58 (`22ab31b`) ; ses `67e7a46` et `aa884b1` couvrent
+l'ancien correctif 2 et la moitié 68030 de l'ancien 3. Le correctif 17
+corrige une régression de notre #58 (les lectures d'instruction de CAS,
+CAS2 et TAS traitées comme des cycles RMW par la MMU). Détail :
+`CHANGELOG.md` 2026-12-02. Dans l'ordre :
 
-1. Fait : le palier machines (`m040|m030|etalon`, 321/321) sur les deux
-   hôtes avec 19 correctifs — AArch64 sur l'arbre de `39845810`, x86-64 sur
-   `39bc2955` — et sur x86-64 avec le correctif RM (`329fdb1d`, 18 depuis le rebase), plus
-   `asset-none`, les 13 gates SST (tous sur leur plancher) et le build
-   `-Werror` ; enregistrés dans `STATUS.md`.
-2. **Le palier machines sur la file rebasée** (`35d79ce1` + 17, arbre
-   `e3c2366c`). Sur x86-64 le 2026-11-29 : build, build `-Werror`,
-   `asset-none` et les 13 gates SST verts ; palier machines **interrompu à
-   247/321 passés, 0 échec** (départ de l'hôte, non enregistré dans
-   `STATUS.md`) — les deux etalons AFP Q605 réparés par le correctif 13
-   passent. Vitesse de l'interprète mesurée seul sur l'hôte (NULL ABBA ×3,
-   écart ≤ 0,1 %) : Plus ×45,9, Mac II ×9,7, LC II ×2,04, Quadra 605
-   ×1,09 temps réel (`CHANGELOG.md` 2026-11-29). Sur AArch64 (M4) le
-   2026-11-29 : `moira_queue`, `asset-none`, build `-Werror`, les 13 gates
-   SST sur leur plancher et le palier machines **321/321, 320 exécutés**
-   (`cd_pressed_toc_etalon` saute faute de disque pressé), enregistré dans
-   `STATUS.md`. Reste : (a) le palier complet sur x86-64 ; (b) la mesure
-   de vitesse AArch64 sur hôte au repos — celle du 2026-11-29 est
-   provisoire (`HOST BUSY` : Plus ×75,8, Mac II ×16,2, LC II ×3,86,
-   Quadra 605 ×1,99) ; (c) l'empreinte de `jit_bench` (Quadra 605) diffère
-   entre les hôtes — comparer le SHA-256 de `hdv/MacOS-8.1-boot.vhd` sur
-   x86-64 avec `b0553e21…` (M4), le banc démarrant sur une image de
-   travail non verrouillée (`CHANGELOG.md` 2026-11-29, second). Recette du palier :
+1. **Réépingler le Portable et le PB100.** `aa884b1` aligne le 68000
+   `MOVEM.L <ea>,liste` sur MC68000UM Table 8-10 (12+8n, 3+2n lectures ;
+   l'ancien comportement faisait 4 cycles et une lecture de trop). Les
+   deux écrans connus échangent leur phase : permuter les deux lignes
+   `portable_boot_etalon` / `pb100_boot_etalon` de `tools/pixel_pins.tsv`
+   (refusé à l'agent le 2026-12-02, à faire par le propriétaire), puis
+   rejouer les gates Portable/PB100 et enregistrer le palier dans
+   `STATUS.md`.
+2. Le palier machines AArch64 sur `5011f37` + 17 : 317/321 verts
+   (316 exécutés), seuls les quatre pins ci-dessus en rouge ; journal
+   conservé hors dépôt. Reste : (a) la jambe x86-64 (sur `35d79ce1` + 17
+   elle s'était arrêtée à 247/321), le build `-Werror` et les 13 gates
+   SST ; (b) la mesure de vitesse AArch64 sur hôte au repos — celle du
+   2026-11-29 est provisoire (`HOST BUSY`) ; (c) l'empreinte de
+   `jit_bench` (Quadra 605) diffère entre les hôtes — comparer le SHA-256
+   de `hdv/MacOS-8.1-boot.vhd` sur x86-64 avec `b0553e21…` (M4)
+   (`CHANGELOG.md` 2026-11-29, second). Recette du palier :
    `cmake --build build --parallel 4`, `asset-none`, `moira_queue.py
    check`, `ctest -L 'm040|m030|etalon' -j3`, `status_md.py
    --record-run`. Sur x86-64, 313 gates s'exécutent sur 321 : les 8
@@ -96,10 +91,22 @@ Les branches vivent sur le fork GitHub `habib256/Moira`. Dans l'ordre :
    (`Disk605.moof`, `Oids v1.4.moof`, `System 6.0.8 - System Startup.img`,
    une image HFS 1,44 Mo) ; les copier dans `disks35/` de cet hôte pour
    qu'ils s'y exécutent.
-3. **Verdict de stabilité** du cœur de Dirk ; s'il est stable, faire
+3. **Proposer le correctif 17 en amont** : branche locale
+   `68030-rmw-instruction-fetch` dans `moira-pr` (correctif + sous-cas
+   `MmuExecTests`, `ctest -LE dasm` 25/25), brouillon
+   `extern/moira/pr-drafts/68030-rmw-instruction-fetch.md` ; à pousser sur
+   le fork et poster après lecture du texte exact par le propriétaire.
+4. La façade Musashi de Dirk (`MOIRA_VIRTUAL_API=false`) ne définit pas le
+   délégué du correctif 5 : ses cibles `callbacksmoira` et `sim` ne lient
+   plus avec la file. À régler si le correctif 5 part en PR.
+5. [F] Position de la lecture supplémentaire de `MOVEM.L <ea>,liste` sur
+   68000 : le cœur la fait à l'adresse de l'opérande avant les registres,
+   SingleStepTests et MAME après le dernier ; le manuel ne fixe que le
+   nombre. À trancher par une capture de bus sur 68000.
+6. **Verdict de stabilité** du cœur de Dirk ; s'il est stable, faire
    approuver par le propriétaire `scratchpad/2026-11-25/JIT_PLAN.md`
    (questions Q1-Q8) avant tout code JIT (§ Phase 2).
-4. En parallèle, sans bloquer : le seul point encore ouvert de la note de
+7. En parallèle, sans bloquer : le seul point encore ouvert de la note de
    passation `scratchpad/2026-11-25/HANDOVER.md` est la limite FCL [F]
    (§ Phase 1 › Boucle amont, « Mesurer sur un vrai 68030 ») ; les autres
    sont faits (adresse de faute 68040 : correctif 11, PR #53 ; FMOVE vers la
@@ -176,11 +183,14 @@ défaut CPU, dans cet ordre :
   2026-11-24, #46 à #49 le 2026-11-25, #50 (`35f46bfe`, erreur de bus
   pendant une recherche de table), #51 (`ace3ef4a`, tampon de sortie de
   données 68020), #52 (`c6fbb4ea`, DBcc expiré) et #53 (`35d79ce1`, adresse
-  de faute 68040, rebasée à sa demande) le 2026-11-28. La file est rebasée
-  sur `35d79ce1` et compte 17 correctifs, tous locaux ; l'état de chacun se
-  suit dans `extern/moira/patches/queue.tsv`.
+  de faute 68040, rebasée à sa demande) le 2026-11-28, #55 (`92abcb4`,
+  adresse de faute 68030 logique), #56 (`bd510e0`, RTE et cycle de données
+  complété, RM) et #58 (`22ab31b`, cycles RMW vus comme écritures par la
+  MMU) le 2026-11-30. La file est rebasée sur `5011f37` et compte 17
+  correctifs, tous locaux ; l'état de chacun se suit dans
+  `extern/moira/patches/queue.tsv`.
 - [ ] **Trois branches à soumettre**, après accord du propriétaire sur le texte
-  exact : `6888x-fmove-out-mid-instruction` (`557ae27`, correctif 14),
+  exact : `6888x-fmove-out-mid-instruction` (`557ae27`, correctif 13),
   `trace-frame-fault` (`7f776c6`) et `reset-bus-fault` (`f448640`, les deux
   moitiés du 4). Branches poussées sur le fork `habib256/Moira`, rebasées
   sur `35d79ce1` le 2026-11-28 (`ctest -LE dasm` 24/24 chacune ; la seconde

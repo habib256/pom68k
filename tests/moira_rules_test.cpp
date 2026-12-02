@@ -1272,7 +1272,7 @@ void misalignedAccessAcrossPages()
 // Siblings of misalignedAccessAcrossPages: what must not change.
 // (a) A misaligned long word inside one page reads and writes the same bytes
 //     and walks the tables exactly as an aligned access to the same page
-//     does: no lookup of the next page (queue patch 16 only translates an
+//     does: no lookup of the next page (queue patch 15 only translates an
 //     access that runs past a 256-byte boundary).
 // (b) A crossing into a page that follows the first one physically keeps
 //     the old bus path: two word cycles at phys and phys + 2.
@@ -3481,6 +3481,49 @@ void cas2IsReadModifyWrite030()
     }
 }
 
+void rmwFetchesWriteProtectedCode030()
+{
+    // [B] MC68030UM-1989 § 7.1.1: RMC "is asserted at the beginning of the
+    //     first bus cycle of a read-modify-write operation, and remains
+    //     asserted until completion of the final bus cycle of the
+    //     operation"; § 7.3.3, Figure 7-29: the bus is locked for the operand
+    //     read and write only. § 8.2.3: the MMU "treats any bus cycle with
+    //     RMC asserted as a write operation for protection checking". The
+    //     extension words and the final prefetch of TAS and CAS are ordinary
+    //     reads, so a write-protected code page takes no bus error and is not
+    //     marked modified (queue patch 17; Dirk's 22ab31b took them as
+    //     writes). The operand page is writable here.
+    constexpr uint32_t kTc = 0x80000000u | 0xCu << 20 | 0xAu << 12 | 0xAu << 8;
+    constexpr uint32_t kTable = 0x60000, kPages = kTable + 0x1000;
+    constexpr uint64_t kCrp = uint64_t(0x7FFF0002u) << 32 | kTable;
+    constexpr uint32_t kOperand = 0x40010;
+    struct Case { uint16_t opcode; uint16_t ext[2]; unsigned words; const char* what; };
+    for (const Case& k : { Case{ 0x4ae8, {0x0010, kNop}, 1, "TAS $10(A0)" },
+                           Case{ 0x0cd0, {0x0080, kNop}, 1, "CAS.W D0,D2,(A0)" },
+                           Case{ 0x4ad0, {kNop, kNop},   0, "TAS (A0)" } }) {
+        TestCpu c(moira::CPUModel::M68030);
+        p32(c, kTable, kPages | 2);                     // TIA 0: a short table
+        for (uint32_t page : { 0u, 1u, 0x40u })         // each on itself
+            p32(c, kPages + page * 4, page << 12 | 1);
+        p32(c, kPages + 1 * 4, 1u << 12 | 4 | 1);       // the code page: WP
+        p16(c, kOperand, 0x1234);
+        stage(c, k.opcode, 0);
+        for (unsigned i = 0; i < 2; i++) p16(c, kCode + 2 + 2 * i, k.ext[i]);
+        c.setIRC(k.ext[0]);
+        c.setA(0, k.opcode == 0x4ae8 ? kOperand - 0x10 : kOperand);
+        c.setD(0, 0);                                   // the compare fails
+        c.mmu030(kTc, kCrp, 0, 0);
+        const bool contained = executeContained(c);
+        CHECK(contained && c.faults == 0 && c.getPC0() == kCode + 2 + 2 * k.words,
+              "68030 %s on a write-protected code page: PC0=%08X, %d fault(s) "
+              "(want none)", k.what, c.getPC0(), c.faults);
+        CHECK((g32(c, kPages + 0x40 * 4) & 0x10) && !(g32(c, kPages + 1 * 4) & 0x10),
+              "68030 %s on a write-protected code page: M on the operand page %d "
+              "(want 1), on the code page %d (want 0)", k.what,
+              (g32(c, kPages + 0x40 * 4) & 0x10) != 0, (g32(c, kPages + 1 * 4) & 0x10) != 0);
+    }
+}
+
 void lockEndsWithTheInstruction040()
 {
     // The 68040's locked read-modify-write (TAS, CAS, CAS2) translates its
@@ -4373,6 +4416,7 @@ int main(int argc, char** argv)
     oddStackInterruptFrame();
     prefetchPipeAndIplPoll030();
     cas2IsReadModifyWrite030();
+    rmwFetchesWriteProtectedCode030();
     lockEndsWithTheInstruction040();
     indirectPointerNotLocked040();
     bkptMakesNoDataAccess();

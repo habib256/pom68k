@@ -56,6 +56,13 @@ public:
     /// Initializes all registers and invalidates the ATC
     void reset() { mmu030.reset(); mmu040.reset(); }
 
+    /// Passes the state to an archive. The model is derived from the CPU model.
+    template <class A> void serialize(A &ar)
+    {
+        mmu030.serialize(ar);
+        mmu040.serialize(ar);
+    }
+
 
     //
     // Configuring
@@ -79,7 +86,7 @@ public:
 
     /// Translates a logical address to a physical address. If 'ci' is provided,
     /// it is set if the access must bypass the on-chip caches.
-    std::optional<u32> translate(u32 addr, u8 fc, bool write, bool *ci = nullptr);
+    std::optional<u32> translate(u32 addr, u8 fc, bool write, bool *ci = nullptr, bool rmw = false);
 
     /// Translates an address without side effects (for debuggers). Returns the
     /// address unchanged if translation is disabled and std::nullopt if the
@@ -110,11 +117,11 @@ MMU::peek(u32 addr, u8 fc, bool write) const
 }
 
 inline std::optional<u32>
-MMU::translate(u32 addr, u8 fc, bool write, bool *ci)
+MMU::translate(u32 addr, u8 fc, bool write, bool *ci, bool rmw)
 {
     switch (model) {
 
-        case MMUModel::M68030: return mmu030.translate(addr, fc, write, ci);
+        case MMUModel::M68030: return mmu030.translate(addr, fc, write, ci, rmw);
         case MMUModel::M68040: return mmu040.translate(addr, fc, write, ci);
 
         default:

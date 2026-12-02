@@ -1,4 +1,4 @@
-From 87bfd3ec1a1dd76c79789eec9c1c238b7ac74dee Mon Sep 17 00:00:00 2001
+From e24dfaa4dad18be098f0d74f511b5559aa3bcf1f Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Tue, 24 Nov 2026 01:15:08 +0400
 Subject: [PATCH 08/17] FPU: a restarted arithmetic instruction starts from its
@@ -51,5 +51,5 @@ index 998b6c2..37238b7 100644
      FINALIZE
  }
 -- 
-2.53.0
+2.54.0 (Apple Git-157)
 

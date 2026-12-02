@@ -48,6 +48,13 @@ namespace MOIRA_NAMESPACE {
  * miss translates the address, which also reveals the cache-inhibit attribute
  * of the page. Inhibited accesses bypass the caches.
  *
+ * External cache inhibit
+ *
+ * On the 68030, a device can inhibit caching by asserting the CIIN input during
+ * a read cycle (see Moira::ciin). A miss consults it before filling the cache.
+ * If it is asserted, the access bypasses the cache like an access to a
+ * cache-inhibited page. Writes ignore CIIN. The 68020 has no CIIN input.
+ *
  * Cache control
  *
  * The Cache Control Register (CACR) controls the caches:
@@ -161,13 +168,6 @@ public:
     // Selects whether this cache is part of the emulated CPU
     void setEmulated(bool value) { emulated = value; refresh(); }
 
-    // Hands every entry (data, tag, valid bit) to a save-state visitor. The
-    // layout and the active/frozen flags are not state: they follow from the
-    // CPU model and the CACR (refresh()).
-    template <class F> void visitEntries(F &&f) {
-        for (int i = 0; i < capacity; i++) f(data[i], tags[i], valid[i]);
-    }
-
     // Derives the active and frozen flags from the CACR (call whenever it changes)
     virtual void refresh() = 0;
 
@@ -211,6 +211,9 @@ protected:
 
     // Fetches the missing longwords of a line right behind the longword that has just been loaded
     void burstFill(u32 logical, u32 physical, bool supervisor);
+
+    // Indicates whether the device at a physical address inhibits caching (CIIN, 68030 only)
+    bool externallyInhibited(u32 physical) const;
     
     
     //
@@ -232,6 +235,27 @@ protected:
 
     // Returns the number of valid longwords in the line an address maps to
     int validCount(u32 addr) const;
+
+
+    //
+    // Serializing
+    //
+
+public:
+
+    /* The contents cover the cached longwords, the tags and the valid bits.
+     * The layout is derived from the CPU model, and the active and frozen
+     * flags are derived from CACR (see Moira::serialize()).
+     */
+
+    // Erases the contents (power-up state)
+    virtual void clear();
+
+    // Passes the contents to an archive (see MoiraSerialization.h)
+    template <class A> void serialize(A &ar)
+    {
+        for (int i = 0; i < capacity; i++) ar << data[i] << tags[i] << valid[i];
+    }
 
 
     //
@@ -275,11 +299,22 @@ public:
     // Forgets the longword that has been fetched last
     void flushLatch() { latch = { 0xffffffff, 0xffffffff }; }
 
-    // Hands the latch to a save-state visitor
-    template <class F> void visitLatch(F &&f) { f(latch.addr, latch.data); }
+    // Without cache emulation, records the longword of an instruction fetch (for timing only).
+    // Returns true if the fetch starts a new longword, i.e., if the CPU would fill the latch.
+    bool trackFetch(u32 addr) { auto base = addr & ~3u; bool fill = latch.addr != base; latch.addr = base; return fill; }
 
     // Reads an instruction word via the latch and the cache
     u16 fetch(u32 addr, bool &busAccess, u32 &phys);
+
+    // Erases the contents, including the latch
+    void clear() override { Cache::clear(); flushLatch(); }
+
+    // Passes the contents to an archive, including the latch
+    template <class A> void serialize(A &ar)
+    {
+        Cache::serialize(ar);
+        ar << latch.addr << latch.data;
+    }
 
 private:
 

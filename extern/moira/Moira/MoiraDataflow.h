@@ -178,12 +178,14 @@ template <Flags F = 0> StackFrame makeFrame(u32 addr, u32 pc);
 template <Flags F = 0> StackFrame makeFrame(u32 addr);
 
 // Adds the special status word to a bus error signaled by the host (68020 and later).
-// addr is the logical address of the access, the fault address of a 68040; on the
-// 68020 and 68030 it tells the cycles of a split long word apart.
+// addr is the logical address of the access. The fault address of a 68030
+// and a 68040 is derived from it; on the 68020 and 68030 it also tells the
+// cycles of a split long word apart.
 template <Size S, bool W> void completeBusError(BusError &e, u32 addr, bool instructionFetch = false);
 
-// Marks a bus error in a data cycle of TAS, CAS or CAS2 as part of a read-modify-write operation
-template <Core C> void lockedBusError(BusError &e);
+// Checks whether an access completes a faulted data cycle (68020, 68030). If so, a
+// read returns the value supplied by the bus error handler in val.
+template <Size S, bool W> bool completesDataCycle(u32 addr, u32 &val);
 
 // Creates an address error that is raised before the bus cycle has started
 template <Core C> AddressError earlyAddressError(const StackFrame &frame);

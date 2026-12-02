@@ -1,4 +1,4 @@
-From bf3da7448fb76bb7c1192279958dd7d1d2c39a44 Mon Sep 17 00:00:00 2001
+From ee2864f6d385e647a6787308d568827c8e6b19f3 Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Tue, 24 Nov 2026 13:52:56 +0400
 Subject: [PATCH 01/17] Serve the trapping TRAPV refill from the instruction
@@ -33,7 +33,7 @@ which reads the discarded word after the cycles have been counted.
  2 files changed, 2 insertions(+), 2 deletions(-)
 
 diff --git a/Moira/MoiraDataflow.h b/Moira/MoiraDataflow.h
-index 782a7a5..41557bf 100644
+index 31fd946..2bce024 100644
 --- a/Moira/MoiraDataflow.h
 +++ b/Moira/MoiraDataflow.h
 @@ -114,7 +114,7 @@ template <Core C, Size S, Flags F = 0> u32 readDataCache(u32 addr);
@@ -46,10 +46,10 @@ index 782a7a5..41557bf 100644
  
  // Writes an operand to memory (without or with address error checking)
 diff --git a/Moira/MoiraExec_cpp.h b/Moira/MoiraExec_cpp.h
-index b9e404c..7f4ab16 100644
+index 3bf389d..1452c26 100644
 --- a/Moira/MoiraExec_cpp.h
 +++ b/Moira/MoiraExec_cpp.h
-@@ -5520,7 +5520,7 @@ Moira::execTrapv(u16 opcode)
+@@ -5591,7 +5591,7 @@ Moira::execTrapv(u16 opcode)
  
          } else {
  
@@ -59,5 +59,5 @@ index b9e404c..7f4ab16 100644
          }
  
 -- 
-2.53.0
+2.54.0 (Apple Git-157)
 

@@ -202,7 +202,7 @@ protected:
 
     // The port width Moira's bus model asks of every access: readInstr()
     // charges each instruction word fetched from a port narrower than 32
-    // bits 4 more cycles, and queue patch 13 charges the discarded refill
+    // bits 4 more cycles, and queue patch 12 charges the discarded refill
     // word the same. This is the value the 68040 boards always inherited
     // from Moira's default; it is written here to make the choice visible.
     // [B] MC68040UM-1993 §7.2 (p. 7-3): "the M68040 does not support dynamic
