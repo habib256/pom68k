@@ -165,9 +165,10 @@ POM68K answers one width per wrapper:
 | `Moira040Cpu` | `DSACK_16` | 68040 boards (the 040 has no DSACK sizing; a calibration choice) | `src/Moira040Cpu.h:215` |
 | all other 030 wrappers | Moira default `DSACK_16` | IIci, IIsi, IIfx, Sonora, VASP, PowerBooks, Duos | — |
 
-`ciin()` returns false (`src/MoiraCompat.h:311`). `read32` is always two
-`read16` calls (`src/MoiraCompat.h:313-319`). The cache `refresh()` is
-called after a state load (`src/MoiraCompat.h:300-301`). The GLUE VIA2
+`ciin()` returns false (`src/MoiraCompat.h:315`). `read32` is always two
+`read16` calls (`src/MoiraCompat.h:317-323`). The cache `refresh()` is
+called after a state load, by Dirk's `serialize()`
+(`extern/moira/Moira/MoiraSerialize_cpp.h:90-91`). The GLUE VIA2
 port B reads PB0 high as an input (`setInB`, `src/MacIIMemory.cpp:168`),
 with nothing routed to the CPU. The IIci RBV's cache-card bits drive
 nothing, which is correct since no cache card is emulated.

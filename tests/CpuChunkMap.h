@@ -27,9 +27,12 @@
 // of; everything else falls back through `pomJitExecOne` into the same
 // interpreter both engines share.
 //
-// The layout mirrors `MoiraState.h`'s pomVisitState(), in order. Keep
-// the two in step: a field added there and not here shifts every name after
-// it, which is worse than no map at all.
+// The layout mirrors `src/MoiraCompat.h`'s pomVisitState(), in order:
+// POM68K's soft-FPU flag, then Dirk's Moira::serialize()
+// (MoiraSerialize_cpp.h) with his units' serialize() bodies. Keep the two in
+// step: a field added there and not here shifts every name after it, which
+// is worse than no map at all. `moira_state_test` checks that the map's
+// total equals a bare CPU's payload.
 
 #pragma once
 #include <cstddef>
@@ -39,37 +42,62 @@ namespace cpuchunk {
 
 struct Field { const char* name; int size; };
 
+// One Registers record (Moira::serialize(A&, Registers&)).
+#define POM68K_CHUNK_REGS(p)                                                  \
+    {p "pc", 4}, {p "pc0", 4}, {p "prev_pc0", 4},                             \
+    {p "sr.t1", 1}, {p "sr.t0", 1}, {p "sr.s", 1}, {p "sr.m", 1},             \
+    {p "sr.x", 1}, {p "sr.n", 1}, {p "sr.z", 1}, {p "sr.v", 1},               \
+    {p "sr.c", 1}, {p "sr.ipl", 1},                                           \
+    {p "r[0..15]", 64}, {p "usp", 4}, {p "isp", 4}, {p "msp", 4},            \
+    {p "ipl", 1}, {p "vbr", 4}, {p "sfc", 1}, {p "dfc", 1},                   \
+    {p "cacr", 4}, {p "caar", 4}
+
 inline constexpr Field kFields[] = {
+    {"lc040SoftFpu", 1},
+    {"moira.version[4]", 16},
+    {"cpuModel", 1}, {"dasmModel", 1}, {"cpModel", 1},
     {"clock", 8},
-    {"reg.pc", 4}, {"reg.pc0", 4},
-    {"reg.r[0..15]", 64},
-    {"reg.usp", 4}, {"reg.isp", 4}, {"reg.msp", 4}, {"reg.ipl", 1},
-    {"reg.vbr", 4}, {"reg.sfc", 4}, {"reg.dfc", 4},
-    {"reg.cacr", 4}, {"reg.caar", 4},
-    {"sr.t1", 1}, {"sr.t0", 1}, {"sr.s", 1}, {"sr.m", 1}, {"sr.x", 1},
-    {"sr.n", 1}, {"sr.z", 1}, {"sr.v", 1}, {"sr.c", 1}, {"sr.ipl", 1},
-    {"reg.crp", 8}, {"reg.srp", 8}, {"reg.tc", 4},
-    {"reg.tt0", 4}, {"reg.tt1", 4}, {"reg.mmusr", 2},
-    {"reg.urp040", 4}, {"reg.srp040", 4}, {"reg.tc040", 4},
-    {"reg.itt0", 4}, {"reg.itt1", 4}, {"reg.dtt0", 4}, {"reg.dtt1", 4},
-    {"reg.mmusr040", 4},
-    {"queue.irc", 2}, {"queue.ird", 2}, {"irqMode", 4},
-    {"ipl", 1}, {"iplPrev", 1},
-    {"iplChangeClock", 8}, {"iplChangeClockPrev", 8},
-    {"iplDelay4", 8}, {"iplDelay2", 8},
-    {"iplDeferred", 4}, {"irqDelay", 4},
-    {"trace040Pending", 1}, {"tracePc040", 4},
-    {"fcl", 1}, {"fcSource", 1}, {"exception", 4},
-    {"loopModeDelay", 4},
-    {"readBuffer", 2}, {"writeBuffer", 2}, {"flags", 4},
-    // Past this point: FPU registers, then PMMU/FPU continuation state
-    // (MoiraState.h), then the optional 040 cache payload. fieldAt reports
-    // that tail as a combined block.
+    POM68K_CHUNK_REGS("reg."),
+    {"queue.edb", 2}, {"queue.irc", 2}, {"queue.ird", 2},
+    {"budget.penalty", 4}, {"budget.accumulated", 4}, {"budget.stalled", 4},
+    {"ipl", 1}, {"nmiTaken", 1}, {"fcl", 1}, {"fcSource", 1},
+    {"loopModeDelay", 4}, {"readBuffer", 2}, {"writeBuffer", 2},
+    {"flags", 4},
+    {"restart.valid", 1},
+    POM68K_CHUNK_REGS("restart.pre."),
+    POM68K_CHUNK_REGS("restart.fault."),
+    {"restart.preSr", 2}, {"restart.pc", 4}, {"restart.frameSp", 4},
+    {"restart.frameSr", 2}, {"restart.framePC", 4}, {"restart.entrySsp", 4},
+    {"restart.entryUsp", 4},
+    {"dataCycle.completed", 1}, {"dataCycle.pc", 4}, {"dataCycle.addr", 4},
+    {"dataCycle.ssw", 2}, {"dataCycle.data", 4},
+    {"iCache lines (data, tag, valid) x64", 64 * 9},
+    {"iCache.latch", 8},
+    {"dCache lines (data, tag, valid) x64", 64 * 9},
+    {"mmu030 crp/srp/tc/tt0/tt1/mmusr", 32},
+    {"mmu030 ATC x22", 22 * 15},
+    {"mmu040 urp/srp/tc/itt0/itt1/dtt0/dtt1/mmusr", 32},
+    {"mmu040 instruction ATC x64", 64 * 15},
+    {"mmu040 data ATC x64", 64 * 15},
+    {"fpu.env (mode, prec, limit, flags)", 4},
+    {"fpu.fpr[8] (signExp, mantissa)", 8 * 10},
+    {"fpu.fpcr", 4}, {"fpu.fpsr", 4}, {"fpu.fpiar", 4},
+    {"fpu.resetState", 1}, {"fpu.pendingTrap", 2},
+    {"fpu.unimp.valid", 1}, {"fpu.unimp.frame[12]", 48},
+    // Past this point: the CPU wrapper's own fields (peripheral clocks).
 };
+#undef POM68K_CHUNK_REGS
+
+// The size of pomVisitState()'s payload, the wrapper's fields excluded.
+inline constexpr std::size_t payloadSize() {
+    std::size_t n = 0;
+    for (const Field& f : kFields) n += std::size_t(f.size);
+    return n;
+}
 
 // Name the field containing `off`, an offset into the CPU chunk PAYLOAD
 // (not into the container). Writes the offset within that field to
-// `fieldOff`. Offsets past the integer block are reported as FPU/continuation.
+// `fieldOff`. Offsets past Moira's payload are the wrapper's fields.
 inline const char* fieldAt(std::size_t off, std::size_t* fieldOff) {
     std::size_t at = 0;
     for (const Field& f : kFields) {
@@ -80,7 +108,7 @@ inline const char* fieldAt(std::size_t off, std::size_t* fieldOff) {
         at += f.size;
     }
     if (fieldOff) *fieldOff = off - at;
-    return "FPU / continuation / 040 cache block";
+    return "CPU wrapper fields";
 }
 
 // Print "byte N of M" together with the chunk and field it lands in, given

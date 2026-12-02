@@ -3,8 +3,10 @@
 // into a fresh CPU, then compare execution with the uninterrupted CPU.
 #include "MoiraCompat.h"
 #include "../src/SaveState.h"
+#include "CpuChunkMap.h"
 
 #include <cstdio>
+#include <string>
 #include <vector>
 
 // Cells for mechanisms Dirk Hoffmann's core does not have, each named so the
@@ -28,10 +30,12 @@ constexpr moira::u32 kHole = 0x80000;
 class Cpu : public MoiraCompat {
 public:
     using moira::Moira::flags;
+    using moira::Moira::restart;
     std::vector<moira::u8> mem = std::vector<moira::u8>(1 << 20);
     mutable int holeReads = 0;
     mutable long reads16 = 0;
     bool wordHole040 = false;
+    bool holeArmed = true;
     moira::i64 irqClock = -1;
     explicit Cpu(moira::CPUModel model, MoiraFpu fpu = MoiraFpu::NONE) {
         setModel(model); setFPUModel(fpu);
@@ -53,7 +57,7 @@ public:
 private:
     moira::u8 read8(moira::u32 a) const override {
         pomBusAddr = a;                       // the address a /BERR reports
-        if (a == kHole) { ++holeReads; const_cast<Cpu*>(this)->extBusError(); }
+        if (a == kHole && holeArmed) { ++holeReads; const_cast<Cpu*>(this)->extBusError(); }
         return mem[a & 0xfffff];
     }
     moira::u16 read16(moira::u32 a) const override {
@@ -403,6 +407,179 @@ void warmIcache020() {
     }
 }
 
+// ── Dirk's serialize() as the CPU payload (MoiraCompat.h, format v42) ──
+// The payload is the field map's size: tests/CpuChunkMap.h names the bytes
+// the savestate determinism gates report.
+void chunkMap() {
+    Cpu cpu(moira::CPUModel::M68030, MoiraFpu::M68882);
+    cpu.start();
+    check(save(cpu).size() == cpuchunk::payloadSize(),
+          "layout: the payload is the size CpuChunkMap.h names");
+    if (save(cpu).size() != cpuchunk::payloadSize())
+        std::printf("  payload %zu bytes, map %zu\n", save(cpu).size(), cpuchunk::payloadSize());
+}
+
+// A translated, cached, FPU-using loop: ADDQ.L #1 on (A0) through a mapped
+// data page, FADD.X FP0,FP1, DBF. Saved warm (valid ATC entries, cache
+// lines, a non-default FPCR and raised FPSR bits), restored into a fresh
+// CPU, then run on in step with the uninterrupted one.
+void mappedLoop(Cpu& c, bool m040) {
+    c.program(0x1000, {0x2010, 0x5280, 0x2080, 0xf200, 0x00a2,
+                       0x51cf, 0xfff4, 0x60fe});
+    c.start();
+    if (m040) {
+        // [B] MC68040UM § 3.2: three-level tables, 4K pages; code and
+        // stack (0x00xxxxxx) transparent, the operand page translated.
+        c.setITT0(0x0000c000); c.setDTT0(0x0000c000);
+        c.lng(0x4000 + 0x20, 0x4202);            // root[8] -> pointer table
+        c.lng(0x4200, 0x10002);                  // pointer[0] -> page table
+        c.lng(0x10000, 0x50019);                 // page -> 0x50000, U/M set
+        c.setSRP040(0x4000); c.setURP040(0x4000); c.setTC040(0x8000);
+        c.setA(0, 0x10000000);
+    } else {
+        // [B] MC68030UM § 9.5: one short-format level, 32K pages: page 0
+        // identity, logical 0x10000 on physical 0x50000.
+        c.lng(0x40000, 0x19); c.lng(0x40008, 0x50019);
+        c.setCRP((moira::u64(0x7fff0002) << 32) | 0x40000);
+        c.setTC(0x80f89000);
+        c.setCACR(0x0101);                       // EI, ED
+        c.setA(0, 0x10000);
+    }
+    const moira::u32 one[] = {0x3fff0000, 0x80000000, 0};
+    c.setFP(0, one); c.setFP(1, one);
+    c.setFPCR(0x0010);                           // round toward zero
+    c.setD(7, 400);
+}
+int validAtc(Cpu& c, bool m040) {
+    int n = 0;
+    if (m040) for (int i = 0; i < moira::ATC040_ENTRIES; ++i)
+        n += c.mmu.mmu040.iatc[i].valid + c.mmu.mmu040.datc[i].valid;
+    else for (auto& e : c.mmu.mmu030.atc) n += e.valid;
+    return n;
+}
+void mappedRoundTrip(bool m040) {
+    const auto model = m040 ? moira::CPUModel::M68040 : moira::CPUModel::M68030;
+    const auto fpu = m040 ? MoiraFpu::M68040 : MoiraFpu::M68882;
+    const char* name = m040 ? "68040" : "68030";
+    Cpu direct(model, fpu);
+    mappedLoop(direct, m040);
+    for (int i = 0; i < 150; ++i) direct.execute();
+    std::printf("  %s: %d valid ATC entries, FPSR %08x at the save\n", name,
+                validAtc(direct, m040), unsigned(direct.getFPSR()));
+    Cpu loaded(model, fpu), flushed(model, fpu);
+    restore(direct, loaded);
+    restore(direct, flushed);
+    flushed.pomFlushAtcs();                      // the pre-v42 load
+    check(validAtc(direct, m040) > 0 && validAtc(loaded, m040) == validAtc(direct, m040) &&
+          save(loaded) == save(direct),
+          m040 ? "68040: I/D ATCs, FPU state and registers restored"
+               : "68030: ATC, cache lines, FPU state and registers restored");
+    bool same = true;
+    const long d0 = direct.reads16, l0 = loaded.reads16, f0 = flushed.reads16;
+    for (int i = 0; i < 300; ++i) {
+        direct.execute(); loaded.execute(); flushed.execute();
+        same &= loaded.getClock() == direct.getClock();
+    }
+    check(same && loaded.reads16 - l0 == direct.reads16 - d0 &&
+          save(loaded) == save(direct) && loaded.mem == direct.mem,
+          m040 ? "68040: save, load, run equals the uninterrupted run cycle for cycle"
+               : "68030: save, load, run equals the uninterrupted run cycle for cycle");
+    // Control: the ATCs matter here. Emptied, the restored CPU walks the
+    // tables again (descriptor reads) and its clock leaves the direct one.
+    check(flushed.reads16 - f0 != direct.reads16 - d0 ||
+          flushed.getClock() != direct.getClock(),
+          m040 ? "68040: control, a flushed ATC diverges (the round trip is not vacuous)"
+               : "68030: control, a flushed ATC diverges (the round trip is not vacuous)");
+}
+
+// A fault in flight: saved at the entry of the bus error handler, with the
+// 68020's restart record live (his core keeps the registers of the faulted
+// instruction and rolls them back at RTE), so the handler's RTE rolls the
+// instruction back from the record of a CPU that never took the fault.
+void restartInFlight020() {
+    Cpu direct(moira::CPUModel::M68020);
+    direct.program(0x1000, {0x1018, 0x4e71, 0x4e71}); // MOVE.B (A0)+,D0
+    direct.lng(8, 0x3000);
+    direct.program(0x3000, {0x5285, 0x4e73});         // ADDQ.L #1,D5; RTE
+    direct.start(); direct.setA(0, kHole); direct.execute();
+    check(direct.getPC0() == 0x3000 && direct.restart.valid,
+          "68020: save at handler entry with the restart record live");
+    Cpu loaded(moira::CPUModel::M68020);
+    restore(direct, loaded);
+    check(loaded.restart.valid, "68020: the restart record is restored");
+    direct.holeArmed = loaded.holeArmed = false;     // the retry succeeds
+    bool same = true;
+    for (int i = 0; i < 3; ++i) {
+        direct.execute(); loaded.execute();
+        same &= loaded.getClock() == direct.getClock();
+    }
+    check(same && loaded.getPC0() == direct.getPC0() &&
+          loaded.getA(0) == kHole + 1 && direct.getA(0) == kHole + 1 &&
+          save(loaded) == save(direct) && loaded.mem == direct.mem,
+          "68020: restored handler, RTE and retried MOVE match the uninterrupted CPU");
+}
+
+// Refusals: a wrong Moira version, an invalid configuration, another
+// configuration and a truncated stream fail the archive with a reason,
+// never with an exception, and leave the session's configuration in place.
+// Payload bytes: [0] soft-FPU flag, [1..16] his version (four i32, sav
+// little-endian), [17] CPU model, [18] disassembler model, [19] coprocessor.
+bool refused(Cpu& dst, const std::vector<moira::u8>& bytes, const char* needle) {
+    sav::Reader ar(bytes.data(), bytes.size());
+    try { dst.state(ar); } catch (...) { return false; }
+    return !ar.ok() && ar.reason().find(needle) != std::string::npos;
+}
+void refusals() {
+    Cpu src(moira::CPUModel::M68030, MoiraFpu::M68882);
+    src.start();
+    const auto good = save(src);
+    check(good[1] == moira::Version::major && good[17] == moira::u8(moira::CPUModel::M68030) &&
+          good[19] == moira::u8(moira::CPModel::M68882),
+          "refusal: the payload starts with the flag, his version and models");
+    Cpu dst(moira::CPUModel::M68030, MoiraFpu::M68882);
+    dst.start(); dst.setD(3, 0x1234);
+    const auto before = save(dst);
+    auto bad = good; bad[1] = moira::u8(moira::Version::major + 1);
+    check(refused(dst, bad, "Moira") && save(dst) == before,
+          "refusal: another Moira version, named, the CPU untouched");
+    bad = good; bad[17] = 0x7f;
+    check(refused(dst, bad, "invalid CPU configuration") && save(dst) == before,
+          "refusal: an invalid CPU model, named, the CPU untouched");
+    bad = good; bad[19] = moira::u8(moira::CPModel::NONE);
+    check(refused(dst, bad, "this session's is 68030 with a 68882") &&
+          dst.getModel() == moira::CPUModel::M68030 && dst.getFPUModel() == MoiraFpu::M68882,
+          "refusal: another coprocessor, the session's configuration kept");
+
+    // The LC040's soft 68882: POM68K's own flag, refused before anything
+    // is read; a truncated stream read as zeros (a 68000 to his load) puts
+    // back the 68LC040 and its soft-FPU table.
+    Cpu soft(moira::CPUModel::M68LC040, MoiraFpu::M68882);
+    soft.program(0x1000, {0xf200, 0x00a2, 0xf200, 0x00a2, 0x4e71});
+    soft.start();
+    const moira::u32 one[] = {0x3fff0000, 0x80000000, 0};
+    soft.setFP(0, one);
+    const auto softState = save(soft);
+    Cpu bare(moira::CPUModel::M68LC040);
+    bare.start();
+    const auto bareBefore = save(bare);
+    check(refused(bare, softState, "soft 68882") && save(bare) == bareBefore,
+          "refusal: the soft 68882 against a bare 68LC040, the CPU untouched");
+    Cpu target(moira::CPUModel::M68LC040, MoiraFpu::M68882);
+    target.start();
+    const std::vector<moira::u8> cut(softState.begin(), softState.begin() + 17);
+    sav::Reader ar(cut.data(), cut.size());
+    target.state(ar);
+    check(!ar.ok() && target.getModel() == moira::CPUModel::M68LC040 &&
+          target.getFPUModel() == MoiraFpu::M68882 && target.hasFPU(),
+          "refusal: a truncated stream keeps the 68LC040 with its soft 68882");
+    target.mem = soft.mem;
+    sav::Reader again(softState.data(), softState.size());
+    target.state(again);
+    soft.execute(); soft.execute(); target.execute(); target.execute();
+    check(again.ok() && target.getPC0() == 0x1008 && save(target) == save(soft),
+          "refusal: the same CPU then loads a good state and runs its FADDs");
+}
+
 int main() {
 #if POM68K_FPU_MIDINSTR
     pending68882();
@@ -425,6 +602,10 @@ int main() {
     invalidCacheLinesAreNotState();
 #endif
     warmIcache020();
+    chunkMap();
+    mappedRoundTrip(false); mappedRoundTrip(true);
+    restartInFlight020();
+    refusals();
     std::printf("moira_state_test: %d failure(s)\n", failures);
     return failures ? 1 : 0;
 }

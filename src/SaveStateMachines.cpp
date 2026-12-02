@@ -279,7 +279,9 @@ bool loadT(Mem& mem, Cpu& cpu, SnapMachine kind,
                                                   : r.reason()); }
     { auto r = cpuChunk.reader();
       r(cpu);
-      if (!r.ok()) return rejectApplied("CPU chunk is corrupt"); }
+      if (!r.ok())
+          return rejectApplied(r.reason().empty() ? "CPU chunk is corrupt"
+                                                  : r.reason()); }
 
     if (unknown)
         err = "warning: skipped " + std::to_string(unknown)

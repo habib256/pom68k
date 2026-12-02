@@ -34,9 +34,9 @@ branch is `tools/dirk_moira/`.
 
 | Class | Meaning | Rows |
 |---|---|---|
-| COVERED | his `master` has the equivalent | 49 |
-| UPSTREAM-GAP | general 68k behaviour his `master` lacks or does differently; candidates to report | 58 |
-| MAC-LAYER | POM68K-specific (Mac needs, JIT, save states, debugger, host speed): the layer on top | 22 |
+| COVERED | his `master` has the equivalent | 55 |
+| UPSTREAM-GAP | general 68k behaviour his `master` lacks or does differently; candidates to report | 56 |
+| MAC-LAYER | POM68K-specific (Mac needs, JIT, save states, debugger, host speed): the layer on top | 18 |
 | OBSOLETE | cannot arise on his design, or records only | 27 |
 | UNSURE | needs a capture | 2 |
 
@@ -97,12 +97,13 @@ posting:
 
 The MAC-LAYER rows are the size of what POM68K adds on top: the JIT seam
 and its probes (rows 22, 31-34, 55, 76, 89, 90, 119, 120, 123, 125; the JIT
-is compiled out until it is rebuilt), save states (23, 24, 57, 64, 118,
-124, 130) and host-speed ATC structures (16, 48). The fork's IRQ delay (13)
+is compiled out until it is rebuilt), save states (24, 64, 118; rows 23,
+57, 124 and 130 became COVERED when POM68K adopted his `serialize()` on
+2026-12-03) and host-speed ATC structures (16, 48). The fork's IRQ delay (13)
 and its 040 cache model left the layer on 2026-11-25, and the debugger's
 side-effect-free inspection (112) is now served by his `MMU::peek()`. His
-API has no fetch/data window and no serializer for the caches (queue patch
-2 adds one); a CACR-change delegate does exist (`didChangeCACR`,
+API has no fetch/data window; its `serialize()` (with the caches since
+`aa884b1`) is POM68K's CPU payload since 2026-12-03; a CACR-change delegate does exist (`didChangeCACR`,
 `MoiraInterface.h`). The remaining hooks are what to ask him for, once the
 correctness rows are settled (`TODO.md` § Phase 2 and its staged plan).
 
@@ -135,7 +136,7 @@ U = UNSURE. "Split" marks a row whose items fall in different classes.
 | 20 | G | watchpoints match the physical address on uncached accesses, the logical one on cache hits and 020-core fetches |
 | 21 | C | plain 020 /BERR frame (UAE model) |
 | 22 | M | JIT seam |
-| 23 | M | save-state ATC flush |
+| 23 | C | his `serialize()` (1713d64, 1805397) saves and restores both MMUs' ATCs; POM68K adopted it on 2026-12-03 (format v42) and no longer flushes them on load |
 | 24 | M | 68010 read/write buffers |
 | 25 | G | CALLM/RTM are stubs |
 | 26 | C | 6888x exceptions are taken pre-instruction, format $0, at the next FPU instruction (Dirk's 186f904); no post-instruction frame, which POM68K's 2026-11-24 ruling holds right except for FMOVE FPn,<ea>: that exception is a mid-instruction one, format $9, taken after the store (row 113, queue patch 13) |
@@ -169,7 +170,7 @@ U = UNSURE. "Split" marks a row whose items fall in different classes.
 | 54 | C | PTEST invalid at level limit |
 | 55 | M | split: interpreter-armed window; assert part O |
 | 56 | G | /BERR on a 030 descriptor fetch escapes PTEST |
-| 57 | M | state visitor |
+| 57 | C | his `Moira::serialize()`, fed from POM68K's archive by `MoiraCompat::pomVisitState` since 2026-12-03 (format v42); POM68K adds only the LC040 soft-68882 flag |
 | 58 | O | comment audit |
 | 59 | M | physical CINV/CPUSH (040 cache model) |
 | 60 | C | FC2-tagged I/D ATCs |
@@ -236,13 +237,13 @@ U = UNSURE. "Split" marks a row whose items fall in different classes.
 | 121 | C | bit-field width computed unsigned (Dirk's e9a083d) |
 | 122 | O | no data-buffer latch |
 | 123 | M | JIT fixup |
-| 124 | M | restart state in save states |
+| 124 | C | the restart record and the completed data cycle are in his `serialize()` (adopted 2026-12-03) |
 | 125 | M | write probe on TT asymmetry |
 | 126 | O | no stale WB3D |
 | 127 | C | level-7 edge (also applied to the 68000/010, unlike the fork) |
 | 128 | C | FMOVE.P of a zero raises OPERR for k > 17 (PR #44) |
 | 129 | G | 020 interrupt sequence not billed |
-| 130 | M | `fcl` in save states |
+| 130 | C | `fcl` and `fcSource` are in his `serialize()` (adopted 2026-12-03) |
 | 131 | G | RTE $B restarts instead of continuing (design divergence) |
 | 132 | O | no continuation |
 | 133 | C | 020/030 trace format $2 |

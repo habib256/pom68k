@@ -629,6 +629,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-03 — Save states adopt Dirk's Moira::serialize() for the CPU; the ATCs now travel (format v42)](#2026-12-03-moira-serialize)
 - [2026-12-02 — The queue rebased onto Dirk's 5011f37 (#55, #56, #58 merged), 17 patches; our #58 had made instruction fetches read-modify-write cycles (patch 17); upstream's 68000 MOVEM.L now matches the manual, and the Portable pins moved](#2026-12-02-rebase-5011f37)
 - [2026-11-29 (second) — AArch64 machine tier green on 35d79ce1 + 17; interpreter speed provisional (host busy); the Quadra 605 bench fingerprint differs between hosts](#2026-11-29-aarch64-tier-17)
 - [2026-11-29 — Upstream's DBcc order voided queue patch 13's charge on the 68040: two Quadra 605 AFP etalons failed, bisected, fixed in patch 13](#2026-11-29-dbcc-penalty-afp)
@@ -1474,6 +1475,93 @@ Newest first.
 - **2026-07-14** — [M4.5: SingleStepTests/680x0 — 1 000 058 / 1 000 060](#2026-07-14--m45-singlesteptests680x0--1-000-058--1-000-060)
 - **2026-07-14** — [M4 complete: cycle-accurate boot hardware](#2026-07-14--m4-complete-cycle-accurate-boot-hardware)
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
+
+---
+
+<a id="2026-12-03-moira-serialize"></a>
+## 2026-12-03 — Save states adopt Dirk's Moira::serialize() for the CPU; the ATCs now travel (format v42)
+
+**Decision (owner).** The CPU payload of a save state is Dirk Hoffmann's
+`Moira::serialize()` (`1713d64`, `1805397`; `MoiraSerialize_cpp.h`), no
+longer POM68K's enumeration of his fields in `pomVisitState`.
+`src/MoiraCompat.h` keeps the name `pomVisitState` as the adapter, so every
+CPU wrapper's `visit()` and `MoiraSnapshot` are unchanged.
+
+**1. One visitor.** `PomMoiraArchive<Ar>` gives his `operator<<` interface
+(bool and integers, `checkArchiveType`) to any POM68K archive: `sav::Writer`,
+`sav::Reader`, `V8Memory`'s device hash and the tests' digests. Save and load
+still instantiate the same body.
+
+**2. Refusals.** His version check (the four `Version` numbers) and his
+model check throw `SnapshotError` before his stream mutates the CPU. The
+adapter catches it and calls `Reader::fail("CPU state: …")`, and
+`SaveStateMachines.cpp` now reports the CPU chunk's reason (as it already did
+for the machine chunk) instead of "CPU chunk is corrupt". No exception
+crosses the session boundary. An archive that cannot fail (a test's) gets the
+exception. `sav::kVersion` goes to 42 and stays the authority, because his
+version does not see the local patch queue. The inventory check on the
+vendored tree: every data member of `Moira`, `Registers`, `StatusRegister`,
+`PrefetchQueue`, `CycleBudget`, `Restart`, `DataCycle`, `Cache`/`ICache`/
+`DCache`, `MMU030`/`MMU040` (ATCs included), `FPU` and `FpuEnv` is visited,
+except configuration he derives (FPU/MMU models, cache layout,
+`emulated`/`active`/`frozen`), host state (debugger, dasm styles), jump
+tables, and two transients: `rmwCycle` (an RAII guard inside CAS/CAS2/TAS)
+and the MMUs' `peeking`. The 17 queue patches add no data member: patch 2
+only re-documents `DataCycle::ssw`, patch 8 adds locals.
+
+**3. Configuration stays the session's.** His load applies the stream's
+models with the base `setModel()`, which does not know the LC040's soft 68882
+(`MoiraCompat::setModel` rebuilds that jump table). POM68K writes
+`lc040SoftFpu` in front of his stream and refuses a mismatch before
+anything is read. A stream whose CPU, disassembler or coprocessor model
+differs from the session's (another FPU option, or a truncated stream read
+as zeros, which looks like a 68000) is refused, and the session's
+configuration is put back at once through `MoiraCompat::setModel` and
+`setCPModel`, so the transactional rollback reloads into the configuration
+it saved. Before v42 a load kept the session's models and loaded the FPU
+registers whatever the option. A state saved with another FPU option is now
+refused with both configurations named. Debugger flags (his
+`debuggerFlags`, the set POM68K masked), the debugger, delegates and
+`pomBusAddr` are not in the stream and keep their live values.
+
+**4. ATCs are restored, no longer flushed.** Both MMUs' ATC entries hold
+page addresses and status bits only. No host pointer, and nothing derived
+from POM68K's map (the JIT, whose DTLB would be derived from them, is
+compiled out), so there is no reason to drop them. A restored machine now
+keeps the table-search timing of one that ran on. `MOIRA_CONVERGENCE.md`
+rows 23, 57, 124 and 130 are now COVERED. The class totals at the head of
+that note were stale (49/58 against 51/56 counted) and now match the rows:
+55 C, 56 G, 18 M, 27 O, 2 U.
+
+**5. Derived state.** His `serialize()` calls `iCache.refresh()` and
+`dCache.refresh()` itself, and rebuilds `MFloat80` and the FPU environment
+from their fields. `pomFlushAtcs()` stays for the debugger's map edits.
+
+**6. Old states.** As for every bump since v39, v41 and older are refused
+at the header. The tree has no save-state fixtures or pinned hashes to
+regenerate: every gate saves and loads in the same build.
+
+**Tests.** `moira_state_test` gains: the payload size equals
+`tests/CpuChunkMap.h`'s map, rewritten to his layout (the map was still the
+fork's); a 68030 (MMU on, i/d caches on, 68882) and a 68040 (MMU on) mapped
+FADD loop saved warm, restored into fresh CPUs and run 300 instructions in
+step, clock compared after each one. A control restored with the ATCs
+flushed diverges, so the round trip is not vacuous. A 68020 saved at bus
+error handler entry with the restart record live, whose RTE rollback and
+retried MOVE match the uninterrupted CPU. Refusals: another Moira version,
+an invalid model, another coprocessor, the soft 68882 against a bare
+68LC040, and a truncated stream that leaves the 68LC040 and its soft FPU in
+place and then loads a good state.
+
+**Gates (AArch64, M4).** `moira_state_test` 0 failures; `asset-none`
+156/156; `savestate_test`, `_v8`, `_030`, `_040`, `_68k`; the five machine
+etalons `lcii_savestate_etalon`, `q605_savestate_etalon`,
+`q605_savestate_relaunch_etalon`, `lcii_savestate_relaunch_etalon` and
+`compact_savestate_relaunch_etalon` (assets present, executed);
+`moof_media_state_etalon`, `gui_relaunch_smoke_test`, `relaunch_extras_test`,
+`machinehost_test`, `media_timeline_test`, `icache020_test`, `berr020_test`,
+`berr030_test`, `fault_transparency_test`, `moira_interp_*`: all passed.
+**Not run:** the full machine tier and the x86-64 leg.
 
 ---
 

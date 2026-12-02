@@ -93,8 +93,9 @@ shrank to RM on the 68020, on #56's mechanism (the end of the instruction
 in the internal word at SP + $14), its own `lockedBusError` and $1C word
 dropped; patch 9 moved to 3, 4-8 kept their numbers, 10-16 became 9-15.
 Upstream also brought `MOIRA_NAMESPACE`, its serialization interface
-(`MoiraSerialization.h`, `MoiraSerialize_cpp.h`; POM68K keeps
-`pomVisitState`) and the delegates `ciin()`, `acceptsTasWrite()`,
+(`MoiraSerialization.h`, `MoiraSerialize_cpp.h`; since 2026-12-03 it is
+POM68K's CPU payload, fed from POM68K's archive by `pomVisitState` in
+`src/MoiraCompat.h`, save-state format v42) and the delegates `ciin()`, `acceptsTasWrite()`,
 `handleIllegal()`, `handleTrap()` and `didChangePC()`; `src/MoiraCompat.h`
 answers `ciin()` with no inhibit ([F]) and leaves the others at their
 defaults. Patch 17 was added the same day: #58 had the MMU take the

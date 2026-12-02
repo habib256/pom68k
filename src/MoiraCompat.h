@@ -21,12 +21,15 @@
 //   - The JIT seam (pomJit*): INERT here. This build has no JIT
 //     (POM68K_JIT=OFF); his core runs its own 020/030 caches and does not
 //     emulate the 68040 caches.
-//   - pomVisitState: the save-state payload, rewritten for his state.
+//   - pomVisitState: the save-state payload, his serialize() fed from
+//     POM68K's archive, plus the configuration his stream does not see.
 
 #pragma once
 #include "Moira.h"
 
+#include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <string>
 
 // The fork's FPU choice, independent of the CPU model.
@@ -208,99 +211,100 @@ public:
     }
 
     // ── Save states ─────────────────────────────────────────────────────
-    // The instruction-boundary state of his core. The 020/030 cache lines
-    // and the i-cache latch travel, so a restored machine keeps the timing
-    // of one that ran on (icache020_test § save state); the ATCs are emptied
-    // on load, as the fork did (MOIRA_CONVERGENCE.md row 23).
-    template <class Ar> struct PomCacheWorker {
+    // The CPU payload is Dirk's Moira::serialize() (1713d64, 1805397): his
+    // version, his configuration (CPU, disassembler and coprocessor models)
+    // and every state item of the core and its units — registers, prefetch
+    // queue, cycle budget, interrupt state, guest flags, the restart record
+    // and the completed data cycle, both caches with the i-cache latch, both
+    // MMUs with their ATCs, the FPU with its environment. Debugger flags,
+    // delegates, the debugger and the disassembler styles are not in it and
+    // keep their live values. The 17 queue patches add no data member (only
+    // locals), so his inventory is the vendored core's (CHANGELOG
+    // 2026-12-03).
+    //
+    // His version check is strict, but his numbers do not see the local
+    // patch queue: POM68K's sav::kVersion stays the authority over the
+    // layout, and his check is a second refusal behind it.
+    //
+    // The ATCs travel: a restored machine keeps the table-search timing of
+    // one that ran on. They hold page addresses and status bits only, no
+    // host pointer and nothing derived from POM68K's map
+    // (MOIRA_CONVERGENCE.md row 23).
+    //
+    // His archive interface is operator<< on bool and integers; this adapter
+    // forwards each value to POM68K's archive, so one visitor still drives
+    // save, load and the test digests.
+    template <class Ar> struct PomMoiraArchive {
         Ar& ar;
-        template <class T> PomCacheWorker& operator<<(T& v) { ar(v); return *this; }
+        template <class T> PomMoiraArchive& operator<<(T& v) {
+            moira::checkArchiveType<T>();
+            ar(v);
+            return *this;
+        }
     };
     template <class Ar> void pomVisitState(Ar& ar) {
-        auto regs = [&](moira::Registers& r) {
-            ar(r.pc, r.pc0, r.prev_pc0, r.r, r.usp, r.isp, r.msp,
-               r.ipl, r.vbr, r.sfc, r.dfc, r.cacr, r.caar);
-            ar(r.sr.t1, r.sr.t0, r.sr.s, r.sr.m, r.sr.x, r.sr.n,
-               r.sr.z, r.sr.v, r.sr.c, r.sr.ipl);
-        };
-        ar(clock);
-        regs(reg);
-
-        // A fault in flight at the boundary: the 68020's restart record and
-        // the data cycle a handler completed before RTE (Dirk's DataCycle,
-        // 67e7a46, filled from the frame since his bd510e0 (PR #56); queue
-        // patch "68020: RTE takes a completed data cycle from the frame too").
-        // A snapshot between that RTE and the restarted instruction needs
-        // both.
-        ar(restart.valid);
-        regs(restart.pre);
-        regs(restart.fault);
-        ar(restart.preSr, restart.pc, restart.frameSp, restart.frameSr,
-           restart.framePC, restart.entrySsp, restart.entryUsp);
-        ar(dataCycle.completed, dataCycle.pc, dataCycle.addr, dataCycle.ssw,
-           dataCycle.data);
-        ar(queue.edb, queue.irc, queue.ird);
-        ar(budget.penalty, budget.accumulated, budget.stalled);
-        ar(ipl, nmiTaken, fcl, fcSource, loopModeDelay, readBuffer, writeBuffer);
-        // Debugger requests are the host's, not the guest's: they stay out of
-        // the archive and survive a load (moira_state_test, hostState).
-        constexpr int hostFlags = moira::State::CHECK_BP | moira::State::CHECK_WP |
-                                  moira::State::CHECK_CP | moira::State::LOGGING;
-        int guestFlags = flags & ~hostFlags;
-        ar(guestFlags);
-        if constexpr (Ar::loading) flags = (guestFlags & ~hostFlags) | (flags & hostFlags);
-
-        auto& m3 = mmu.mmu030;
-        ar(m3.crp, m3.srp, m3.tc, m3.tt0, m3.tt1, m3.mmusr);
-        auto& m4 = mmu.mmu040;
-        ar(m4.urp, m4.srp, m4.tc, m4.itt0, m4.itt1, m4.dtt0, m4.dtt1, m4.mmusr);
-
-        auto ext80 = [&](moira::MFloat80& f) {
-            moira::u16 se = f.signExp();
-            moira::u64 man = f.mantissa();
-            ar(se, man);
-            if constexpr (Ar::loading) f = moira::MFloat80(se, man);
-        };
-        for (auto& f : fpu.fpr) ext80(f);
-        moira::u32 fpcr = fpu.getFPCR(), fpsr = fpu.getFPSR(),
-                   fpiar = fpu.getFPIAR();
-        ar(fpcr, fpsr, fpiar);
-        // FPU state between instructions: the reset (NULL frame) state, an
-        // arithmetic exception taken at the next FPU instruction, the operands
-        // of an instruction left to the 68040 FPSP (the frame FSAVE writes,
-        // upstream since Dirk's PR #49) and the arithmetic environment.
-        ar(fpu.resetState, fpu.pendingTrap);
-        ar(fpu.unimp.valid);
-        for (auto& w : fpu.unimp.frame) ar(w);
-        int envMode = int(fpu.env.roundingMode()), envPrec = int(fpu.env.precision());
-        bool envLimit = fpu.env.limitsExponent();
-        moira::u8 envFlags = fpu.env.flags();
-        ar(envMode, envPrec, envLimit, envFlags);
+        // The LC040's soft 68882 is POM68K configuration his stream does not
+        // see. A load restores the configuration the session built, never
+        // another one: a mismatch is refused before anything is mutated.
+        bool softFpu = lc040SoftFpu;
+        ar(softFpu);
         if constexpr (Ar::loading) {
-            fpu.env.setRoundingMode(moira::RoundingMode(envMode));
-            fpu.env.setPrecision(moira::Precision(envPrec));
-            fpu.env.setLimitsExponent(envLimit);
-            fpu.env.clearFlags();
-            fpu.env.raiseFlags(envFlags);
+            if (softFpu != lc040SoftFpu) {
+                pomRefuseState(ar, "the state's CPU is " +
+                    pomConfigName(cpuModel, cpModel, softFpu) + ", this session's is " +
+                    pomConfigName(cpuModel, cpModel, lc040SoftFpu));
+                return;
+            }
+        }
+        const auto cpu0 = cpuModel, dasm0 = dasmModel;
+        const auto cp0 = cpModel;
+        PomMoiraArchive<Ar> moiraAr{ar};
+        try {
+            serialize(moiraAr);
+        } catch (const moira::SnapshotError& e) {
+            // Thrown before his stream mutates the CPU (version, then an
+            // out-of-range model): a refused load, never an exception across
+            // the session boundary.
+            if constexpr (Ar::loading) { pomRefuseState(ar, e.what()); return; }
+            else throw;
         }
         if constexpr (Ar::loading) {
-            fpu.setFPCR(fpcr);
-            fpu.setFPSR(fpsr);
-            fpu.setFPIAR(fpiar);
-            pomFlushAtcs();
-        }
-        // The caches' own serialize() (Dirk's aa884b1, renamed from
-        // serializeContents() in 1805397): every entry (data, tag, valid
-        // bit), then the i-cache latch, through operator<<. Only the cache
-        // contents go through it; the rest of this archive stays POM68K's.
-        PomCacheWorker<Ar> cacheWorker{ar};
-        iCache.serialize(cacheWorker);
-        dCache.serialize(cacheWorker);
-        if constexpr (Ar::loading) {
-            iCache.refresh();               // active/frozen follow the CACR
-            dCache.refresh();
+            // His load applies the stream's models with the base setModel(),
+            // which knows nothing of the soft 68882. A state from another
+            // configuration (or a truncated stream read as zeros) is refused,
+            // and the session's configuration is put back at once, so the
+            // transactional rollback reloads into the configuration it saved.
+            if (cpuModel != cpu0 || dasmModel != dasm0 || cpModel != cp0) {
+                const std::string why = "the state's CPU is " +
+                    pomConfigName(cpuModel, cpModel, softFpu) + ", this session's is " +
+                    pomConfigName(cpu0, cp0, lc040SoftFpu);
+                setModel(cpu0, dasm0);
+                setCPModel(cp0);
+                pomRefuseState(ar, why);
+            }
         }
     }
+
+private:
+    // A reader that can name its refusal gets the reason (sav::Reader); one
+    // that cannot report a failure gets the exception.
+    template <class Ar> static void pomRefuseState(Ar& ar, const std::string& why) {
+        if constexpr (requires { ar.fail(why); }) ar.fail("CPU state: " + why);
+        else if constexpr (requires { ar.fail(); }) ar.fail();
+        else throw moira::SnapshotError(why);
+    }
+    static std::string pomConfigName(moira::CPUModel cpu, moira::CPModel cp, bool softFpu) {
+        static constexpr const char* kCpu[] = {"68000", "68010", "68EC020", "68020",
+            "68EC030", "68030", "68EC040", "68LC040", "68040"};
+        const auto i = std::size_t(cpu);
+        std::string s = i < std::size(kCpu) ? kCpu[i] : "an unknown model";
+        if (moira::hasCPI(cpu) && cp != moira::CPModel::NONE)
+            s += cp == moira::CPModel::M68881 ? " with a 68881" : " with a 68882";
+        if (cpu == moira::CPUModel::M68LC040 && softFpu) s += " with the soft 68882";
+        return s;
+    }
+
+public:
 
 protected:
     // [F] Unknown: which Macintosh addresses assert CIIN on a 68030 is not

@@ -20,8 +20,9 @@
 // What must NOT go through visit():
 //   - std::function callbacks and any pointer/reference between devices.
 //     They are re-bound by the machine after a restore, never serialized.
-//   - Pure caches (Moira's ATC, JIT blocks). Restore flushes them; they are
-//     re-derivable from the page tables and RAM.
+//   - Pure caches (JIT blocks). Restore flushes them; they are re-derivable
+//     from RAM. Moira's ATCs are not among them: since v42 they travel
+//     with his serialize(), which keeps the table-search timing.
 //   - Host-backed bulk data (ROM image, disk images). The snapshot carries
 //     an identity checksum plus whatever the guest has since modified.
 // Data-bearing 040 I/D caches are CPU state: copyback or stale instruction
@@ -339,7 +340,12 @@ inline constexpr char     kMagic[8]  = {'P','O','M','6','8','K','S','S'};
 // as reduced by his bd510e0: its special status word instead of a direction
 // flag), and the i-cache latch follows the i-cache entries (his cache
 // serialize(), named serializeContents() before 1805397).
-inline constexpr u32      kVersion   = 41;
+// v42 (2026-12-03): the CPU payload is Dirk's own Moira::serialize()
+// (MoiraCompat.h pomVisitState): his version and configuration first, his
+// order and his field set, the ATCs of both MMUs included (they were
+// flushed on load), behind POM68K's LC040 soft-FPU flag. Same state,
+// another layout: a v41 snapshot cannot be read.
+inline constexpr u32      kVersion   = 42;
 
 struct Header {
     u32 version     = kVersion;

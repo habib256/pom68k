@@ -257,8 +257,9 @@ JIT translations directly, via `jitMapChanged()` ([§4](#4-jit--the-second-execu
   removes the failure mode by construction rather than by review.
 - **What must NOT go through `visit()`** (`SaveState.h:20-26`):
   `std::function` callbacks and inter-device pointers (**re-bound** by the
-  machine after restore, never serialized); pure caches (Moira's ATC, JIT
-  blocks — **flushed**, re-derivable); host-backed bulk data (ROM, disk
+  machine after restore, never serialized); pure caches (JIT blocks —
+  **flushed**, re-derivable; Moira's ATCs are not among them since v42);
+  host-backed bulk data (ROM, disk
   images — the snapshot carries an identity checksum plus whatever the
   guest has modified since, `DiskTimeline`'s copy-on-first-write log).
 - **A state is (RAM, disk content).** `DiskTimeline.h` owns the history of
@@ -281,10 +282,25 @@ JIT translations directly, via `jitMapChanged()` ([§4](#4-jit--the-second-execu
   version, machine profile, ROM checksum and RAM size *before* touching a
   byte of state: a half-applied snapshot is worse than none. Unknown
   chunks are skipped and counted as a warning, not a failure.
-- **CPU state** is owned by `Moira::pomVisitState` (`MoiraState.h`);
-  `MoiraSnapshot` delegates to it. The host archive and file format stay
-  outside Moira. `moira_state_test` loads fresh bare CPUs at executed
+- **CPU state** is Dirk's `Moira::serialize()` (`MoiraSerialize_cpp.h`),
+  fed from POM68K's archive by `MoiraCompat::pomVisitState`
+  (`src/MoiraCompat.h`); `MoiraSnapshot` delegates to it, so one visitor
+  still drives save and load. His stream carries his version, the CPU,
+  disassembler and coprocessor models, and every state item of the core,
+  the caches, both MMUs with their ATCs and the FPU; POM68K adds the
+  LC040 soft-68882 flag in front. His version check and his model check
+  throw `SnapshotError`; the adapter turns it, a soft-FPU mismatch and a
+  stream whose models differ from the session's into `Reader::fail(why)`,
+  puts the session's configuration back at once, and the transactional
+  loader rolls back. `sav::kVersion` stays the authority (his version does
+  not see the local patch queue). The host owns the configuration: a load
+  never changes it. `moira_state_test` loads fresh bare CPUs at executed
   PMMU/FPU continuation boundaries and checks resumed execution.
+- **Format v42** replaces the CPU payload with Dirk's `serialize()`: his
+  order and field set, and the ATCs of both MMUs, which were flushed on
+  load before. A restored machine keeps the table-search timing of one
+  that ran on (`moira_state_test`, 68030 and 68040 mapped loops, cycle for
+  cycle). Versions through v41 are refused.
 - **Format v32** adds softfloat's intermediate-result precision and
   rounding mode: a trapped single-precision FMOVE out rounds the
   exceptional operand of its 6888x frame with the previous operation's
