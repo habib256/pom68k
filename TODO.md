@@ -419,12 +419,25 @@ Chaque ligne d'une liste se corrige (correctif de la file), se tranche
 - [ ] **Traduction transparente 68030 avec TC.E = 0** — MC68030UM § 9.7.3
   (p. 477) : les registres TT traduisent même MMU désactivée, alors que
   `Moira::translate` rend la main avant le test TT. Aucune machine mesurée
-  ne l'atteint (`*_cimap*_etalon`, `docs/CACHE_BUS_030.md` § 7) ; correctif
-  amont en préparation (moira-pr), à ne pas vendre avant sa revue.
+  ne l'atteint (`*_cimap*_etalon`, `docs/CACHE_BUS_030.md` § 7). Confirmé le
+  2026-12-03 par un reproducteur sur `5011f37` (seul le bit CI est
+  observable : le TT du 68030 n'a pas de bit W) ; correctif et test prêts
+  (branche locale `68030-tt-without-translation`, `a239a79`, brouillon
+  `extern/moira/pr-drafts/68030-tt-without-translation.md`). À ne pas vendre
+  avant la revue du propriétaire et un palier machines complet.
 - [ ] **Deux registres TT 68030 qui concordent : leurs bits CI se
   combinent** — MC68030UM § 9.3 (p. 447) ; `MMU030::translate` prend le CI du
-  premier. Aucune machine mesurée ne l'atteint ; correctif amont en
-  préparation (moira-pr), à ne pas vendre avant sa revue.
+  premier. Aucune machine mesurée ne l'atteint (les blocs TT de Sonora et du
+  PB150 ne se recouvrent pas). Confirmé le 2026-12-03 par un reproducteur ;
+  correctif et test prêts (branche locale `68030-tt-both-match`, `4ef9f2f`,
+  brouillon `extern/moira/pr-drafts/68030-tt-both-match.md`). À ne pas vendre
+  avant la revue du propriétaire.
+- [ ] **L'instruction RESET efface TC.E, TT0.E et TT1.E dans le cœur de
+  Dirk** (`execReset`, son commit `78f4896`, affirmé par son test « Enable
+  Disable ») — MC68030UM § 8.1.1 (p. 413), § 7.8 (p. 407) et § 5.10.1
+  (p. 301) disent que l'instruction ne modifie aucun registre interne. Choix
+  délibéré de sa part : à lui soumettre en discussion avant tout correctif ;
+  vérifier d'abord ce que les ROM Macintosh attendent après un RESET.
 - [ ] **Terminaison de bus par région** (largeur DSACK, STERM, CBACK/rafale
   par carte, `docs/CACHE_BUS_030.md` § 5-7) : chaque `*Memory` répond pour
   sa région, `dsack()` ne fait que relayer ; délégué STERM/CBACK au cœur.
