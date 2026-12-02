@@ -632,4 +632,19 @@ private:
     bool vblState_ = false;
     uint8_t scsiDma_();                      // DRQ-gated window byte read
     void scsiDmaW_(uint8_t v);
+
+public:
+    // ── CIIN, the 68030's cache inhibit input (boardCiin, MoiraCpu.h) ──
+    // Negated on every read cycle: no logic on these boards drives it, so only
+    // the MMU's CI bit keeps device registers out of the caches
+    // (docs/CACHE_BUS_030.md § 2; the mapping each ROM sets up is measured
+    // by the *_cimap_etalon gates, tests/CacheInhibitProbe.h).
+    // [B] LC II: SCH 051-0021 rev B, PDF p. 2 — CIIN* to TP173, R106 4.7K
+    //     pull-up.
+    // [B] Classic II: SCH classic_ii.pdf, PDF p. 2 — CIIN to TP161, pull-up.
+    // [B] Color Classic: SCH color_classic.pdf, PDF p. 1 — CIIN* with R118
+    //     4.7K pull-up, to the sheet-15 test-point list.
+    // [F] Mac TV: schematic not read. Settled by: the Mac TV schematic.
+    // Moira samples it on a 68030 only; the LC runs a 68020.
+    static constexpr bool ciin(uint32_t) noexcept { return false; }
 };

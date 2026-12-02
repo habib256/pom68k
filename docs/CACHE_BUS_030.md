@@ -1,9 +1,12 @@
 # 68030 cache-control pins and bus termination on the emulated boards
 
-*Opened 2026-12-02. Research note: nothing here is implemented yet. It
-records what the MC68030 does with CIIN, /CDIS, CIOUT, DSACKx, STERM and
-CBREQ/CBACK, what each Macintosh board POM68K emulates wires to those pins,
-what the ROMs do with them, and what POM68K and Moira model today.*
+*Opened 2026-12-02. It records what the MC68030 does with CIIN, /CDIS,
+CIOUT, DSACKx, STERM and CBREQ/CBACK, what each Macintosh board POM68K
+emulates wires to those pins, what the ROMs do with them, and what POM68K
+and Moira model today. Implemented 2026-12-03: CIIN answered by each board
+(§ 2, § 6) and the MMU mapping each ROM and System sets up, measured at the
+Finder (§ 4.3); the gates are in § 7. /CDIS and bus termination remain
+plans.*
 
 Grades follow `CLAUDE.md` § Evidence grades. Schematic page numbers are
 one-based PDF pages; sheet numbers are the drawing's own where it prints
@@ -59,6 +62,17 @@ cited here unless marked.
 No board read drives CIIN. Cache inhibition for I/O must therefore come
 from the MMU's CI bit (§ 4.3).
 
+Each 68030 board's memory class states this as `static constexpr bool
+ciin(uint32_t)` returning `false`, with the grade and sheet above in its
+comment (`src/MacIIMemory.h`, `V8Memory.h`, `RbvMemory.h`, `Pb030Memory.h`,
+`MscMemory.h`; `IIfxMemory.h`, `SonoraMemory.h`, `VaspMemory.h` carry [F]
+with what settles them). `MoiraCpu::ciin` relays it through
+`pom68k::boardCiin` (`src/MoiraCpu.h`), which falls back to `false` only
+for a class that states nothing (the 68020 and 68040 boards; Moira consults
+CIIN on the 68030 layout only). The relay is one virtual call per 68030
+cache miss, as the delegate's default was, and the answer inlines away.
+`ciin_board_test` holds every 68030 profile of the catalogue to `false`.
+
 ## 3. /CDIS on the boards
 
 | Board | /CDIS | Grade, source |
@@ -105,13 +119,83 @@ idling at the Finder on an SE/30 writes CACR = `$2109` (WA, ED, CI, EI),
 ROMs above leave both burst enables set; whether the System clears them
 on those boards is item 9 of § 8.
 
-### 4.3 MMU cache-inhibit templates
+### 4.3 MMU cache-inhibit mapping
 
 ROMSRC `OS/MMU/MMUTables.a:309` and `:457-471` define bit 5 of a template
 entry as the cache-inhibit flag (`cInhibit`). The per-decoder 68030
 template data is not in that source tree, and a scan of the 97221136 and
-368CADFE images did not locate the tables. Which ranges the ROMs map CI
-is therefore [F] here (§ 8).
+368CADFE images did not locate the tables. The templates themselves stay
+unread ([F], § 8); the tables they produce were measured instead.
+
+**Measured at the Finder, 2026-12-03** (`tests/CacheInhibitProbe.h`, the
+`*_cimap*_etalon` gates). Each 68030 boot etalon, once its Finder verdict
+is in, reads TC, CRP, SRP, TT0, TT1 and CACR, then resolves every logical
+page of the 4 GB space for supervisor (FC 5) and user (FC 1) data reads
+through the TT registers and the tables (`tests/Mmu030Walk.h`, no history
+written) into what the board decodes: RAM, ROM, I/O, video or slot space.
+This is a [C]-grade observation of what each ROM and System build in
+POM68K, not a hardware measurement. Notation: T reached through the
+tables, X through a TT register; c no page CI, C every page CI, m mixed;
+– not reachable. Supervisor and user tables were identical everywhere
+(SRE clear, SRP unused).
+
+| Profiles | ROM | System | Mode | TC | TT0 / TT1 | RAM | ROM | I/O | Video | Slot |
+|---|---|---|---|---|---|---|---|---|---|---|
+| IIx, IIcx, SE/30 | 97221136 | 6.0.7 | 24 | $80F84500 | off | Tc | Tc | TC | TC | TC |
+| IIfx | 4147DD77 | 7.5 | 24 / 32* | $80F84500 / $80F05750 | off | Tc | Tc | TC | TC | TC |
+| IIci | 368CADFE | 7.5 | 32 / 24* | $80F05750 / $80F84500 | off | Tc | Tc | TC | – | TC |
+| IIsi | 36B7FB6C | 7.5 | 24 / 32* | $80F84500 / $80F05750 | off | Tc | Tc | TC | – | TC |
+| LC II | 35C28F5F | 7.5.5 | 24 | $80F84500 | off | Tm (1) | Tc | TC | TC | Tm (2) |
+| LC II | 35C28F5F | 7.5.5 | 32* | $80F05750 | off | Tm (3) | Tm (3) | TC | TC | Tm (3) |
+| Classic II | 3193670E | 7.5 | 24 | $80F84500 | off | Tm (1) | Tm (4) | TC | TC | Tc |
+| Classic II | 3193670E | 7.5 | 32* | $80F05750 | off | Tm (5) | Tc | TC | – | Tc |
+| Color Classic, Mac TV | ECD99DC0, EAF1678D | 7.5 | 24 | $80F84500 | off | Tc | Tc | TC | TC | Tm (6) |
+| Color Classic, Mac TV | ECD99DC0, EAF1678D | 7.5 | 32* | $80F05750 | off | Tm (3) | Tm (3) | TC | TC | Tm (3) |
+| LC III, LC III+, LC 520 / LC 550, Color Classic II | ECBBC41C / EDE66CBD | 7.5.3 / 7.5 | 24 | $80D86500 | off | Tc | Tc | TC | TC | TC |
+| same | same | same | 32* | $80D07750 | $600F8507 / $807F8507 | Tc | Tc | TC | XC | XC |
+| IIvx, IIvi | 4957EB49 | 7.5 | 24 / 32* | $80D86500 / $80D07750 | off | Tc | Tc | TC | TC | TC |
+| Duo 210, 230, 250 / 270c | ECFA989B / 0024D346 | 7.5.5 | 24 | $80D86500 | off | Tc | Tc | TC | – | TC |
+| PowerBook 150 | FDA22562 | 7.5.5 | 32 | $80D07750 | $600F8507 / $807F8507 | Tc | Tc | TC | XC | XC |
+| PowerBook 140, 145, 145B, 170 | 420DBFF3 | 7.5.5 | 24 | $80F84500 | off | Tc | Tc | TC | **Tc** | – |
+| same | same | same | 32* | $80F05750 | off | Tc | Tc | TC | **Tc** | TC |
+| PowerBook 160, 165, 180, 165c, 180c | E33B2724 | 7.5.5 | 24 | $80D86500 | off | Tc | Tc | TC | TC | TC |
+| same | same | same | 32* | $80D07750 | $600F8507 / off | Tc | Tm (7) | TC | TXC | TC |
+
+\* forced through PRAM $8A (ROMSRC `Internal/Asm/InternalOnlyEqu.a:183-190`:
+bit 0 `MMStartMode`, bit 2 `MMSysheap`); the other mode is the one each
+board's own PRAM gives. Over 120 Finder frames CACR read a constant
+$3111 (WA, DBE, ED, IBE, EI: the later ROMs' $3919 without its CD and CI
+clear bits, which do not read back) on every machine but the GLUE boards,
+which read $2101 (WA, ED, EI) under System 6.0.7. The data cache is
+therefore on at the Finder everywhere, and System 7.5.x leaves both burst
+enables set (item 9 of § 8, for these System versions).
+
+Mixed classes, by their first logical runs:
+1. RAM: logical $D00000-$D0FFFF (LC II) or $E00000-$E0FFFF (Classic II)
+   → physical $9F0000, the top 64 KB of the V8 RAM space, CI.
+2. Slot: logical $B00000-$BFFFFF → $B00000, the V8's open bus, cachable.
+3. The V8 decodes A31 and A23-A0 only (`V8Memory.cpp` `read8`), so the
+   32-bit map's slot and I/O windows alias RAM and ROM on this decode: the
+   real RAM ($0-$9FFFFF) and ROM ($40A00000 → $A00000) are cachable, their
+   aliases CI.
+4. ROM: logical $E10000-$EFFFFF → $A00000, the ROM seen again, CI.
+5. RAM: logical $FEE00000-$FEE0FFFF → $9F0000, CI (the Eagle framebuffer
+   at the top of RAM).
+6. Slot: logical $E00000-$EFFFFF → $FE000000 and $FC0000-$FCFFFF → $E00000
+   (Color Classic) or $B00000 (Mac TV), CI.
+7. ROM: logical $FEF60000-$FEFFFFFF → $40800000, CI.
+
+**The invariant holds on all 31 profiles in every mode measured: no
+logical page reaches the I/O space cachable**, so with CIIN negated the
+data cache never holds a device register. The 68030 boards' video is
+cache-inhibited too, except the Jaws PowerBooks (140, 145, 145B, 170),
+whose $FEE00000 VRAM is mapped cachable in both modes: harmless with a
+write-through data cache and a framebuffer only the CPU writes (§ 6.1.2 of
+UM030), and recorded, not changed. Not measured: 32-bit on the GLUE boards
+(System 6.0.7 has no 32-bit mode and the 97221136 ROM is not 32-bit
+clean), and 32-bit on the Duos and 24-bit on the PowerBook 150, whose PRAM
+lives in the PG&E MCU's memory, where the probe has no mapping of XPRAM
+$8A (`MscMemory::loadPram` restores it as a whole image).
 
 ## 5. Bus termination and width per region
 
@@ -165,8 +249,9 @@ POM68K answers one width per wrapper:
 | `Moira040Cpu` | `DSACK_16` | 68040 boards (the 040 has no DSACK sizing; a calibration choice) | `src/Moira040Cpu.h:215` |
 | all other 030 wrappers | Moira default `DSACK_16` | IIci, IIsi, IIfx, Sonora, VASP, PowerBooks, Duos | — |
 
-`ciin()` returns false (`src/MoiraCompat.h:315`). `read32` is always two
-`read16` calls (`src/MoiraCompat.h:317-323`). The cache `refresh()` is
+`ciin()` is each board's (`*Memory::ciin()`, relayed by `MoiraCpu::ciin`,
+§ 2): negated everywhere. `read32` is always two `read16` calls
+(`src/MoiraCompat.h:313-319`). The cache `refresh()` is
 called after a state load, by Dirk's `serialize()`
 (`extern/moira/Moira/MoiraSerialize_cpp.h:90-91`). The GLUE VIA2
 port B reads PB0 high as an input (`setInB`, `src/MacIIMemory.cpp:168`),
@@ -198,7 +283,30 @@ nothing, which is correct since no cache card is emulated.
   - `MacIIMemory`, owner of VIA2, raises /CDIS when DDRB bit 0 is 1 and ORB bit 0 is 0;
   - no other board has a CDIS wire to model.
 
-**Gates**
+**Gates in place (2026-12-03)**
+
+- `icache020_test` § `checkCiin030` (asset-none, the core): with CIIN
+  asserted over a range, a 68030 instruction or data miss there is not
+  filled, an entry already present is still served, and an aligned
+  long-word write under WA = 1 still allocates (CIIN is ignored on writes)
+  — UM030 § 5.7.1, p. 299; § 6.1, p. 307; § 6.1.2.1, p. 310. Dirk's
+  `Cache.cpp` agrees on all three; no known-list entry.
+- `ciin_board_test` (asset-none, the boards): every 68030 profile of the
+  catalogue answers CIIN negated at every 1 MB of the physical space and
+  at its named RAM, ROM, I/O, slot and video addresses; a 68030 board
+  class without a `ciin()` does not compile.
+- `<profile>_cimap_etalon` (31 profiles, the board's own PRAM mode) and
+  `<profile>_cimap24/32_etalon` (23 forced legs): the table of § 4.3
+  pinned per profile and mode, the I/O invariant whenever CACR.ED was seen
+  set over 120 Finder frames, and a coherence read: VIA1 T1C-L read twice
+  through Moira's `DCache::read` (then the bus when the cache declines),
+  1/8 frame apart, gives two values and is never served from the cache.
+- The probe also flags a state where Dirk's TT reading differs from the
+  manual (TT ignored while TC.E is clear, Moira::translate; first match's
+  CI instead of the OR of both, MMU030::translate; UM030 § 9.7.3, p. 477,
+  and § 9.3, p. 447). No measured machine reaches one.
+
+**Gates still planned**
 
 - Asset-none, CPU level (extend `icache020_test` and `berr020_test`, which already switch the port width):
   - CDIS asserted: no hit and no fill with the CACR enabled; entries served again after negation;
@@ -221,6 +329,6 @@ nothing, which is correct since no cache card is emulated.
 5. **ROM termination on the IIci and IIsi; NuBus width and termination** through the NuChip/BIU — schematics or a bus capture.
 6. **Color Classic, Mac TV, Sonora, VASP, Niagra and Pangola widths**, and whether the production Duo MSC bursts — their schematics.
 7. **The 68020 /CDIS semantics** — MC68020UM-1992.
-8. **The MMU CI ranges each ROM maps** — a dump of the translation tables and TT registers at the Finder (POM68K debugger), or the template data decoded from each ROM.
+8. **The MMU CI ranges each ROM maps** — settled for the 31 profiles and the modes measured in § 4.3 (as built in POM68K, [C]). Open: the template data itself (decoded from each ROM), the modes not measured (GLUE 32-bit, Duo 32-bit, PowerBook 150 24-bit), and System versions other than the etalons' own.
 9. **The CACR each System version writes** on each 030 board — a `didChangeCACR` trace per System.
 10. **Patches 0003 and 0009** — a capture on a real 16-bit port.

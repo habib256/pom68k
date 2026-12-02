@@ -16,6 +16,7 @@
 #include "AssetFingerprint.h"
 #include "BoardIdentity.h"
 #include "AgentBootProbe.h"
+#include "CacheInhibitProbe.h"
 #include "DaynaBootProbe.h"
 #include "MscCpu.h"
 #include "JitTestConfig.h"
@@ -114,6 +115,7 @@ int main() {
     }
     if ((mem.hasCsc() || mem.isPb150()) && !infinitehd::attach(mem, img)) return 1;
     if (!agentboot::install(mem)) return 1;
+    if (!cimap::prepare(mem)) return 1;
     cpu.hardReset();
 
     // The PMU boots first: run the machine until the PG&E releases the
@@ -194,6 +196,7 @@ int main() {
     if (ok) ok = duosession::check(mem, cpu, model->profile, kFrame);
     ok = daynaboot::check(mem, ok);
     ok = agentboot::check(mem, cpu, kFrame, ok);
+    ok = cimap::check(mem, cpu, kFrame, ok);
     std::printf("%s\n", ok ? "PASSED — booted to Finder" : "FAILED");
     return ok ? 0 : 1;
 }

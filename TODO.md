@@ -399,6 +399,25 @@ Chaque ligne d'une liste se corrige (correctif de la file), se tranche
   hors de la file depuis le 2026-11-24 (`src/MoiraCompat.h`,
   `setLC040SoftFpu`).
 
+- [ ] **Câblage CIIN encore [F] sur dix cartes 68030** (`docs/CACHE_BUS_030.md`
+  § 2, chaque `*Memory::ciin()` le cite ; `ciin_board_test` tient la réponse
+  `false`). IIx, IIsi, IIfx, Mac TV, LC III/III+/520/550/Color Classic II,
+  IIvx/IIvi, PowerBook 145/145B, 160/165/180, 165c/180c, Duo de production
+  et PowerBook 150 : *se règle par* le schéma de chaque carte (ou une
+  Developer Note qui nomme la broche) ; la Duo EVT et la feuille de rappel du
+  SE/30 d'origine sont à relire.
+- [ ] **/CDIS sur les cartes GLUE (VIA2 PB0), en cours** — patch du cœur
+  préparé à part (`setCDIS`, sans vidage) puis `MacIIMemory` qui lève la
+  ligne quand DDRB0 = 1 et ORB0 = 0 ; niveau de PB0 en entrée [F]
+  (`docs/CACHE_BUS_030.md` § 3, § 7, § 8 items 1-2).
+- [ ] **Terminaison de bus par région** (largeur DSACK, STERM, CBACK/rafale
+  par carte, `docs/CACHE_BUS_030.md` § 5-7) : chaque `*Memory` répond pour
+  sa région, `dsack()` ne fait que relayer ; délégué STERM/CBACK au cœur.
+  Requalification attendue des etalons sensibles au temps (boots IIci, IIsi,
+  IIfx, Duo, PowerBook 140, LC II, Classic II ; `lcii_asc_chime_etalon`,
+  `cclassic_asc_chime_etalon`, `iifx_input_etalon`, `duo230_sleep_etalon`,
+  `lcii_simcity_etalon`, budgets d'agent).
+
 ### Temps — le modèle de débit 030/040
 
 À requalifier en entier sur le cœur de Dirk : la surcouche de temps du

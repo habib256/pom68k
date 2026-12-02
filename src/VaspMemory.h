@@ -388,4 +388,14 @@ private:
     int64_t framePos_ = 0;
     uint64_t frameCount_ = 0;        // completed frames (raster beam seq)
     bool vblState_ = false;
+
+public:
+    // ── CIIN, the 68030's cache inhibit input (boardCiin, MoiraCpu.h) ──
+    // Negated on every read cycle: no logic on these boards drives it, so only
+    // the MMU's CI bit keeps device registers out of the caches
+    // (docs/CACHE_BUS_030.md § 2; the mapping each ROM sets up is measured
+    // by the *_cimap_etalon gates, tests/CacheInhibitProbe.h).
+    // [F] IIvx, IIvi: schematics not read; negated by the same reading as the
+    //     V8 boards. Settled by: their schematics.
+    static constexpr bool ciin(uint32_t) noexcept { return false; }
 };

@@ -13,6 +13,7 @@
 
 #include "AssetFingerprint.h"
 #include "AgentBootProbe.h"
+#include "CacheInhibitProbe.h"
 #include "DaynaBootProbe.h"
 #include "VaspMemory.h"
 #include "VaspVideo.h"
@@ -92,6 +93,7 @@ int main() {
     cpu.hardReset();
     if (!mem.attachScsi(img)) { std::fprintf(stderr, "FAIL: bad disk image\n"); return 1; }
     if (!agentboot::install(mem)) return 1;
+    if (!cimap::prepare(mem)) return 1;
     ensureBootDriverType(mem.scsiDisk().image());
 
     while (mem.cpuHeld()) mem.tick(1000);
@@ -162,6 +164,7 @@ int main() {
            && mem.scsi().commands > 50 && pinOk;
     ok = daynaboot::check(mem, ok);
     ok = agentboot::check(mem, cpu, kFrame, ok);
+    ok = cimap::check(mem, cpu, kFrame, ok);
     std::printf("%s — Macintosh %s %s\n", ok ? "PASSED" : "FAILED",
                 vi ? "IIvi" : "IIvx",
                 ok ? "booted to the Finder" : "did not reach the Finder");

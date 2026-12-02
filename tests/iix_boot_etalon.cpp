@@ -5,6 +5,7 @@
 // slots + VIA1 PA6 id). Soft-skips without the ROM + a bootable hdv/ image.
 
 #include "AgentBootProbe.h"
+#include "CacheInhibitProbe.h"
 #include "AssetFingerprint.h"
 #include "FinderSignature.h"
 #include "MacIIMemory.h"
@@ -82,6 +83,7 @@ int main() {
     cpu.hardReset();
     if (!mem.attachScsi(img)) { std::fprintf(stderr, "FAIL: bad disk\n"); return 1; }
     if (!agentboot::install(mem)) return 1;
+    if (!cimap::prepare(mem)) return 1;
 
     const int64_t kFrame = 800 * 525;
     const long kFrames = getenv("POM68K_FRAMES") ? atol(getenv("POM68K_FRAMES"))
@@ -183,5 +185,6 @@ int main() {
                               : "iix_boot_etalon/IIx", pin) && ok;
     std::printf("%s\n", ok ? "PASSED — booted to Finder" : "FAILED");
     ok = agentboot::check(mem, cpu, kFrame, ok);
+    ok = cimap::check(mem, cpu, kFrame, ok);
     return ok ? 0 : 1;
 }

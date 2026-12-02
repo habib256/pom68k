@@ -11,6 +11,7 @@
 // without the 3193670E ROM or a bootable hdv/ image.
 
 #include "AgentBootProbe.h"
+#include "CacheInhibitProbe.h"
 #include "AssetFingerprint.h"
 #include "V8Memory.h"
 #include "V8Video.h"
@@ -76,6 +77,7 @@ int main() {
     cpu.hardReset();
     if (!mem.attachScsi(img)) { std::fprintf(stderr, "FAIL: bad disk image\n"); return 1; }
     if (!agentboot::install(mem)) return 1;
+    if (!cimap::prepare(mem)) return 1;
     ensureBootDriverType(mem.scsiDisk().image());
 
     while (mem.cpuHeld()) mem.tick(1000);
@@ -118,5 +120,6 @@ int main() {
     std::printf("%s\n", ok ? "PASSED — Classic II (Eagle) booted to the Finder"
                            : "FAILED");
     ok = agentboot::check(mem, cpu, kFrame, ok);
+    ok = cimap::check(mem, cpu, kFrame, ok);
     return ok ? 0 : 1;
 }

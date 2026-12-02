@@ -1,5 +1,6 @@
 // Jaws/Misc GLU bring-up on the real 420DBFF3 ROM and M50753 firmware.
 #include "Pb030Cpu.h"
+#include "CacheInhibitProbe.h"
 #include "Pb030Profile.h"
 #include "AssetFingerprint.h"
 #include "JitTestConfig.h"
@@ -43,6 +44,7 @@ int main(int argc,char** argv) {
     if(!mem.loadRom(bytes(rom)) || !mem.pmu().loadFirmware(bytes(fw)) || !mem.attachScsi(disk)) return 1;
     if(!infinitehd::attach(mem,disk)) return 1;
     if(!agentboot::install(mem)) return 1;
+    if (!cimap::prepare(mem)) return 1;
     Pb030Cpu cpu(mem,testjit::resolveFromEnvironment(),config.cpu,board.fpu);
     mem.setCpu(&cpu);cpu.hardReset();
     if(external) {mem.prepareExternalPower();cpu.hardReset();}
@@ -80,6 +82,7 @@ int main(int argc,char** argv) {
     ok=pixelpin::check((std::string(profile->slug)+"_boot_etalon").c_str(),pin) && ok;
     if(ok) ok=pb030probe::check(mem,cpu,profile->snapshot);
     ok=agentboot::check(mem,cpu,mem.cpuHz()/60,ok);
+    ok = cimap::check(mem, cpu, mem.cpuHz()/60, ok);
     std::puts(ok?"PASS: Jaws Finder, PMU input and state replay":"FAIL: Jaws qualification");
     return ok?0:1;
 }

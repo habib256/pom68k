@@ -9,6 +9,7 @@
 // signature. Soft-skips without the ROM or a bootable hdv/ image.
 
 #include "AgentBootProbe.h"
+#include "CacheInhibitProbe.h"
 #include "AssetFingerprint.h"
 #include "InfiniteHdCompanion.h"
 #include "SonoraMemory.h"
@@ -95,6 +96,7 @@ int main() {
     if (!mem.attachScsi(img)) { std::fprintf(stderr, "FAIL: bad disk image\n"); return 1; }
     if (!infinitehd::attach(mem, img)) return 1;   // the Startup Items alias
     if (!agentboot::install(mem)) return 1;
+    if (!cimap::prepare(mem)) return 1;
     ensureBootDriverType(mem.scsiDisk().image());
 
     while (mem.cpuHeld()) mem.tick(1000);
@@ -140,5 +142,6 @@ int main() {
     std::printf("%s\n", ok ? "PASSED — Macintosh LC III+ booted to the Finder"
                            : "FAILED");
     ok = agentboot::check(mem, cpu, kFrame, ok);
+    ok = cimap::check(mem, cpu, kFrame, ok);
     return ok ? 0 : 1;
 }

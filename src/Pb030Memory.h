@@ -191,4 +191,17 @@ private:
     uint8_t dmaRead();
     void dmaWrite(uint8_t v);
     void scsiLines();
+
+public:
+    // ── CIIN, the 68030's cache inhibit input (boardCiin, MoiraCpu.h) ──
+    // Negated on every read cycle: no logic on these boards drives it, so only
+    // the MMU's CI bit keeps device registers out of the caches
+    // (docs/CACHE_BUS_030.md § 2; the mapping each ROM sets up is measured
+    // by the *_cimap_etalon gates, tests/CacheInhibitProbe.h).
+    // [B] PowerBook 140/170 (Jaws): SCH 050-0410, PDF p. 2 — CIIN/ to TP337,
+    //     10K pull-up.
+    // [F] PowerBook 145/145B: the 050-0410 reading is not shown to cover
+    //     them. Niagra (160, 165, 180) and Pangola (165c, 180c): not read.
+    //     Settled by: those boards' schematics.
+    static constexpr bool ciin(uint32_t) noexcept { return false; }
 };

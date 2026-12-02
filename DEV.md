@@ -2619,7 +2619,14 @@ real folder back as it found it),
 of its Finder verdict, requires the agent's first mailbox poll and a blank
 disk attached live mounted by name — the `<profile>_agent_boot_etalon`
 variants of `cmake/Pom68kAgentGates.cmake`; unset, the etalon is the gate it
-was), `POM68K_TEST_TOBY_SYNTHETIC` = `1` (`tests/iix_boot_etalon.cpp`: boot on the
+was), `POM68K_TEST_CIMAP` = a 68030 profile slug (`tests/CacheInhibitProbe.h`:
+at the Finder, a boot etalon resolves every logical page through TC, CRP,
+TT0/TT1 into the board's RAM, ROM, I/O, video and slot space, checks the
+pinned cache-inhibit table, that no I/O page is cachable with CACR.ED set and
+a VIA1 coherence read — the `<profile>_cimap_etalon` gates of
+`cmake/Pom68kCacheMapGates.cmake`, `docs/CACHE_BUS_030.md` § 4.3) with
+`POM68K_TEST_CIMAP_MODE` = `24` | `32` (PRAM $8A forced before the boot; the
+System must come up in that mode), `POM68K_TEST_TOBY_SYNTHETIC` = `1` (`tests/iix_boot_etalon.cpp`: boot on the
 synthetic Toby declaration ROM even when the 342-0008-a dump is on hand — what
 proves the synthetic sResource on a System 7 volume),
 `POM68K_TEST_DAYNAPORT` = `0-6` (`tests/DaynaBootProbe.h`: the

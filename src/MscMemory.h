@@ -376,4 +376,18 @@ private:
     int64_t c15Acc_ = 0;
     int64_t framePos_ = 0;
     bool vblState_ = false;
+
+public:
+    // ── CIIN, the 68030's cache inhibit input (boardCiin, MoiraCpu.h) ──
+    // Negated on every read cycle: no logic on these boards drives it, so only
+    // the MMU's CI bit keeps device registers out of the caches
+    // (docs/CACHE_BUS_030.md § 2; the mapping each ROM sets up is measured
+    // by the *_cimap_etalon gates, tests/CacheInhibitProbe.h).
+    // [B] Duo, EVT board: SCH powerbook_duo_metropolis_evt.pdf, PDF p. 1 —
+    //     pin 122 carries no off-sheet label, so no other sheet drives it;
+    //     "pull-up only" is an earlier reading, not re-checked.
+    // [F] Production Duo 210/230/250/270c and PowerBook 150: not read.
+    //     Settled by: their schematics. Moira samples it on a 68030 only;
+    //     the Duo 280/280c run a 68040.
+    static constexpr bool ciin(uint32_t) noexcept { return false; }
 };

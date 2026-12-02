@@ -23,6 +23,7 @@
 #include "AssetFingerprint.h"
 #include "PixelPin.h"
 #include "AgentBootProbe.h"
+#include "CacheInhibitProbe.h"
 #include "DaynaBootProbe.h"
 #include "V8Memory.h"
 #include "V8Video.h"
@@ -99,6 +100,7 @@ int main() {
     cpu.hardReset();
     if (!mem.attachScsi(img)) { std::fprintf(stderr, "FAIL: bad disk image\n"); return 1; }
     if (!agentboot::install(mem)) return 1;
+    if (!cimap::prepare(mem)) return 1;
     ensureBootDriverType(mem.scsiDisk().image());
 
     // Egret holds the CPU at power-on; release it, then run enough
@@ -197,6 +199,7 @@ int main() {
     }
     ok = daynaboot::check(mem, ok);
     ok = agentboot::check(mem, cpu, kFrame, ok);
+    ok = cimap::check(mem, cpu, kFrame, ok);
     std::printf("%s\n", ok ? "PASSED — booted to the Finder" : "FAILED");
     return ok ? 0 : 1;
 }

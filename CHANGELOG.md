@@ -629,6 +629,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-03 (second) — CIIN is each board's answer (negated everywhere), and the MMU mapping the ROMs build was measured at the Finder: no 68030 profile leaves I/O cachable](#2026-12-03-ciin-cimap)
 - [2026-12-03 — Save states adopt Dirk's Moira::serialize() for the CPU; the ATCs now travel (format v42)](#2026-12-03-moira-serialize)
 - [2026-12-02 — The queue rebased onto Dirk's 5011f37 (#55, #56, #58 merged), 17 patches; our #58 had made instruction fetches read-modify-write cycles (patch 17); upstream's 68000 MOVEM.L now matches the manual, and the Portable pins moved](#2026-12-02-rebase-5011f37)
 - [2026-11-29 (second) — AArch64 machine tier green on 35d79ce1 + 17; interpreter speed provisional (host busy); the Quadra 605 bench fingerprint differs between hosts](#2026-11-29-aarch64-tier-17)
@@ -1477,6 +1478,75 @@ Newest first.
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
 
 ---
+
+<a id="2026-12-03-ciin-cimap"></a>
+## 2026-12-03 (second) — CIIN is each board's answer (negated everywhere), and the MMU mapping the ROMs build was measured at the Finder: no 68030 profile leaves I/O cachable
+
+**Decision.** `docs/CACHE_BUS_030.md` § 2 established ([B], schematics)
+that CIIN is a pull-up nothing drives on every 68030 board read. The
+answer moved from a single `[F]` override in `src/MoiraCompat.h` to the
+boards: each 68030 memory class declares `static constexpr bool
+ciin(uint32_t)` returning `false`, its comment citing the sheet (IIcx,
+SE/30, IIci, LC II, Classic II, Color Classic, PowerBook 140/170, Duo EVT)
+or keeping `[F]` with what settles it (IIx, IIsi, IIfx, Mac TV, Sonora,
+VASP, PowerBook 145/145B, Niagra, Pangola, production Duos, PowerBook
+150). `MoiraCpu::ciin` relays it through `pom68k::boardCiin`
+(`src/MoiraCpu.h`), falling back to `false` for a class that states
+nothing; a non-static `ciin` fails to compile rather than fall back
+silently. The relay replaces one virtual call by one virtual call: no cost
+on the miss path. The declarations sit at the end of each class so that no
+`file:line` citation into those headers moved.
+
+**Core gate.** `icache020_test` gained `checkCiin030` (MMU off, CIIN
+asserted by the host over $20000-$2FFFF): an instruction or data miss
+there is not filled, an entry already present still hits, and an aligned
+long-word write under WA = 1 still allocates — MC68030UM-1989 § 5.7.1
+(p. 299, "CIIN is ignored during all write cycles"), § 6.1 (p. 307, a
+resident operand needs no bus cycle) and § 6.1.2.1 (p. 310). Dirk's
+`Cache.cpp` (`externallyInhibited`) agrees on all three, so nothing went to
+the known list. A mutation (the host's CIIN forced off) fails the two fill
+checks. The locators were added to `tests/core_manuals.lock`.
+
+**Board gate.** `ciin_board_test` sweeps every 68030 profile of the
+catalogue (31) through the relay its CPU calls, at every 1 MB and at named
+RAM, ROM, I/O, slot and video addresses. A mutation asserting CIIN over
+the V8's $50F00000 fails the four V8 profiles.
+
+**Measurement.** `tests/CacheInhibitProbe.h` (`POM68K_TEST_CIMAP=<slug>`,
+the AgentBootProbe pattern) reads TC, CRP, SRP, TT0, TT1 and CACR once a
+68030 boot etalon has reached the Finder and resolves every logical page
+for supervisor and user data reads into the board's RAM, ROM, I/O, video
+and slot space, through the tables and the TT registers. 54 gates: the 31
+profiles in the mode their PRAM gives (`<slug>_cimap_etalon`) and 23 legs
+forced into the other mode through PRAM $8A (`<slug>_cimap24/32_etalon`;
+mac-rom `InternalOnlyEqu.a:183-190`, `MMStartMode`/`MMSysheap`). Results,
+tabled in the note § 4.3:
+
+- **No profile, in any mode measured, reaches the I/O space cachable.**
+  The CI templates the ROMs carry (unreadable in the images, note § 4.3)
+  do their job; with CIIN negated nothing else would.
+- Two mapping families: TC $80F84500 / $80F05750 (GLUE, IIfx, RBV, V8,
+  Jaws) and $80D86500 / $80D07750 (Sonora, VASP, MSC, Niagra). In 32-bit
+  mode the Sonora boards and the PowerBook 150 add TT0 $600F8507 and TT1
+  $807F8507 (video and slots transparent, CI); Niagra adds TT0 only.
+- The Jaws PowerBooks map their $FEE00000 VRAM cachable in both modes,
+  the only cachable video; harmless with a write-through cache.
+- CACR reads $3111 at the Finder on every 7.5.x System and $2101 under
+  System 6.0.7 on the GLUE boards: the data cache is on everywhere.
+- A coherence read of VIA1 T1C-L through Moira's `DCache::read` returns two
+  values and is never cache-served on any of them.
+- Reading the manual for the probe found two places where Dirk's MMU030
+  differs from MC68030UM-1989: the TT registers "operate independently of
+  the E bit in the TC register" (§ 9.7.3, p. 477), while `Moira::translate`
+  returns before the TT test with TC.E clear; and "if both registers
+  match, the CI bits are ORed" (§ 9.3, p. 447), while `MMU030::translate`
+  takes the first match's CI. No measured machine reaches either state
+  (the probe fails if one does); left for the queue, not patched here.
+
+Not measured: 32-bit on the GLUE boards (System 6.0.7, ROM not 32-bit
+clean), 32-bit on the Duos and 24-bit on the PowerBook 150 (PRAM inside
+the PG&E MCU). /CDIS (VIA2 PB0 on the GLUE boards) is prepared separately;
+bus termination per region stays a plan (`TODO.md`).
 
 <a id="2026-12-03-moira-serialize"></a>
 ## 2026-12-03 — Save states adopt Dirk's Moira::serialize() for the CPU; the ATCs now travel (format v42)

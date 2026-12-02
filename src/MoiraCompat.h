@@ -307,12 +307,8 @@ private:
 public:
 
 protected:
-    // [F] Unknown: which Macintosh addresses assert CIIN on a 68030 is not
-    // modelled. No device inhibits caching, the core's behaviour before
-    // Dirk added this delegate (1805397). Settled by: the bus decoders'
-    // CIIN wiring (Guide to the Macintosh Family Hardware or a schematic)
-    // or a capture, per machine.
-    bool ciin(moira::u32) const override { return false; }
+    // CIIN (Moira::ciin) is answered by each board, not here: MoiraCpu
+    // relays its memory class's wiring (docs/CACHE_BUS_030.md § 2).
 
     moira::u32 read32(moira::u32 addr) const override {
         return moira::u32(read16(addr)) << 16 | read16(addr + 2);

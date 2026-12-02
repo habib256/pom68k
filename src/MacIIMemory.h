@@ -471,4 +471,19 @@ private:
     long vblPulses_ = 0;
     long tickCalls_ = 0;
     long vblPulseNoIrq_ = 0;
+
+public:
+    // ── CIIN, the 68030's cache inhibit input (boardCiin, MoiraCpu.h) ──
+    // Negated on every read cycle: no logic on these boards drives it, so only
+    // the MMU's CI bit keeps device registers out of the caches
+    // (docs/CACHE_BUS_030.md § 2; the mapping each ROM sets up is measured
+    // by the *_cimap_etalon gates, tests/CacheInhibitProbe.h).
+    // [B] IIcx: SCH 050-0245-A, PDF p. 1 — UK10 L1 on the 030PU pull-up net,
+    //     with CBACK and STERM.
+    // [B] SE/30: SCH se30.pdf (KiCad redraw of 050-0253-01), PDF pp. 1 and 8
+    //     — CIIN* held by RP8 (1K) only; the original's pull-up sheet was not
+    //     re-checked.
+    // [F] IIx: schematic not read. Settled by: the IIx logic board schematic.
+    // Moira samples it on a 68030 only; the Mac II and II FDHD run a 68020.
+    static constexpr bool ciin(uint32_t) noexcept { return false; }
 };

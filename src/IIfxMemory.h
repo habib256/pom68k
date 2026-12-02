@@ -334,4 +334,14 @@ private:
     int64_t secAcc_ = 0;             // C15M cycles toward the 1 Hz tick
     long vblPulses_ = 0;
     long adbHostEdges_ = 0;
+
+public:
+    // ── CIIN, the 68030's cache inhibit input (boardCiin, MoiraCpu.h) ──
+    // Negated on every read cycle: no logic on this board drives it, so only
+    // the MMU's CI bit keeps device registers out of the caches
+    // (docs/CACHE_BUS_030.md § 2; the mapping each ROM sets up is measured
+    // by the *_cimap_etalon gates, tests/CacheInhibitProbe.h).
+    // [F] IIfx: schematic not read; negated by the same reading as the other
+    //     030 boards. Settled by: the IIfx logic board schematic.
+    static constexpr bool ciin(uint32_t) noexcept { return false; }
 };

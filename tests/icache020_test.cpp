@@ -21,6 +21,10 @@
 //
 // The gate fails if the cache is compiled out or ignored: a hit must make
 // no bus cycle, which a cache-less core (every fetch on the bus) cannot do.
+//
+// It also holds the 68030's answer to the CIIN input (checkCiin030, both
+// caches, [B] MC68030UM-1989 § 5.7.1, § 6.1, § 6.1.2.1), the core half of
+// the board answers ciin_board_test holds (docs/CACHE_BUS_030.md).
 
 #include "MoiraCompat.h"
 
@@ -71,7 +75,14 @@ public:
     // The cycle budget's balance (Moira::syncCp): below zero it is a debt.
     int balance() const { return budget.accumulated; }
 
+    // CIIN (68030, checkCiin030): asserted for reads of [kCiinLo, kCiinHi)
+    // while `ciinOn`; a program byte write to kCiinSwitch sets it.
+    static constexpr u32 kCiinLo = 0x20000, kCiinHi = 0x30000, kCiinSwitch = 0x3FFF0;
+    bool ciinOn = false;
+
 private:
+    bool ciin(u32 a) const override { return ciinOn && a >= kCiinLo && a < kCiinHi; }
+    void control(u32 a, u32 v) const { if (a == kCiinSwitch) const_cast<TestCpu *>(this)->ciinOn = v != 0; }
     void note(bool w, int s, u32 a, u32 v) const { bus.push_back({w, s, a, v, getClock()}); }
     u8 read8(u32 a) const override { u8 v = get8(a); note(false, 1, a, v); return v; }
     u16 read16(u32 a) const override { u16 v = get16(a); note(false, 2, a, v); return v; }
@@ -81,7 +92,7 @@ private:
     u16 read16OnReset(u32 a) const override { return get16(a); }
     u16 read16Dasm(u32 a) const override { return get16(a); }
     void write8(u32 a, u8 v) const override {
-        note(true, 1, a, v); const_cast<TestCpu *>(this)->put8(a, v);
+        note(true, 1, a, v); control(a, v); const_cast<TestCpu *>(this)->put8(a, v);
     }
     void write16(u32 a, u16 v) const override {
         note(true, 2, a, v); const_cast<TestCpu *>(this)->put16(a, v);
@@ -115,6 +126,9 @@ struct Asm {
     Asm &jsr(u32 a)               { mark(); return w(0x4EB9).l(a); }
     Asm &rts()                    { return w(0x4E75); }
     Asm &end()                    { mark(); return w(0x4EF9).l(kEnd); }        // JMP kEnd
+    Asm &moveLAbsD2(u32 a)        { return w(0x2439).l(a); }                   // MOVE.L a,D2
+    Asm &moveLD0Abs(u32 a)        { return w(0x23C0).l(a); }                   // MOVE.L D0,a
+    Asm &moveB1Abs(u32 a)         { return w(0x13FC).w(0x0001).l(a); }         // MOVE.B #1,a
     // D0 = n-1; loop: ADDQ.L #1,D1 ; NOP ; DBRA D0,loop
     Asm &loop(int n) { moveqD0(int8_t(n - 1)); u32 top = pc; addqL1D1(); nop(); return dbraD0(top); }
 };
@@ -541,6 +555,127 @@ void checkExpiredDbcc040()
           "per 100 passes than a 32-bit port, expected 800 (two charged words)", p16 - p32);
 }
 
+// ── 68030: what the caches do with CIIN (Moira::ciin) ───────────────────
+// The Macintosh boards hold CIIN negated (docs/CACHE_BUS_030.md § 2), so this
+// is the chip's behaviour a board WOULD get, held here so that a board answer
+// can be trusted to mean what it says. MMU off (TC = 0 after reset), so no
+// CI bit is involved; the host asserts CIIN for reads of $20000-$2FFFF (a
+// 32-bit port), from the start or once the program writes kCiinSwitch.
+//   [B] MC68030UM-1989 § 5.7.1 (PDF p. 299): CIIN "prevents data from being
+//       loaded into the MC68030 instruction and data caches", is
+//       "interpreted on a bus-cycle-by-bus-cycle basis" and "is ignored
+//       during all write cycles".
+//   [B] § 6.1 (PDF p. 307): an access is cachable only if, among others,
+//       "the CIIN signal is negated for the access"; and "whenever a read
+//       access occurs and the required instruction word or data operand is
+//       resident in the appropriate on-chip cache (no external bus cycle is
+//       required), the MMU is completely ignored" — a hit makes no bus
+//       cycle, so there is no CIIN to sample.
+//   [B] § 6.1.2.1 (PDF p. 310): with WA = 1, "when a tag miss occurs on a
+//       write of long-word data that is long-word aligned, the corresponding
+//       tag is replaced, and only the long word being written is marked as
+//       valid".
+struct Run030 { std::vector<Access> bus; u32 d2 = 0; u32 at20010 = 0; };
+
+Run030 run030(void (*build)(Asm &), bool ciinFromStart)
+{
+    auto c = std::make_unique<TestCpu>();
+    c->setModel(Model::M68030);
+    std::vector<u32> marks;
+    c->put32(0x20000, 0x12345678);
+    { Asm s{*c, 0x21000}; s.loop(3).rts(); }      // a subroutine inside the CIIN range
+    Asm a{*c, 0x1000, &marks};
+    build(a);
+    c->put16(kEnd, 0x60FE);
+    c->put32(0, kStack); c->put32(4, 0x1000);
+    c->reset();
+    c->ciinOn = ciinFromStart;
+    std::vector<Step> steps;
+    run(*c, 100000, steps);
+    Run030 r;
+    for (auto &s : steps) r.bus.insert(r.bus.end(), s.bus.begin(), s.bus.end());
+    r.d2 = c->getD(2); r.at20010 = c->get16(0x20010) << 16 | c->get16(0x20012);
+    return r;
+}
+
+// Reads of the subroutine's three lines ($21000-$2100B) over the whole run.
+int subReads(void (*build)(Asm &), bool ciin)
+{
+    return reads(run030(build, ciin).bus, 0x21000, 0x2100C);
+}
+
+void iCall(Asm &a)      { a.setCacr(CACR::E).jsr(0x21000).end(); }
+void iCallOff(Asm &a)   { a.setCacr(0).jsr(0x21000).end(); }
+void iFillThenCiin(Asm &a)
+{
+    a.setCacr(CACR::E).jsr(0x21000).moveB1Abs(TestCpu::kCiinSwitch).jsr(0x21000).end();
+}
+void dThree(Asm &a)     { a.setCacr(CACR::ED).moveLAbsD2(0x20000).moveLAbsD2(0x20000).moveLAbsD2(0x20000).end(); }
+void dFillThenCiin(Asm &a)
+{
+    a.setCacr(CACR::ED).moveLAbsD2(0x20000).moveB1Abs(TestCpu::kCiinSwitch)
+     .moveLAbsD2(0x20000).moveLAbsD2(0x20000).end();
+}
+void dWriteAlloc(Asm &a)
+{
+    a.setCacr(CACR::ED | CACR::WA).moveLImmD0(0xCAFEBABE).moveLD0Abs(0x20010).moveLAbsD2(0x20010).end();
+}
+void dWriteNoAlloc(Asm &a)
+{
+    a.setCacr(CACR::ED).moveLImmD0(0xCAFEBABE).moveLD0Abs(0x20010).moveLAbsD2(0x20010).end();
+}
+
+void checkCiin030()
+{
+    // ── Instruction cache: a miss under CIIN is not filled ───────────────
+    // The subroutine runs three passes over three lines: filled, the
+    // passes after the first hit (3 reads in all); under CIIN every pass
+    // fetches again, exactly as with the cache disabled.
+    const int filled = subReads(iCall, false);
+    const int off = subReads(iCallOff, false);
+    const int inhibited = subReads(iCall, true);
+    CHECK(filled == 3, "CIIN negated: %d reads of the subroutine's lines, expected 3 fills", filled);
+    CHECK(off > filled && inhibited == off,
+          "CIIN asserted: %d reads of the subroutine's lines, expected %d as with E clear "
+          "(no fill)", inhibited, off);
+
+    // ── Instruction cache: entries already present still hit ──────────────
+    // Filled with CIIN negated, then CIIN asserted: the second call makes no
+    // bus cycle for the subroutine at all.
+    const Run030 ih = run030(iFillThenCiin, false);
+    CHECK(reads(ih.bus, 0x21000, 0x2100C) == 3,
+          "CIIN asserted after the fill: %d reads of the cached subroutine, expected 3 "
+          "(the first call's fills, then hits)", reads(ih.bus, 0x21000, 0x2100C));
+
+    // ── Data cache: a miss under CIIN is not filled ──────────────────────
+    const Run030 dn = run030(dThree, false), di = run030(dThree, true);
+    CHECK(reads(dn.bus, 0x20000, 0x20004) == 1,
+          "data, CIIN negated: %d reads of $20000 for three MOVE.L, expected 1 (fill, hits)",
+          reads(dn.bus, 0x20000, 0x20004));
+    CHECK(reads(di.bus, 0x20000, 0x20004) == 3 && di.d2 == 0x12345678,
+          "data, CIIN asserted: %d reads of $20000 for three MOVE.L, expected 3 (no fill); D2=%08X",
+          reads(di.bus, 0x20000, 0x20004), di.d2);
+
+    // ── Data cache: an entry already present still hits ──────────────────
+    const Run030 dh = run030(dFillThenCiin, false);
+    CHECK(reads(dh.bus, 0x20000, 0x20004) == 1 && dh.d2 == 0x12345678,
+          "data, CIIN asserted after the fill: %d reads of $20000, expected 1 (the fill, "
+          "then hits); D2=%08X", reads(dh.bus, 0x20000, 0x20004), dh.d2);
+
+    // ── Data cache: CIIN is ignored on writes, so WA still allocates ─────
+    // An aligned long word written with WA = 1 is valid in the cache: the
+    // read after it makes no bus cycle although CIIN is asserted. With
+    // WA = 0 the write does not allocate and the read misses (and, under
+    // CIIN, is not filled either).
+    const Run030 wa = run030(dWriteAlloc, true), nwa = run030(dWriteNoAlloc, true);
+    CHECK(reads(wa.bus, 0x20010, 0x20014) == 0 && wa.d2 == 0xCAFEBABE && wa.at20010 == 0xCAFEBABE,
+          "WA=1 under CIIN: %d reads of $20010 after the aligned MOVE.L write, expected 0 "
+          "(allocated); D2=%08X, memory %08X", reads(wa.bus, 0x20010, 0x20014), wa.d2, wa.at20010);
+    CHECK(reads(nwa.bus, 0x20010, 0x20014) == 1 && nwa.d2 == 0xCAFEBABE,
+          "WA=0 under CIIN (control): %d reads of $20010, expected 1; D2=%08X",
+          reads(nwa.bus, 0x20010, 0x20014), nwa.d2);
+}
+
 // ── Save state: lines, latch and cycle budget travel (MoiraCompat.h) ────
 struct Writer {
     static constexpr bool loading = false;
@@ -645,11 +780,13 @@ int main(int argc, char **argv)
     }
     modelName = "68040";
     checkExpiredDbcc040();
+    modelName = "68030";
+    checkCiin030();
     if (failures) {
         std::printf("[icache020_test] FAIL: %d check(s)\n", failures);
         return 1;
     }
     std::printf("[icache020_test] OK: 68020/EC020 i-cache hit/miss, port split, "
-                "E/F/CE/C, FC2 tag, stale code, cycles, save state\n");
+                "E/F/CE/C, FC2 tag, stale code, cycles, save state; 68030 CIIN\n");
     return 0;
 }

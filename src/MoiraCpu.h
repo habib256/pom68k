@@ -24,6 +24,7 @@
 #pragma once
 #include "MoiraSnapshot.h"
 #include "jit/JitEngine.h"
+#include <concepts>
 #include <cstdint>
 
 namespace pom68k {
@@ -61,6 +62,25 @@ jit::MemoryHooks makeJitMemoryHooks(Memory& mem) {
     return h;
 }
 
+// The CIIN level a board drives for a physical read cycle (Moira::ciin, which
+// a 68030 samples on a cache miss before the fill). The wiring is a fixed
+// property of the board, so its memory class owns the answer as a static
+// constexpr function of the physical address and states its evidence next
+// to it. A class that states none (the 68020 and 68040 boards: Moira
+// consults CIIN on the 68030 layout only, Cache::externallyInhibited)
+// leaves the pin negated. Gates: ciin_board_test holds every 68030
+// profile's answer; icache020_test what the core does with an asserted CIIN.
+template <class Memory>
+constexpr bool boardCiin(moira::u32 phys) {
+    if constexpr (requires { { Memory::ciin(phys) } -> std::same_as<bool>; }) {
+        return Memory::ciin(phys);
+    } else {
+        static_assert(!requires { &Memory::ciin; },
+                      "a board's ciin() is a static constexpr function of the address");
+        return false;
+    }
+}
+
 template <class Derived, class Memory>
 class MoiraCpu : public MoiraSnapshot {
 public:
@@ -91,6 +111,9 @@ protected:
     moira::u16 read16(moira::u32 addr) const override { this->pomBusAddr = addr; return mem_.read16(addr); }
     void write8(moira::u32 addr, moira::u8 v)   const override { this->pomBusAddr = addr; mem_.write8(addr, v); }
     void write16(moira::u32 addr, moira::u16 v) const override { this->pomBusAddr = addr; mem_.write16(addr, v); }
+    // Same virtual call per 68030 miss as the delegate's default: the
+    // boards' answers are constant expressions and inline away.
+    bool ciin(moira::u32 phys) const override { return boardCiin<Memory>(phys); }
 
     // Moira's disassembler falls back to read16() unless this is overridden,
     // which sent every disassembly read through the LIVE bus: device registers

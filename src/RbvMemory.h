@@ -450,4 +450,15 @@ private:
     int     frameTotalLines_ = 0;    // vtot of the sensed monitor
     uint64_t frameCount_ = 0;        // completed frames (raster beam seq)
     bool vblState_ = false;
+
+public:
+    // ── CIIN, the 68030's cache inhibit input (boardCiin, MoiraCpu.h) ──
+    // Negated on every read cycle: no logic on these boards drives it, so only
+    // the MMU's CI bit keeps device registers out of the caches
+    // (docs/CACHE_BUS_030.md § 2; the mapping each ROM sets up is measured
+    // by the *_cimap_etalon gates, tests/CacheInhibitProbe.h).
+    // [B] IIci: SCH mac_iici.pdf, PDF pp. 5 and 17 — CPU pin 122 on the
+    //     030PU net, pulled up by 1K (R59).
+    // [F] IIsi: schematic not read. Settled by: the IIsi schematic.
+    static constexpr bool ciin(uint32_t) noexcept { return false; }
 };
