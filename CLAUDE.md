@@ -109,6 +109,7 @@ Focused research notes under `docs/`:
 | `APPLETALK.md` | AppleTalk, LocalTalk, bridges and protocol behaviour |
 | `BASILISK_ROM_NOTES.md` | ROM behaviour cross-checks |
 | `CACHE_040.md` | 68040 cache model and cache-aware JIT contract |
+| `CACHE_BUS_030.md` | 68030 CIIN, /CDIS and bus termination (DSACK width, STERM, burst) per board |
 | `DUO_BRINGUP.md` | MSC and PG&E Power Manager |
 | `HLE_OVERLAY.md` | optional non-conformant HLE acceleration study |
 | `IOP_BRINGUP.md` | IIfx and Eclipse Apple PIC IOPs |
