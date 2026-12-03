@@ -60,19 +60,29 @@ ses gates enregistrés absents dans `cmake/pom68k_jit_gates.tsv`. Bascule et
 Tout le reste (jalons produit, vitesse hors CPU, NeoST, dépôt) est après les
 deux phases, hors du chemin principal.
 
-**Reprendre ici (état au 2026-12-02, sur le M4).**
-`main` (arbre de travail, non commité) = Moira de Dirk `5011f37` + 17
-correctifs, tous locaux. Dirk a fusionné le 2026-11-30 #55 (`92abcb4`),
-#56 (`bd510e0`) et #58 (`22ab31b`) ; ses `67e7a46` et `aa884b1` couvrent
-l'ancien correctif 2 et la moitié 68030 de l'ancien 3. Le correctif 17
-corrige une régression de notre #58 (les lectures d'instruction de CAS,
-CAS2 et TAS traitées comme des cycles RMW par la MMU). Détail :
-`CHANGELOG.md` 2026-12-02. Dans l'ordre :
+**Reprendre ici (état au 2026-12-03 au soir, sur le M4).**
+`main` (poussé) = Moira de Dirk `5011f37` + 21 correctifs, tous
+locaux ; son `master` n'a pas bougé depuis le 2026-11-30. Faits le
+2026-12-03 (`CHANGELOG.md`, entrées de ce jour) : sauvegardes par son
+`Moira::serialize()` (format v43), CIIN par carte et carte MMU mesurée au
+Finder, /CDIS sur les cartes GLUE (correctif 18), délégué STERM/CBACK
+(correctif 19) avec la réponse de bus par adresse dans chaque `*Memory`
+(étape neutre), registres TT du 68030 (correctifs 20 et 21). La branche
+`main_old` est supprimée (`0139930a` la remplace partout). Dans l'ordre :
 
-1. Le palier machines AArch64 sur `5011f37` + 17 : 317/321 verts
-   (316 exécutés), seuls les quatre gates Portable/PB100 en rouge, verts
-   depuis l'échange de leurs épingles (`CHANGELOG.md` 2026-12-03,
-   cinquième) ; journal conservé hors dépôt. Reste : (a) sur x86-64, le
+1. **Lire le palier machines AArch64 complet lancé le 2026-12-03 vers
+   19 h 50 sur `17afcfdc`** (processus détaché, environ 5 h 30) : résultat
+   dans `scratchpad/2026-12-03/` (`tier.log`, `tier.LastTest.log`,
+   `tier.end` quand il est fini ; ces fichiers ne sont pas ignorés par git,
+   ne pas les ajouter). S'il est vert, l'enregistrer avec `status_md.py
+   --record-run --log scratchpad/2026-12-03/tier.LastTest.log` ; sinon,
+   attribuer l'échec aux correctifs 19, 20 ou 21 en les retirant un à un.
+   Dernier palier complet enregistré : `c100248d`, 375 gates, 370 exécutés,
+   4 rouges devenus verts depuis l'échange des épingles Portable/PB100
+   (`CHANGELOG.md` 2026-12-03, cinquième). Sur x86-64 le palier machines
+   n'a tourné qu'en partie (308 exécutés et verts sur 309 terminés,
+   interrompu, `STATUS.md`) et `build-x64-proof` date de `ce01d584`.
+   Reste : (a) sur x86-64, le
    palier machines `m040|m030|etalon` et les 14 gates `asset-none` étiquetés `m030`/`m040`
    (le build `-Werror`, `asset-none` et `unit|jit` hors ces étiquettes et
    les 13 gates SST sont verts sur `51acb33a`, `CHANGELOG.md` 2026-12-03,
