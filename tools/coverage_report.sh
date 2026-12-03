@@ -91,8 +91,11 @@ elif compgen -G "$build/**/*.gcda" > /dev/null 2>&1 || find "$build" -name '*.gc
     # hot loops: the asset-free tier drives the JIT link-slot sweep in
     # JitEngine.cpp past its threshold (Nightly run 44513818881). A
     # coverage table only needs covered/not-covered, so warn, don't abort.
+    # The same GCC bug reports a negative count on the interpreter's FPn
+    # accessor, MoiraCompat.h getFP (Nightly runs 46139944526 and 46258249648).
     gcovr --root . --filter 'src/' --print-summary --txt -o "$report" \
           --gcov-ignore-parse-errors=suspicious_hits.warn_once_per_file \
+          --gcov-ignore-parse-errors=negative_hits.warn_once_per_file \
           --csv "$build/coverage.csv" || exit 2
 else
     echo "FAIL: no coverage data produced — was the tree built with POM68K_COVERAGE=ON?" >&2
