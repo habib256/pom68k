@@ -60,9 +60,11 @@ ses gates enregistrés absents dans `cmake/pom68k_jit_gates.tsv`. Bascule et
 Tout le reste (jalons produit, vitesse hors CPU, NeoST, dépôt) est après les
 deux phases, hors du chemin principal.
 
-**Reprendre ici (état au 2026-12-03 au soir, sur le M4).**
-`main` (poussé) = Moira de Dirk `5011f37` + 21 correctifs, tous
-locaux ; son `master` n'a pas bougé depuis le 2026-11-30. Faits le
+**Reprendre ici (état au 2026-12-04, sur le M4).**
+`main` = Moira de Dirk `5011f37` + 22 correctifs (le 22e commité le
+2026-12-04, non poussé). Tous locaux sauf le 17
+(PR #59) et le 22 (PR #60) ; son `master` n'a pas bougé depuis le
+2026-11-30 (vérifié le 2026-12-03 à 20 h 40). Faits le
 2026-12-03 (`CHANGELOG.md`, entrées de ce jour) : sauvegardes par son
 `Moira::serialize()` (format v43), CIIN par carte et carte MMU mesurée au
 Finder, /CDIS sur les cartes GLUE (correctif 18), délégué STERM/CBACK
@@ -70,16 +72,17 @@ Finder, /CDIS sur les cartes GLUE (correctif 18), délégué STERM/CBACK
 (étape neutre), registres TT du 68030 (correctifs 20 et 21). La branche
 `main_old` est supprimée (`0139930a` la remplace partout). Dans l'ordre :
 
-1. **Lire le palier machines AArch64 complet lancé le 2026-12-03 vers
-   19 h 50 sur `17afcfdc`** (processus détaché, environ 5 h 30) : résultat
-   dans `scratchpad/2026-12-03/` (`tier.log`, `tier.LastTest.log`,
-   `tier.end` quand il est fini ; ces fichiers ne sont pas ignorés par git,
-   ne pas les ajouter). S'il est vert, l'enregistrer avec `status_md.py
-   --record-run --log scratchpad/2026-12-03/tier.LastTest.log` ; sinon,
-   attribuer l'échec aux correctifs 19, 20 ou 21 en les retirant un à un.
-   Dernier palier complet enregistré : `c100248d`, 375 gates, 370 exécutés,
-   4 rouges devenus verts depuis l'échange des épingles Portable/PB100
-   (`CHANGELOG.md` 2026-12-03, cinquième). Sur x86-64 le palier machines
+1. **Second palier machines AArch64 sur le même arbre, puis
+   `tools/run_tier.py verdict`.** Le premier est vert et enregistré
+   (exécution `20261203-213902-bdddae25`, 375 gates, 374 exécutés ;
+   `CHANGELOG.md` 2026-12-04) et son arbre est commité tel quel. Le second,
+   sur ce commit : `tools/run_tier.py status` dit où il en est ; `DEAD` ou
+   `STOPPED` : `resume` rejoue ce qui manque. Fini : `verdict` sur les deux
+   exécutions — `STABLE` est la mesure du point 5 ; un verdict qui bouge
+   entre les deux est l'instabilité à expliquer. À décider par le
+   propriétaire : exclure `build/` et `hdv/work/` de Time Machine
+   (`tools/run_tier.py host` les nomme).
+   Sur x86-64 le palier machines
    n'a tourné qu'en partie (308 exécutés et verts sur 309 terminés,
    interrompu, `STATUS.md`) et `build-x64-proof` date de `ce01d584`.
    Reste : (a) sur x86-64, le
@@ -94,18 +97,24 @@ Finder, /CDIS sur les cartes GLUE (correctif 18), délégué STERM/CBACK
    de `hdv/MacOS-8.1-boot.vhd` sur x86-64 avec `b0553e21…` (M4)
    (`CHANGELOG.md` 2026-11-29, second). Recette du palier :
    `cmake --build build --parallel 4`, `asset-none`, `moira_queue.py
-   check`, `ctest -L 'm040|m030|etalon' -j3`, `status_md.py
-   --record-run`. Sur x86-64, 313 gates s'exécutent sur 321 : les 8
+   check`, `tools/run_tier.py start -L 'm040|m030|etalon' -j3`, puis
+   `tools/run_tier.py record` (`DEV.md` § 6). Sur x86-64, 313 gates s'exécutent sur 321 : les 8
    etalons de disquette (`*_moof_*`, `lcii_floppy144_etalon`,
    `maciifdhd_floppy_boot_etalon`) sautent faute de leurs images
    (`Disk605.moof`, `Oids v1.4.moof`, `System 6.0.8 - System Startup.img`,
    une image HFS 1,44 Mo) ; les copier dans `disks35/` de cet hôte pour
    qu'ils s'y exécutent.
-2. **Proposer le correctif 17 en amont** : branche locale
-   `68030-rmw-instruction-fetch` dans `moira-pr` (correctif + sous-cas
-   `MmuExecTests`, `ctest -LE dasm` 25/25), brouillon
-   `extern/moira/pr-drafts/68030-rmw-instruction-fetch.md` ; à pousser sur
-   le fork et poster après lecture du texte exact par le propriétaire.
+2. **Suivre les deux PR ouvertes chez Dirk le 2026-12-03** (aucune revue
+   au 2026-12-03 au soir). **#59** (`68030-rmc-instruction-fetch`,
+   `09e11c7`) propose le correctif 17 : 12 contrôles verts, fusionnable.
+   **#60** (`68030-resumed-instruction-boundary`, `24c21be` : interruptions
+   et trace attendent la fin d'une instruction reprise par RTE) est le
+   correctif 22 de la file depuis le 2026-12-03 (`CHANGELOG.md`, dixième).
+   Son contrôle « macOS (Release) » a été annulé sans exécuteur attribué
+   (aucune étape lancée), ce n'est pas un échec de test ; à relancer chez
+   lui ou par un nouveau push. À la fusion de l'une ou l'autre, rebaser la
+   file et retirer le correctif couvert. La preuve machine du correctif
+   22 est le palier du point 1.
 3. La façade Musashi de Dirk (`MOIRA_VIRTUAL_API=false`) ne définit pas le
    délégué du correctif 5 : ses cibles `callbacksmoira` et `sim` ne lient
    plus avec la file. À régler si le correctif 5 part en PR.
@@ -887,6 +896,14 @@ le même processus sont trois admissions indépendantes ; `guestFamilies`
 (justesse) ne se déduit jamais d'`autoFamilies` (politique mesurée) ; la
 couverture d'opcodes seule ne fait jamais d'un backend natif le défaut. Une
 règle 68k commune vit dans l'IR ou le coût partagé, jamais dans un émetteur.
+
+L'admission par étapes est en place (`cmake/pom68k_jit_admitted.tsv`,
+`cmake/Pom68kJitAdmission.cmake`, `DEV.md` § 6) : une étape se ferme par les
+lignes qu'elle ajoute à cette liste, les gates non admis restent retenus.
+Le palier d'une étape se joue par `tools/run_tier.py start --env
+POM68K_CPU_ENGINE=jit`, comparé par `diff` au palier interprété du même
+arbre (verdict par gate, rapport de temps médian).
+Reste pour l'étape S1 : sortir de `all` les binaires des gates retenus.
 
 Un plan par étapes (S0-S8), à approuver avant tout code, est dans
 `scratchpad/2026-11-25/JIT_PLAN.md` : inventaire de la couture du fork

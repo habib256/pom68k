@@ -298,6 +298,9 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ### CPU cores, MMU/FPU, and the WinUAE oracle
 
+- **when are two tier runs comparable, what makes a tree STABLE, and how does one tier run under another engine? why is a gate "slow"?** → [2026-12-03 (eleventh) — A tier run records what it was; `verdict` rules on stability](#2026-12-03-tier-identity)
+- **after a 68030 bus error handler clears DF and returns, when is a pending interrupt or trace taken?** → [2026-12-03 (tenth) — Queue patch 22](#2026-12-03-resumed-boundary)
+- **how do I run a multi-hour tier so that it survives the session, resume it, and compare two runs? how does a JIT stage admit its gates?** → [2026-12-03 (ninth) — Tiers run detached and resumable; JIT gates are admitted by stage](#2026-12-03-tier-runner)
 - **does a 68030 TT register inhibit caching with TC.E clear, and when both TT registers match?** → [2026-12-03 (eighth) — TT registers keep their CI bit](#2026-12-03-tt-ci)
 - **what port width and termination does each 68030 board answer, and where does that still differ from the hardware?** → [2026-12-03 (seventh) — Bus termination reaches the core and each board's memory class](#2026-12-03-bus-termination)
 - **When does the 68040 cache replacement counter advance, and do the JIT paths keep it?** → [On every cache access](#2026-11-10-cache040-counter)
@@ -632,6 +635,10 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-04 — The AArch64 machine tier is green on Dirk 5011f37 + 22 patches: 375 gates, 374 executed, none red (first of the two runs of the stability verdict)](#2026-12-04-machine-tier-22)
+- [2026-12-03 (eleventh) — A tier run records what it was (tree fingerprint, environment, host, baseline) and `run_tier.py verdict` rules STABLE or NOT STABLE; ctest's cost file still averaged the fork's JIT era](#2026-12-03-tier-identity)
+- [2026-12-03 (tenth) — Queue patch 22: on the 68030, interrupts and trace exceptions wait for an instruction that RTE resumes (upstream PR #60)](#2026-12-03-resumed-boundary)
+- [2026-12-03 (ninth) — The machine tier died of a host restart after three gates, silently; tiers now run through tools/run_tier.py (own session, resumable, recorded), and JIT gates are admitted by stage](#2026-12-03-tier-runner)
 - [2026-12-03 (eighth) — The 68030's transparent translation registers keep their CI bit with TC.E clear, and two matching registers OR theirs (queue patches 20 and 21); no machine reaches either state](#2026-12-03-tt-ci)
 - [2026-12-03 (seventh) — Bus termination reaches the core (queue patch 19, sterm()) and each 68030 board's memory class; every board still answers what it did, and 15 regions are listed where that differs from the hardware](#2026-12-03-bus-termination)
 - [2026-12-03 (sixth) — A save state taken with another FPU option loads again, into the session's configuration; only another CPU model is refused](#2026-12-03-fpu-option-states)
@@ -1487,6 +1494,286 @@ Newest first.
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
 
 ---
+
+<a id="2026-12-04-machine-tier-22"></a>
+## 2026-12-04 — The AArch64 machine tier is green on Dirk 5011f37 + 22 patches: 375 gates, 374 executed, none red (first of the two runs of the stability verdict)
+
+Run `build/tier-runs/20261203-213902-bdddae25` (`tools/run_tier.py start -L
+'m040|m030|etalon' -j3`, M4, started 2026-12-03 21:39 on a quiet host, one
+segment, 19 624 s wall): 375 of 375 gates finished, 374 executed, 0 failed.
+`cd_pressed_toc_etalon` soft-skipped (no pressed disc under `cd/` on this
+host) and proves nothing here. Recorded in `STATUS.md`.
+
+The tree was `bdddae25` plus the uncommitted work of the evening
+(fingerprint `ff105e19fa03`): queue patches 1 to 21 as pushed, queue patch
+22 (tenth entry of 2026-12-03, upstream PR #60), the tier runner and the
+staged JIT admission. It is the machine proof the tenth entry left open for
+patch 22, and the first complete tier on patches 19 to 21. The tree was
+committed as tested, with no change to a build input in between: the build
+inputs hash to the same Git trees before and after the commit
+(`deef9b9480e643c1` over `CMakeLists.txt`, `cmake`, `src`, `tests`,
+`extern`, `tools`, `share`, `dev`).
+
+Against the last complete tier (`c100248d`, 2026-12-03 02:11, 19 480 s): the
+same 375 gates; its four reds (Portable and PowerBook 100 pins, fifth entry
+of 2026-12-03) are green.
+
+**Open.** One run is not a stability verdict: the same tier runs a second
+time on the committed tree, and `tools/run_tier.py verdict` rules on the
+pair (`TODO.md` § Objectif). x86-64 has no complete machine tier on this
+tree.
+
+<a id="2026-12-03-tier-identity"></a>
+## 2026-12-03 (eleventh) — A tier run records what it was (tree fingerprint, environment, host, baseline) and `run_tier.py verdict` rules STABLE or NOT STABLE; ctest's cost file still averaged the fork's JIT era
+
+**Origin.** The machine tier started at 21:08 through `tools/run_tier.py`
+(ninth entry) ended at 21:19 with no gate finished: the host was restarted
+again at 21:21 (`last reboot`; macOS wrote a `shutdown_stall` report, and the
+worker took the system's SIGTERM, so the run reads `STOPPED`). The run
+before it (20:42 to 21:05) had finished three gates in 23 minutes:
+`q605_cdinstall_etalon` 1097 s, `q605_dayna_hubfirst_etalon` 829 s,
+`lc580_ide_boot_etalon` 757 s, against 316, 330 and 303 s in
+`build/Testing/Temporary/CTestCostData.txt`. Before spending eleven hours on
+the two tiers of the stability verdict (`TODO.md` § Objectif, point 5), the
+question was whether those figures were a busy host, a slower tree or
+nothing.
+
+**What it was: nothing.** Two probe runs on the same tree
+(`bdddae25+e2a4c09ed728`, `-j1`, each gate alone on a core at 99 % CPU):
+
+| gate | CPU | this run | cost file (runs averaged) |
+|---|---|---|---|
+| `mac512k_mfs_etalon` | 68000 | 10.8 s | 12.7 s (27) |
+| `classic_agent_boot_etalon` | 68000 | 9.3 s | 12.0 s (28) |
+| `classic_scsi_boot_etalon` | 68000 | 6.8 s | 7.8 s (33) |
+| `macii_boot_etalon` | 68020 | 36.7 s | 19.1 s (56) |
+| `iici_boot_etalon` | 68030 | 110 s | 37.4 s (67) |
+| `lc3_boot_etalon` | 68030 | 128 s | 26.2 s (83) |
+| `lcii_boot_etalon` | 68030 | 80 s | 12.0 s (90) |
+| `q605_boot_etalon` | 68040 | 55.6 s | 8.6 s (103) |
+
+The 68000 gates, interpreted on every tree, run at their recorded time. The
+others read two to seven times slower, and the reading is the cost file's:
+it is a mean over every run the build tree ever saw, and most of those 56 to
+103 runs date from the fork, with the JIT on for the 68030/68040
+(`q605_boot_etalon` was 28.1 s on the fork's interpreter and 55.6 s here;
+that ratio is the interpreter's own, `TODO.md` § Phase 1 › Interprète). The
+file is not a baseline, and these numbers show no regression of the
+evening.
+
+**A serial ctest destroys that file.** `ctest -j1` does not load the cost
+data and still writes it: each gate it ran got `time / (runs + 1)` as its
+mean — `q605_boot_etalon` went from 8.63 s over 103 runs to 0.53 s over 104
+after the 55.6 s probe. ctest orders a parallel tier longest-first from that
+file. The two probes damaged nine rows; they were recomputed from the
+snapshot the runner had taken, and the runner now repairs the file after
+every `-j1` segment (`repair_serial_cost`).
+`POM68K_LTO` is `OFF` in `build/CMakeCache.txt` although the option defaults
+to `ON`; the 68000 figures rule it out as the cause, and when it was
+switched was not determined [F] (settled by: the same four gates in a tree
+configured with the default).
+
+macOS also reported `q630_ide_boot_etalon` (which `lc580_ide_boot_etalon`
+re-runs) for 8.6 GB written in 36 minutes over the two runs. It is the
+gate's design — it builds a 300 MB IDE image and clones the reference volume
+into it — not a defect; but Time Machine follows `build/` and `hdv/work/` on
+this host (`tmutil isexcluded`), and `backupd` and `mds_stores` were both
+reported for CPU during the 20:42 run. The exclusion is the owner's to set;
+`run_tier.py host` names the directories.
+
+**What the runner gained** (`tools/run_tier.py`, `DEV.md` § 6):
+
+- **Tree fingerprint.** `+dirty` could not tell tonight's two dirty trees
+  apart (before and after queue patch 22, same `HEAD`). `meta.json` now
+  carries a 12-digit hash of the uncommitted changes to the build inputs
+  (tracked by diff, untracked by content: `cmake/Pom68kJitAdmission.cmake`
+  is untracked and built). `resume` refuses when it moved, as it did for
+  `HEAD`.
+- **Environment.** `start --env KEY=VALUE` reaches every gate and is part
+  of the run's identity and note. It is the instrument of the JIT plan's S1
+  exit ("`-L m040`/`-L m030` green under `POM68K_CPU_ENGINE=jit`"): the same
+  tier under the other engine, then `diff`, which now prints the median
+  B/A time ratio over the gates executed in both.
+- **Host.** Each segment records load, free memory and disk, a running
+  backup and any foreign process holding a core. Over the bench harness's
+  bar (`tests/BenchHarness.h`, 1-minute load above a quarter of the
+  threads) the run is `HOST BUSY`: verdicts kept, times provisional, said
+  by `status`, `diff`, `verdict` and the recorded note. `start
+  --require-quiet` refuses; `host` prints the reading.
+- **Baseline.** `SLOW` in `status` compares a green gate with its time in
+  the latest earlier run of the build tree under the same environment
+  (twice that and 30 s more). The first version compared with ctest's cost
+  file and printed the eight false alarms of the table above; the cost file
+  now only feeds the remaining-time estimate where no run timed a gate.
+- **`verdict RUN RUN…`.** `STABLE` only when every run is finished, all are
+  runs of one commit, fingerprint, label and environment, every gate of the
+  roster executed in each and no verdict moved; a soft-skip, a gate that
+  never ran and a gate red in both runs each refuse it, with the gates
+  named. Time drifts are listed and do not refuse.
+
+`run_tier_test` holds the new readings (21 cases: the serial cost repair, environment parsing, tree
+tag, cost file, the slow rule and its absolute floor, the median ratio, the
+host bar, every refusal of the verdict).
+
+**Not done.** A tier does not restart by itself after a host restart
+(`resume` is one command; a LaunchAgent would be a second owner of the
+tree's work media). The binaries of held JIT gates are still targets of
+`all` (`TODO.md` § Phase 2): which of them build is known only when S1 has
+an engine that compiles.
+
+<a id="2026-12-03-resumed-boundary"></a>
+## 2026-12-03 (tenth) — Queue patch 22: on the 68030, interrupts and trace exceptions wait for an instruction that RTE resumes (upstream PR #60)
+
+**Origin.** The owner opened PR #60 at Dirk Hoffmann's on 2026-12-03
+(`68030-resumed-instruction-boundary`, `24c21be` on `5011f37`; 11 of its 12
+checks green, "macOS (Release)" cancelled with no runner assigned and no
+step started; not reviewed) and ordered it into the queue the same evening.
+PR #59, opened with it, is queue patch 17 (`queue.tsv`: proposed,
+same behaviour).
+
+**The defect.** When a 68030 bus error handler has completed the faulted
+data cycle and cleared DF, RTE resumes the instruction in its middle. The
+core then took a pending interrupt or trace exception in front of that
+instruction; the exception's stack cycles dropped the completion
+(`completesDataCycle`), the data cycle faulted a second time, and a handler
+that emulates a device performed the access twice. A traced RTE never let
+the instruction end.
+
+**The rule.** [B] MC68030UM § 12.7.1 ("both trace and interrupt exceptions
+are processed only at instruction boundaries"), § 8.1.9 (an interrupt is
+taken "at an upcoming instruction boundary"), § 8.1.7 (a trace is "deferred
+until after the execution of the suspended instruction is resumed and the
+instruction execution completes normally"). The manual does not describe RTE
+with a pending interrupt: the rule is concluded from these passages, and is
+what UAE does ([D], as the PR reads `m68k_run_mmu030`; not re-read here).
+
+**The patch.** `Moira::execute()` takes neither exception while
+`dataCycle.completed` belongs to the instruction at `reg.pc0`, and drops an
+unused completion when that instruction ends (`Moira.cpp`, +10/−2). The
+lines added and removed are those of the PR; the trace hunk sits inside
+queue patch 4's `try` block, the one conflict of the cherry-pick. 68030
+only, no state added, save-state format unchanged (v43).
+
+**Evidence.** `moira_rules_test` § `resumedInstructionBoundary030`:
+`MOVE.L (A0),D0` and `MOVE.L D0,(A0)` on a faulting address, DF cleared in
+the frame, an interrupt of level 1, 6 or 7 raised before RTE, and a traced
+RTE. On the queue at 21 patches the six cases gave 12 failures (after RTE
+the next boundary was the exception handler at `$2100`, and the stacked PC
+was the faulted instruction `$1000`); with patch 22 none, and the known
+list is unchanged (328 of 328). `moira_queue.py check`: `Moira/` is BASE +
+22 patches. `ctest -L 'asset-none|cpu-vectors' -j4` on the rebuilt tree:
+160 gates, 159 executed and green, and `docs_test` red on the patch count
+stated in `POM68K_VENDOR.md` (21), green once corrected to 22.
+
+**Not proved.** No machine gate had run with patch 22 when this was
+written: the machine tier was restarted on this tree at 21:08 (run
+`build/tier-runs/20261203-210850-bdddae25`, tree `bdddae25` + uncommitted
+changes), and its result is not part of this entry. Not addressed, as in
+the PR: a handler that leaves DF set (the interrupt is still taken first),
+and an instruction with two data cycles to complete. The x86-64 leg was not
+run.
+
+<a id="2026-12-03-tier-runner"></a>
+## 2026-12-03 (ninth) — The machine tier died of a host restart after three gates, silently; tiers now run through `tools/run_tier.py`, and JIT gates are admitted by stage
+
+**What happened.** The full AArch64 machine tier announced in the resume
+block of `TODO.md` (commit `bdddae25`) was started at 19:32 from a shell
+script meant to be detached (`scratchpad/2026-12-03/tier.sh`). The host was
+restarted at 19:37 and again at 19:53 (`last reboot`: 19:38 and 19:54; two
+`shutdown_stall` reports in `/Library/Logs/DiagnosticReports`), which no
+detachment survives. At 20:36 no `ctest` process
+existed, `tier.log` held three `Start` lines (`q605_dayna_hubfirst_etalon`,
+`q605_cdinstall_etalon`, `lc580_ide_boot_etalon`), there was no `tier.end`,
+and `build/Testing/Temporary/` held a 91-byte `LastTest.log.tmp8e14e` dated
+19:32. Nothing reported the death and nothing could continue the run: the
+plan was to read the result some five hours later. No gate of that run
+finished; it proves nothing about `17afcfdc`. (This entry first blamed the
+restart of the launching session; the host's boot time corrected it.)
+
+**The runner.** `tools/run_tier.py` (`DEV.md` § 6) replaces the script.
+`start` builds with a bounded `--parallel 4`, then runs `ctest` from a worker
+in its own session, reparented to init (double fork + `setsid`), with
+`caffeinate -i` on macOS. A run owns `<build-dir>/tier-runs/<stamp>-<commit>/`:
+the commit read after the build, the dirty flag, the roster the label
+selected, one console log and one per-gate log per `ctest` segment, an end
+record. `status` reports `RUNNING`, `FINISHED`, `STOPPED` or `DEAD` (no end
+record, no live process). `resume` keeps the gates whose block is complete
+in the saved logs — after a kill it salvages ctest's `LastTest.log.tmp*`,
+accepted only when every gate it names was started by that segment — and
+runs the others by exact name; it refuses when `HEAD` moved since the build.
+`record` merges the segments into one log for `status_md.py --record-run`
+and writes label, `-j`, commit, wall time and segment count into the note.
+`diff` names the gates whose verdict or time differs between two runs. A
+second `start` on the same source tree is refused while a tier is alive
+(shared `hdv/work/` and root scratch images), unless `--allow-concurrent`.
+
+Checked on `asset-none` (159 gates, `-j1`): a run whose worker and `ctest`
+were killed with `SIGKILL` after 4 gates was reported `DEAD` with a census of
+4 executed and 155 never run; resumed, it finished at 159 executed in two
+segments, and `diff` against an uninterrupted `-j3` run of the same tree
+gave 159 identical verdicts. `stop` then `resume` gave the same 159. The
+lock refused a second `start` during a live run. `run_tier_test` (new gate,
+asset-free) holds the log reading on synthetic logs.
+
+Not covered: the worker surviving the end of the session that launched it is
+by construction (session id, parent 1) and was not observed across a real
+session restart on this day. A host restart kills any run; what the runner
+adds there is the `DEAD` report and `resume`. The remaining-time figure of `status` comes from
+ctest's cost file and the manifest's slots; it is an estimate.
+
+**The machine tier was restarted** through the runner at 20:42 on
+`bdddae25` (`-L 'm040|m030|etalon' -j3`, 375 gates, run
+`build/tier-runs/20261203-204253-bdddae25`), and stopped on the owner's
+order some twenty minutes later, 3 gates executed and green, so that the
+tier runs on the tree that carries queue patch 22 (next entry).
+
+**`stop` left the running gates behind.** That stop ended the worker and
+`ctest`, and the three etalons `ctest` had started ran on as orphans
+(parent 1, about 77 % CPU each) until they were killed by hand: `ctest`
+does not pass `SIGTERM` on to its gates. Each segment's `ctest` now leads
+its own process group; `stop` and `resume` end the whole group (`SIGTERM`,
+then `SIGKILL` after ten seconds), and a `stop` that finds the worker
+already gone ends the group and writes the end record itself. Checked on
+15 asset-free gates at `-j2`: after `stop`, no process of the run was left;
+after a `SIGKILL` of the worker alone the run stayed `RUNNING` (its `ctest`
+group was alive), `stop` ended it, and `resume` finished it at 15 executed.
+
+**Staged JIT admission** (`JIT_PLAN.md` finding F5, stage S0's plumbing).
+Until now one `POM68K_JIT` switch registered all the rows of
+`cmake/pom68k_jit_gates.tsv` or none, so a stage of the rebuild could not
+close on its own gates without turning the tier red on the others.
+`cmake/pom68k_jit_admitted.tsv` (gate, stage, evidence; empty today) names
+the admitted gates, and `cmake/Pom68kJitAdmission.cmake` holds the others
+back under `POM68K_JIT=ON`: `DISABLED`, out of the roster, the manifest, the
+`smoke` and `jit-fast` lists and the `jitdev`/`jitfast` targets, and into
+the absent roster. `-DPOM68K_JIT_GATES=all` registers everything for a stage
+in progress. Configure-only checks on AArch64, the registered and absent
+rosters compared as one sorted union:
+
+| configure | registered | held | union vs `POM68K_JIT=OFF` |
+|---|---|---|---|
+| `POM68K_JIT=OFF` | 594 | 0 | reference (704 with the absent roster) |
+| `POM68K_JIT=ON`, `admitted`, empty list | 594 | 101 | identical |
+| `POM68K_JIT=ON`, `admitted`, `jit_backend_test` admitted (trial row, removed) | 595 | 100 | identical |
+| `POM68K_JIT=ON`, `all` | 695 | 0 | identical |
+
+The 5 rows of the 106 that are neither registered nor held are the x86-64
+locksteps, already in the absent roster on this host. A trial row naming an
+unknown gate stopped the configure. A held gate run by name prints
+`Not Run (Disabled)`. With `POM68K_JIT=OFF` the rosters and the manifest are
+byte-identical to those of the tree before the change, apart from the new
+`run_tier_test`.
+
+Not done, and not claimed: nothing was compiled with `POM68K_JIT=ON` (the
+engine does not build on Dirk's core yet), and the hold governs registration
+only — an unadmitted gate's binary stays a target of `all`, which stage S1
+must settle when the engine shell builds. No stage assignment was written:
+`JIT_PLAN.md` is still a draft awaiting the owner's answers.
+
+`cmake/Pom68kGatePolicy.cmake` grows from 437 to 451 lines (the include,
+the four list filters, `run_tier_test`); its ceiling in
+`tools/file_size_budget.txt` follows. `STATUS.md` regenerated: union 704,
+594 registered on AArch64.
 
 <a id="2026-12-03-tt-ci"></a>
 ## 2026-12-03 (eighth) — The 68030's transparent translation registers keep their CI bit with TC.E clear, and two matching registers OR theirs (queue patches 20 and 21); no machine reaches either state

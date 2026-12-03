@@ -1,6 +1,6 @@
 # CHANGELOG — index by subsystem
 
-**Generated** by `tools/changelog_index.py` from the 916 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
+**Generated** by `tools/changelog_index.py` from the 920 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
 
 `CHANGELOG.md` carries two indexes of its own — [by date](CHANGELOG.md#index-by-date), newest first, and [by topic](CHANGELOG.md#index-by-topic), phrased as the question a reader arrives with. This third one answers a different question: *everything that ever happened to one subsystem*.
 
@@ -8,15 +8,15 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 
 | Subsystem | Entries |
 |---|---:|
-| [JIT — the second execution engine](#jit--the-second-execution-engine) | 118 |
-| [CPU cores, MMU, FPU and the WinUAE oracle](#cpu-cores-mmu-fpu-and-the-winuae-oracle) | 186 |
+| [JIT — the second execution engine](#jit--the-second-execution-engine) | 120 |
+| [CPU cores, MMU, FPU and the WinUAE oracle](#cpu-cores-mmu-fpu-and-the-winuae-oracle) | 187 |
 | [MCU firmware LLE — Egret, Cuda, PIC, PG&E](#mcu-firmware-lle--egret-cuda-pic-pge) | 38 |
 | [Storage — SCSI, IWM, SWIM, media](#storage--scsi-iwm-swim-media) | 106 |
 | [Video — decoders, the raster beam, DAFB](#video--decoders-the-raster-beam-dafb) | 32 |
 | [Sound](#sound) | 14 |
 | [Serial, LocalTalk and AppleTalk](#serial-localtalk-and-appletalk) | 27 |
 | [Save states](#save-states) | 11 |
-| [Machine bring-ups](#machine-bring-ups) | 106 |
+| [Machine bring-ups](#machine-bring-ups) | 107 |
 | [Build, packaging and release](#build-packaging-and-release) | 29 |
 | [Tests, gates and measurement](#tests-gates-and-measurement) | 46 |
 | [Documentation, audits and reviews](#documentation-audits-and-reviews) | 10 |
@@ -143,7 +143,9 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 - **2026-11-21 (eighth)** — [The JIT no longer runs a 68000 or a 68020: it lost on one and did nothing on the other; the 68000 interpreter keeps its fetch window](CHANGELOG.md#2026-11-21-no-jit-68000-68020)
 - **2026-11-22 (seventh)** — [The Moira release is published on GitHub, its README corrected; the firmware and media archives built; the Centris soak fails on the a64 backend, not because of D28](CHANGELOG.md#2026-11-22-moira-github-release)
 - **2026-11-22 (third)** — [The 68030 JIT reads PC-relative operands natively again, in program space](CHANGELOG.md#2026-11-22-jit-pc-relative-native)
+- **2026-12-03 (eleventh)** — [A tier run records what it was (tree fingerprint, environment, host, baseline) and `run_tier.py verdict` rules STABLE or NOT STABLE; ctest's cost file still averaged the fork's JIT era](CHANGELOG.md#2026-12-03-tier-identity)
 - **2026-12-03 (fourth)** — [x86-64 leg on 51acb33a: the -Werror build is clean, asset-free and unit tiers green, the 13 SST gates agree with AArch64 vector for vector; sst68030_solo sits 13 vectors above its floor on both hosts](CHANGELOG.md#2026-12-03-x64-leg)
+- **2026-12-03 (ninth)** — [The machine tier died of a host restart after three gates, silently; tiers now run through `tools/run_tier.py`, and JIT gates are admitted by stage](CHANGELOG.md#2026-12-03-tier-runner)
 
 ## CPU cores, MMU, FPU and the WinUAE oracle
 
@@ -332,6 +334,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 - **2026-12-03 (second)** — [CIIN is each board's answer (negated everywhere), and the MMU mapping the ROMs build was measured at the Finder: no 68030 profile leaves I/O cachable](CHANGELOG.md#2026-12-03-ciin-cimap)
 - **2026-12-03 (seventh)** — [Bus termination reaches the core (queue patch 19, sterm()) and each 68030 board's memory class; every board still answers what it did, and 15 regions are listed where that differs from the hardware](CHANGELOG.md#2026-12-03-bus-termination)
 - **2026-12-03 (sixth)** — [A save state taken with another FPU option loads again, into the session's configuration; only another CPU model is refused](CHANGELOG.md#2026-12-03-fpu-option-states)
+- **2026-12-03 (tenth)** — [Queue patch 22: on the 68030, interrupts and trace exceptions wait for an instruction that RTE resumes (upstream PR #60)](CHANGELOG.md#2026-12-03-resumed-boundary)
 - **2026-12-03 (third)** — [/CDIS is modelled: Moira takes the pin (queue patch 18, format v43) and the GLUE boards drive it from VIA2 PB0, which no ROM writes](CHANGELOG.md#2026-12-03-cdis-glue)
 
 ## MCU firmware LLE — Egret, Cuda, PIC, PG&E
@@ -688,6 +691,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 - **2026-11-26 (eighth)** — [AArch64 machine tier green on the 19-patch queue](CHANGELOG.md#2026-11-26-machine-tier-19)
 - **2026-11-29 (second)** — [AArch64 machine tier green on 35d79ce1 + 17; interpreter speed provisional (host busy); the Quadra 605 bench fingerprint differs between hosts](CHANGELOG.md#2026-11-29-aarch64-tier-17)
 - **2026-12-03 (fifth)** — [The Portable and PowerBook 100 pins exchanged by the owner: the four red Portable/PB100 gates of the machine tier pass](CHANGELOG.md#2026-12-03-portable-repin)
+- **2026-12-04** — [The AArch64 machine tier is green on Dirk 5011f37 + 22 patches: 375 gates, 374 executed, none red (first of the two runs of the stability verdict)](CHANGELOG.md#2026-12-04-machine-tier-22)
 
 ## Build, packaging and release
 
