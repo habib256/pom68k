@@ -218,8 +218,9 @@ public:
     // and the completed data cycle, both caches with the i-cache latch, both
     // MMUs with their ATCs, the FPU with its environment. Debugger flags,
     // delegates, the debugger and the disassembler styles are not in it and
-    // keep their live values. The 17 queue patches add no data member (only
-    // locals), so his inventory is the vendored core's (CHANGELOG
+    // keep their live values. The queue patches add no data member (only
+    // locals) but patch 18's CDIS pin, which the patch serializes after
+    // `ipl` (format v43), so his inventory is the vendored core's (CHANGELOG
     // 2026-12-03).
     //
     // His version check is strict, but his numbers do not see the local

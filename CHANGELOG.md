@@ -298,6 +298,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ### CPU cores, MMU/FPU, and the WinUAE oracle
 
+- **does a 68030 TT register inhibit caching with TC.E clear, and when both TT registers match?** → [2026-12-03 (eighth) — TT registers keep their CI bit](#2026-12-03-tt-ci)
 - **what port width and termination does each 68030 board answer, and where does that still differ from the hardware?** → [2026-12-03 (seventh) — Bus termination reaches the core and each board's memory class](#2026-12-03-bus-termination)
 - **When does the 68040 cache replacement counter advance, and do the JIT paths keep it?** → [On every cache access](#2026-11-10-cache040-counter)
 
@@ -631,6 +632,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-03 (eighth) — The 68030's transparent translation registers keep their CI bit with TC.E clear, and two matching registers OR theirs (queue patches 20 and 21); no machine reaches either state](#2026-12-03-tt-ci)
 - [2026-12-03 (seventh) — Bus termination reaches the core (queue patch 19, sterm()) and each 68030 board's memory class; every board still answers what it did, and 15 regions are listed where that differs from the hardware](#2026-12-03-bus-termination)
 - [2026-12-03 (sixth) — A save state taken with another FPU option loads again, into the session's configuration; only another CPU model is refused](#2026-12-03-fpu-option-states)
 - [2026-12-03 (fifth) — The Portable and PowerBook 100 pins exchanged by the owner: the four red Portable/PB100 gates of the machine tier pass](#2026-12-03-portable-repin)
@@ -1485,6 +1487,79 @@ Newest first.
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
 
 ---
+
+<a id="2026-12-03-tt-ci"></a>
+## 2026-12-03 (eighth) — The 68030's transparent translation registers keep their CI bit with TC.E clear, and two matching registers OR theirs (queue patches 20 and 21); no machine reaches either state
+
+**Core.** Two defects of Dirk's `MMU030`, each confirmed on unmodified
+`5011f37` by a reproducer earlier the same day, enter the queue by the
+owner's decision. Patch 20 ("68030: the transparent translation registers
+work without the E bit", `a5524e0` on `queue-5011f37-21` in the PR
+workspace): `Moira::translate()` returned before the MMU while TC.E was
+clear, so a matching TT register was ignored; it now asks `MMU::isActive()`
+(68030: TC.E, or the E bit of TT0 or TT1), and `MMU030::translate()` passes
+an address no register matches unchanged when E is clear. Patch 21 ("68030:
+the CI bits of two matching TT registers are ORed", `f2dc6c4`):
+`MMU030::translate()` took the CI bit of the first matching register; both
+are now tested. A transparent translation is the identity and the 68030 TT
+has no W bit, so the cache-inhibit attribute is the only observable change.
+The quotes were read again in the locked MC68030UM-1989 (sha256 checked):
+§ 9.7.3 (p. 477, "The TTx registers operate independently of the E bit in
+the TC register and the state of the MMUDIS signal"), § 9.7.2 (p. 476),
+§ 9.2.3 (p. 445, MMUDIS), § 9.3 (p. 447, "If both registers match, the CI
+bits are ORed together to generate the CIOUT signal"), § 9.2.1 (p. 443) and
+§ 6.1 (p. 307); § 9.2.1 and § 9.2.3 joined `tests/core_manuals.lock`. The
+vendored `Moira/` is byte-identical to `queue-5011f37-21`; the PR-style
+branches `68030-tt-without-translation` (`a239a79`) and
+`68030-tt-both-match` (`4ef9f2f`) carry the same `Moira/` change (only diff
+context differs) plus a `MmuExecTests` case each; nothing was posted.
+Neither patch adds a data member: the save-state format stays v43.
+
+**Host.** Nothing in the host layer depended on the old reading. The
+address is the same either way, so `MacIIMemory::physAddr()` (TC.E decides
+whether the GLUE remap runs), the debugger's `debugTranslate()`
+(`MMU030::peek()`, which tests the TT registers only when E is set and
+otherwise returns the address, the same value), `pomFlushAtcs()` and the
+platforms' TC.E status bits are unchanged. `tests/CacheInhibitProbe.h` read
+the TT registers as the manual does and failed any state where the core
+differed (`coreDivergent`); with the core now in agreement, that verdict and
+its counter are gone and the comment says why.
+
+**Gates.** `icache020_test` § `checkTransparentCi030` (asset-none): two
+`MOVE.L $20000,D2` with the data cache on make one bus read when the access
+is cachable and two when a TT register inhibits it — TC.E clear with TT0 or
+TT1 carrying CI, both registers matching with CI in either one (TC.E set
+and clear), and controls (no TT, TT without CI, both without CI, an enabled
+TT that does not match with TC.E clear and a root pointer to invalid
+descriptors: the address passes with no table search). Mutants of the
+vendored core, each built and run once: patch 21 reverted fails the 2
+both-match cases with CI in TT1 only; patches 21 and 20 reverted fail 4;
+patch 20 without its E-clear pass-through fails 4 (a table search with
+TC.E clear). Restored with `touch` and a full rebuild, the tree compared
+byte for byte with the branch, the test passes again.
+**Verified (AArch64), also the first machine proof of the neutral
+[patch 19 step](#2026-12-03-bus-termination).** `moira_queue.py check`:
+BASE + 21. `ctest -L asset-none`: 159/159, the 15 asset-free gates labelled
+`m030` or `m040` among them (`icache020_test`, `moira_rules_test`,
+`moira_queue_test`, `core_grades_test`, `bus_port_board_test`,
+`ciin_board_test`, `glue_cdis_test`). `ctest -R cimap`: 54/54 (the probe
+without its divergence verdict; every pin unchanged). 42 machine etalons:
+42/42. Every gate of both runs executed, none soft-skipped (`ASSET` lines
+and verdicts read on the short ones): the boot etalons of the 68030
+profiles plus the LC's, 35 in all (SE/30, IIx, IIcx, IIci, IIsi, IIfx, LC II with
+System 6, System 7 and without FPU, Classic II, Color Classic, Mac TV,
+LC III/III+, 520, 550, Color Classic II, IIvx, IIvi, PowerBook 140, 145,
+145B, 170, 160, 165, 180, 165c, 180c, Duo 210, 230, 250, 270c, PowerBook
+150 SCSI and IDE), `duo230_sleep`, `pb100_sleep`, `portable_sleep`,
+`lcii_asc_chime`, `cclassic_asc_chime`, `iifx_input` and `lcii_simcity`.
+Nothing moved, so neither patch 19 with the board relay nor patches 20
+and 21 change these machines. **Not run:** the rest of the
+`m040|m030|etalon` tier (agents, Dayna, persist, soak, interp boots,
+floppy, the 68040 boards and the other relayed-class etalons: II, II
+FDHD, Duo 280/280c), and the x86-64 leg. `icache020_test` reports 10 of
+its 12 known 68020 cycle rows as no longer failing; they predate this
+change (the 68020 has no MMU: `isActive()` is false there, as
+`isEnabled()` was) and the list was left as it is.
 
 <a id="2026-12-03-bus-termination"></a>
 ## 2026-12-03 (seventh) — Bus termination reaches the core (queue patch 19, sterm()) and each 68030 board's memory class; every board still answers what it did, and 15 regions are listed where that differs from the hardware

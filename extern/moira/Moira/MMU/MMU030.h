@@ -124,6 +124,9 @@ public:
     /// Indicates whether address translation is active
     bool isEnabled() const { return tc & 0x80000000; }
 
+    /// Indicates whether a transparent translation register is enabled
+    bool hasTT() const { return (tt0 | tt1) & 0x8000; }
+
     /// Sets the translation control register
     void setTC(u32 value);
     /// Sets transparent translation register 0

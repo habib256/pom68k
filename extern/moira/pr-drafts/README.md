@@ -14,8 +14,8 @@ exact text.
 | `68030-rmw-instruction-fetch.md` | `68030-rmw-instruction-fetch` (local, not pushed; on `5011f37`) | `f6ea3b4` | 17 |
 | `68030-cdis.md` | `68030-cdis` (local, not pushed; on `5011f37`) | `9814442` | 18 |
 | `68030-bus-termination.md` | `68030-bus-termination` (local, not pushed; on `5011f37`) | `70876fb` | 19 |
-| `68030-tt-without-translation.md` | `68030-tt-without-translation` (local, not pushed; on `5011f37`) | `a239a79` | not in the queue |
-| `68030-tt-both-match.md` | `68030-tt-both-match` (local, not pushed; on `5011f37`) | `4ef9f2f` | not in the queue |
+| `68030-tt-without-translation.md` | `68030-tt-without-translation` (local, not pushed; on `5011f37`) | `a239a79` | 20 |
+| `68030-tt-both-match.md` | `68030-tt-both-match` (local, not pushed; on `5011f37`) | `4ef9f2f` | 21 |
 
 Each was verified twice (the manuals; reproduction and code) and passes his
 full `ctest` (26/26) on `bf98107f`; rebased on `c6fbb4ea`, `35d79ce1` and
@@ -29,5 +29,9 @@ second one merged needs a rebase that keeps both sets of tests. Fetch them with
 `68030-bus-termination` was written on `5011f37`: `ctest -LE dasm` 25/25
 there (its draft), and its manual quotes were read again in the locked
 MC68030UM-1989 when it was vendored as queue patch 19 (2026-12-03).
+`68030-tt-without-translation` and `68030-tt-both-match` were vendored
+as queue patches 20 and 21 the same day, their `Moira/` changes identical
+to the branches' (only the diff context differs, the queue being below
+them), and their quotes read again in the locked MC68030UM-1989.
 Delete a draft once its pull request is open and recorded in
 `../patches/queue.tsv`.

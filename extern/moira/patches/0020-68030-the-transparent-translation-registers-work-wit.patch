@@ -1,0 +1,107 @@
+From a5524e0ea2b73d59f425f39d0cf5f686442c00d2 Mon Sep 17 00:00:00 2001
+From: VERHILLE Arnaud <gist974@gmail.com>
+Date: Thu, 3 Dec 2026 02:01:07 +0400
+Subject: [PATCH 20/21] 68030: the transparent translation registers work
+ without the E bit
+
+"The TTx registers operate independently of the E bit in the TC register
+and the state of the MMUDIS signal" (MC68030UM 9.7.3), and "The state of
+the E bit does not affect the use of the transparent translation
+registers" (9.7.2).
+
+Moira::translate() returned before the MMU when the E bit was clear. As a
+transparently translated address is used unchanged and "without protection
+checking" (9.7.3), the only thing lost was the CI bit: a matching register
+with CI set did not keep the data out of the on-chip caches (9.3).
+
+On the 68030, an access now passes the MMU if the E bit or the E bit of a
+TT register is set. Without the E bit, an address that no register matches
+passes unchanged, as before. The 68040 is unchanged.
+---
+ Moira/MMU/MMU.h          | 15 +++++++++++++++
+ Moira/MMU/MMU030.cpp     |  4 ++++
+ Moira/MMU/MMU030.h       |  3 +++
+ Moira/MoiraExecMMU_cpp.h |  5 +++--
+ 4 files changed, 25 insertions(+), 2 deletions(-)
+
+diff --git a/Moira/MMU/MMU.h b/Moira/MMU/MMU.h
+index b6817cc..ba3d7db 100644
+--- a/Moira/MMU/MMU.h
++++ b/Moira/MMU/MMU.h
+@@ -77,6 +77,10 @@ public:
+     /// Indicates whether address translation is active
+     bool isEnabled() const;
+ 
++    /// Indicates whether accesses have to pass the MMU. On the 68030, this is
++    /// also the case when only a transparent translation register is enabled.
++    bool isActive() const;
++
+ 
+     //
+     // Translating
+@@ -105,6 +109,17 @@ MMU::isEnabled() const
+     }
+ }
+ 
++inline bool
++MMU::isActive() const
++{
++    switch (model) {
++
++        case MMUModel::M68030: return mmu030.isEnabled() || mmu030.hasTT();
++        case MMUModel::M68040: return mmu040.isEnabled();
++        default:               return false;
++    }
++}
++
+ inline std::optional<u32>
+ MMU::peek(u32 addr, u8 fc, bool write) const
+ {
+diff --git a/Moira/MMU/MMU030.cpp b/Moira/MMU/MMU030.cpp
+index a596b23..28dc422 100644
+--- a/Moira/MMU/MMU030.cpp
++++ b/Moira/MMU/MMU030.cpp
+@@ -212,6 +212,10 @@ MMU030::translate(u32 addr, u8 fc, bool write, bool *ci, bool rmw)
+         if (testTT(ttx, addr, fc, !write)) { if (ci) *ci = ttx & (1 << 10); return addr; }
+     }
+ 
++    // The TT registers "operate independently of the E bit in the TC register"
++    // (MC68030UM 9.7.3). Without the E bit, all other addresses pass unchanged.
++    if (!isEnabled()) return addr;
++
+     // Both cycles of a read-modify-write operation count as a write, for the
+     // write protection and for the modified bit: "An access is considered to
+     // be a write for updating purposes if either the R/W or RMC signal is low"
+diff --git a/Moira/MMU/MMU030.h b/Moira/MMU/MMU030.h
+index 47a3ed2..56f759e 100644
+--- a/Moira/MMU/MMU030.h
++++ b/Moira/MMU/MMU030.h
+@@ -124,6 +124,9 @@ public:
+     /// Indicates whether address translation is active
+     bool isEnabled() const { return tc & 0x80000000; }
+ 
++    /// Indicates whether a transparent translation register is enabled
++    bool hasTT() const { return (tt0 | tt1) & 0x8000; }
++
+     /// Sets the translation control register
+     void setTC(u32 value);
+     /// Sets transparent translation register 0
+diff --git a/Moira/MoiraExecMMU_cpp.h b/Moira/MoiraExecMMU_cpp.h
+index 7b37bbb..0578a94 100644
+--- a/Moira/MoiraExecMMU_cpp.h
++++ b/Moira/MoiraExecMMU_cpp.h
+@@ -163,8 +163,9 @@ Moira::translate(u32 addr, u8 fc, bool *ci)
+         return addr;
+     } else {
+ 
+-        // Only proceed if the MMU is present and enabled
+-        if (!mmu.isEnabled()) return addr;
++        // Only proceed if the MMU is present and enabled (or, on the 68030, if
++        // a transparent translation register is enabled)
++        if (!mmu.isActive()) return addr;
+ 
+         // RMC is asserted for the operand cycles of CAS, CAS2, and TAS only. The
+         // instruction words fetched while such an instruction executes (extension
+-- 
+2.54.0 (Apple Git-157)
+

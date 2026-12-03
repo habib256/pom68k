@@ -34,16 +34,16 @@
 // $8A, bit 0 MMStartMode "n=0 for 24 bit, n=1 for 32 bit", bit 2 MMSysheap)
 // and requires the System to come up in that mode (MMU32Bit $0CB2).
 //
-// Semantics are the manual's, not the core's, where they differ:
+// The transparent translation registers are read as the manual and the
+// core (queue patches 20 and 21, icache020_test checkTransparentCi030) read
+// them:
 //   [B] MC68030UM-1989 § 9.7.3 (PDF p. 477): "The TTx registers operate
 //       independently of the E bit in the TC register";
 //   [B] § 9.3 (PDF p. 447): "If both registers match, the CI bits are ORed
 //       together to generate the CIOUT signal".
-// Dirk's MMU030 (Moira::translate returns before the TT test when TC.E is
-// clear; MMU030::translate takes the first matching register's CI) would
-// differ only for a state where E is clear with a TT enabled, or where both
-// TTs match with different CI. The probe reports such a state as a core
-// divergence; none of the pinned machines reaches one.
+// Before those patches the core lost a TT register's CI bit with TC.E
+// clear and took the first matching register's CI; the probe failed such a
+// state, which none of the pinned machines reaches.
 
 #pragma once
 #include "MachineCatalog.h"
@@ -178,7 +178,6 @@ struct Leg {
     ClassStat cls[kClasses];
     // Runs of logical pages that reach I/O cachable.
     std::vector<Run> ioCachable;
-    long coreDivergent = 0;   // pages where Dirk's TT reading would differ
     std::string pin() const {
         std::string s;
         for (int c = 0; c < kClasses; c++) {
@@ -199,7 +198,7 @@ struct Leg {
 
 template <class Read32>
 Leg resolve(const pom68k::MachineProfile& p, const Regs& r, uint8_t fc, Read32&& read32) {
-    Leg leg{fc, {}, {}, 0};
+    Leg leg{fc, {}, {}};
     const bool enabled = r.tc & 0x80000000u;
     const unsigned ps = (r.tc >> 20) & 15, is = (r.tc >> 16) & 15;
     const uint32_t page = enabled ? (1u << ps) : 0x1000u;
@@ -222,11 +221,6 @@ Leg resolve(const pom68k::MachineProfile& p, const Regs& r, uint8_t fc, Read32&&
         const bool t0 = ttMatch(r.tt0, blk, fc), t1 = ttMatch(r.tt1, blk, fc);
         const bool tt = t0 || t1;
         const bool ttCi = (t0 && (r.tt0 & 0x400)) || (t1 && (r.tt1 & 0x400));
-        if (tt) {
-            const bool firstCi = t0 ? (r.tt0 & 0x400) != 0 : (r.tt1 & 0x400) != 0;
-            const long n = long((uint64_t(1) << 24) / page);
-            if (!enabled || firstCi != ttCi) leg.coreDivergent += n;
-        }
         if (foldBlocks && !tt && block0.empty()) {
             block0.reserve(size_t((uint64_t(1) << 24) / page));
             for (uint64_t o = 0; o < (uint64_t(1) << 24); o += page) block0.push_back(walk(uint32_t(o)));
@@ -568,9 +562,6 @@ bool check(M& mem, C& cpu, long long frameCycles, bool ok) {
             std::printf("[cimap]      I/O cachable: logical $%08X-$%08llX -> physical $%08X\n",
                         run.log, (unsigned long long)(run.log + run.len - 1), run.phys);
         }
-        if (leg.coreDivergent)
-            std::printf("[cimap]      %ld pages where Dirk's TT reading differs from the manual\n",
-                        leg.coreDivergent);
     }
     char regs[64];
     std::snprintf(regs, sizeof regs, "TC=%08X TT0=%08X TT1=%08X", r.tc, r.tt0, r.tt1);
@@ -600,10 +591,6 @@ bool check(M& mem, C& cpu, long long frameCycles, bool ok) {
                     pin && pin->ioCachable ? "FINDING (pinned expectation)" : "FAIL",
                     pin && pin->ioCachable ? "" : " — a mapping fault the real 68030 would cache");
         if (!(pin && pin->ioCachable)) pass = false;
-    }
-    if (legs[0].coreDivergent || legs[1].coreDivergent) {
-        std::printf("[cimap] FAIL: the core's TT reading differs from the manual here\n");
-        pass = false;
     }
     // 3. Coherence: VIA1 T1C-L (register 4, +$800 in the VIA1 block at the
     //    start of the I/O space: $50F00000, or its $50000000 view on the

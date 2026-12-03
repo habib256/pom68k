@@ -268,6 +268,14 @@ Moira's /CDIS input is queue patch 18: `ICache::refresh()` and
 `readDataCache` (`extern/moira/Moira/MoiraDataflow_cpp.h:828`) and
 `writeDataCache` (`extern/moira/Moira/MoiraDataflow_cpp.h:1077`).
 
+The MMU's CI bit reaches the caches through `Moira::translate()`. Queue
+patches 20 and 21 (2026-12-03) make the 68030's transparent translation
+registers act with TC.E clear (`MMU::isActive()`, UM030 § 9.7.3) and OR the
+CI bits of two matching registers (§ 9.3); before them a TT register's CI
+was lost while TC.E was clear, and only the first match's counted. The
+address is unchanged either way (a transparent translation is the identity),
+so the cache-inhibit attribute is the only difference.
+
 Each 68030 board answers both through its memory class (2026-12-03): a
 `static constexpr BusPort busPort(uint32_t)` (`src/BusPort.h`: the DSACK
 code and the STERM/CBACK flags) with the per-region evidence and grades in
@@ -345,10 +353,16 @@ nothing, which is correct since no cache card is emulated.
   set over 120 Finder frames, and a coherence read: VIA1 T1C-L read twice
   through Moira's `DCache::read` (then the bus when the cache declines),
   1/8 frame apart, gives two values and is never served from the cache.
-- The probe also flags a state where Dirk's TT reading differs from the
-  manual (TT ignored while TC.E is clear, Moira::translate; first match's
-  CI instead of the OR of both, MMU030::translate; UM030 § 9.7.3, p. 477,
-  and § 9.3, p. 447). No measured machine reaches one.
+- `icache020_test` § `checkTransparentCi030` (asset-none, the core,
+  queue patches 20 and 21): with TC.E clear, a matching TT register with
+  CI keeps two data reads out of the cache (two bus reads) and one without
+  CI lets the second hit (UM030 § 9.7.3, p. 477; § 9.7.2, p. 476); with
+  both registers matching, the access is inhibited if either has CI, in
+  either order, TC.E set or clear (§ 9.3, p. 447). Before those patches the
+  core ignored the TT registers while TC.E was clear and took the first
+  matching register's CI; the cimap probe, which reads them as the manual
+  does, failed such a state, and no measured machine reaches one. It now
+  reads them as the core does.
 
 - `icache020_test` § `checkCdis` (asset-none, the core): 68020, 68EC020
   and 68030 — with the pin asserted and the CACR enabled an instruction

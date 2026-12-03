@@ -206,11 +206,18 @@ MMU030::translate(u32 addr, u8 fc, bool write, bool *ci, bool rmw)
 
     // Check if transparent translation applies (the TT registers have a CI bit, too).
     // Without RWM, "neither the read nor write portions of read-modify-write
-    // operations are mapped transparently" (MC68030UM 9.3).
+    // operations are mapped transparently" (MC68030UM 9.3). "If both registers
+    // match, the CI bits are ORed together to generate the CIOUT signal" (9.3).
+    bool transparent = false, inhibit = false;
     for (u32 ttx : { tt0, tt1 }) {
         if (rmw && !(ttx & (1 << 8))) continue;
-        if (testTT(ttx, addr, fc, !write)) { if (ci) *ci = ttx & (1 << 10); return addr; }
+        if (testTT(ttx, addr, fc, !write)) { transparent = true; inhibit |= bool(ttx & (1 << 10)); }
     }
+    if (transparent) { if (ci) *ci = inhibit; return addr; }
+
+    // The TT registers "operate independently of the E bit in the TC register"
+    // (MC68030UM 9.7.3). Without the E bit, all other addresses pass unchanged.
+    if (!isEnabled()) return addr;
 
     // Both cycles of a read-modify-write operation count as a write, for the
     // write protection and for the modified bit: "An access is considered to

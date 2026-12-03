@@ -25,6 +25,8 @@
 // It also holds the 68030's answer to the CIIN input (checkCiin030, both
 // caches, [B] MC68030UM-1989 § 5.7.1, § 6.1, § 6.1.2.1), the core half of
 // the board answers ciin_board_test holds (docs/CACHE_BUS_030.md), the
+// CI bit of the 68030 transparent translation registers (checkTransparentCi030,
+// queue patches 20 and 21, [B] MC68030UM-1989 § 9.7.2, § 9.7.3, § 9.3), the
 // /CDIS input of the 68020 and the 68030 (checkCdis, queue patch 18,
 // [B] MC68020UM-1992 § 3.10, § 4.3; MC68030UM-1989 § 5.11.1, § 6.1), the
 // core half of glue_cdis_test, and the 68030's bus termination
@@ -704,6 +706,87 @@ void checkCiin030()
           reads(nwa.bus, 0x20010, 0x20014), nwa.d2);
 }
 
+// ── 68030: the CI bit of a transparent translation register ─────────────
+// Queue patches 20 and 21. The TT registers map supervisor data ($00xxxxxx,
+// FC 5, reads and writes) unchanged; their CI bit is the only thing they
+// change, so the data cache is what shows them: two MOVE.L of $20000 make
+// one bus read (fill, then a hit) when the access is cachable, two when it
+// is cache-inhibited. No CIIN, no CDIS.
+//   [B] MC68030UM-1989 § 9.7.3 (PDF p. 477): "The TTx registers operate
+//       independently of the E bit in the TC register and the state of the
+//       MMUDIS signal"; § 9.7.2 (p. 476): "The state of the E bit does not
+//       affect the use of the transparent translation registers"; § 9.2.3
+//       (p. 445): "the assertion of MMUDIS does not affect the operation of
+//       the transparent translation registers" (MMUDIS is not modelled).
+//       Patch 20.
+//   [B] § 9.3 (PDF p. 447): "If both registers match, the CI bits are ORed
+//       together to generate the CIOUT signal"; § 9.2.1 (p. 443): the
+//       logical address is used as the physical address "when one or both
+//       of the registers match". Patch 21.
+//   [B] § 6.1 (PDF p. 307): "Whenever the appropriate CI bit is set ...
+//       CIOUT is asserted and the instruction and data caches are ignored
+//       for the access"; an access is cachable only if "The CIOUT signal is
+//       negated for the access".
+constexpr u32 kTtData = 0x00008150;          // $00xxxxxx, E, RWM, FC 5 only
+constexpr u32 kTtCi = 0x0400;                // CI
+constexpr u32 kTcOn = 0x80000000u | 0xCu << 20 | 0xAu << 12 | 0xAu << 8;
+constexpr u32 kTtAll = 0x00008107;           // $00xxxxxx, E, RWM, any FC
+constexpr u32 kTtUser = 0x00008110;          // $00xxxxxx, E, RWM, FC 1 only
+// A root pointer to a table of zeros: any table search finds an invalid
+// descriptor and faults, which the run cannot survive.
+constexpr u64 kCrpInvalid = u64(0x7FFF0002u) << 32 | 0x30000;
+
+struct TtRun { int reads = 0; u32 d2 = 0; };
+
+TtRun runTt(u32 tc, u32 tt0, u32 tt1)
+{
+    auto c = std::make_unique<TestCpu>();
+    c->setModel(Model::M68030);
+    c->put32(0x20000, 0x12345678);
+    Asm a{*c, 0x1000};
+    a.setCacr(CACR::ED).moveLAbsD2(0x20000).moveLAbsD2(0x20000).end();
+    c->put16(kEnd, 0x60FE);
+    c->put32(0, kStack); c->put32(4, 0x1000);
+    c->reset();
+    c->setTC(tc); c->setTT0(tt0); c->setTT1(tt1); c->setCRP(kCrpInvalid);
+    std::vector<Step> steps;
+    run(*c, 100000, steps);
+    TtRun r;
+    for (auto &s : steps) r.reads += reads(s.bus, 0x20000, 0x20004);
+    r.d2 = c->getD(2);
+    return r;
+}
+
+void checkTransparentCi030()
+{
+    // ── TC.E clear: a matching TT register still inhibits (patch 20) ─────
+    struct Case { u32 tc, tt0, tt1; int reads; const char *what; };
+    const Case cases[] = {
+        { 0, 0, 0,                  1, "TC.E clear, no TT (control)" },
+        { 0, kTtData, 0,            1, "TC.E clear, TT0 without CI" },
+        { 0, kTtData | kTtCi, 0,    2, "TC.E clear, TT0 with CI" },
+        { 0, 0, kTtData | kTtCi,    2, "TC.E clear, TT1 with CI" },
+    // An enabled TT register that does not match: with TC.E clear the
+    // address still passes unchanged, with no table search (the root
+    // pointer leads to invalid descriptors).
+        { kTcOn & ~0x80000000u, kTtUser | kTtCi, 0, 1,
+          "TC.E clear, TT0 enabled for user data only (supervisor data passes untranslated)" },
+    // ── Both registers match: the CI bits are ORed (patch 21) ────────────
+    // TT0 covers every function code (the program's fetches too, so the
+    // tables are never walked with E set), TT1 supervisor data only.
+        { kTcOn, kTtAll, kTtData | kTtCi,  2, "TC.E set, TT0 without CI, TT1 with CI" },
+        { kTcOn, kTtAll | kTtCi, kTtData,  2, "TC.E set, TT0 with CI, TT1 without CI" },
+        { kTcOn, kTtAll, kTtData,          1, "TC.E set, both match, neither CI (control)" },
+        { 0, kTtAll, kTtData | kTtCi,      2, "TC.E clear, TT0 without CI, TT1 with CI" },
+    };
+    for (const Case &k : cases) {
+        const TtRun r = runTt(k.tc, k.tt0, k.tt1);
+        CHECK(r.reads == k.reads && r.d2 == 0x12345678,
+              "%s: %d reads of $20000 for two MOVE.L, expected %d (%s); D2=%08X", k.what,
+              r.reads, k.reads, k.reads == 1 ? "fill, then a hit" : "cache-inhibited", r.d2);
+    }
+}
+
 // ── 68030: bus termination, STERM and CBACK (Moira::sterm) ─────────────
 // Queue patch 19. The host answers sterm() for a 32-bit port: 0 (DSACKx),
 // STERM, or STERM | CBACK; the boards' answers per region are
@@ -1078,6 +1161,7 @@ int main(int argc, char **argv)
     checkExpiredDbcc040();
     modelName = "68030";
     checkCiin030();
+    checkTransparentCi030();
     checkCdis(Model::M68030);
     checkTermination030();
     if (failures) {
@@ -1085,7 +1169,7 @@ int main(int argc, char **argv)
         return 1;
     }
     std::printf("[icache020_test] OK: 68020/EC020 i-cache hit/miss, port split, "
-                "E/F/CE/C, FC2 tag, stale code, cycles, save state, CDIS; 68030 CIIN, CDIS, "
-                "STERM/CBACK\n");
+                "E/F/CE/C, FC2 tag, stale code, cycles, save state, CDIS; 68030 CIIN, TT CI, "
+                "CDIS, STERM/CBACK\n");
     return 0;
 }

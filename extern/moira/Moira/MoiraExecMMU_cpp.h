@@ -163,8 +163,9 @@ Moira::translate(u32 addr, u8 fc, bool *ci)
         return addr;
     } else {
 
-        // Only proceed if the MMU is present and enabled
-        if (!mmu.isEnabled()) return addr;
+        // Only proceed if the MMU is present and enabled (or, on the 68030, if
+        // a transparent translation register is enabled)
+        if (!mmu.isActive()) return addr;
 
         // RMC is asserted for the operand cycles of CAS, CAS2, and TAS only. The
         // instruction words fetched while such an instruction executes (extension

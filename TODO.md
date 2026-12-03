@@ -413,22 +413,21 @@ Chaque ligne d'une liste se corrige (correctif de la file), se tranche
   non lues (`docs/CACHE_BUS_030.md` § 8 items 1-3). Proposer la branche
   `68030-cdis` à Dirk (brouillon `extern/moira/pr-drafts/68030-cdis.md`,
   jamais publié sans l'accord du propriétaire sur le texte exact).
-- [ ] **Traduction transparente 68030 avec TC.E = 0** — MC68030UM § 9.7.3
-  (p. 477) : les registres TT traduisent même MMU désactivée, alors que
-  `Moira::translate` rend la main avant le test TT. Aucune machine mesurée
-  ne l'atteint (`*_cimap*_etalon`, `docs/CACHE_BUS_030.md` § 7). Confirmé le
-  2026-12-03 par un reproducteur sur `5011f37` (seul le bit CI est
-  observable : le TT du 68030 n'a pas de bit W) ; correctif et test prêts
-  (branche locale `68030-tt-without-translation`, `a239a79`, brouillon
-  `extern/moira/pr-drafts/68030-tt-without-translation.md`). À ne pas vendre
-  avant la revue du propriétaire et un palier machines complet.
-- [ ] **Deux registres TT 68030 qui concordent : leurs bits CI se
-  combinent** — MC68030UM § 9.3 (p. 447) ; `MMU030::translate` prend le CI du
-  premier. Aucune machine mesurée ne l'atteint (les blocs TT de Sonora et du
-  PB150 ne se recouvrent pas). Confirmé le 2026-12-03 par un reproducteur ;
-  correctif et test prêts (branche locale `68030-tt-both-match`, `4ef9f2f`,
-  brouillon `extern/moira/pr-drafts/68030-tt-both-match.md`). À ne pas vendre
-  avant la revue du propriétaire.
+- [ ] **Registres TT 68030 : ce qui reste après les correctifs 20 et 21.**
+  Vendus le 2026-12-03 (TT actifs avec TC.E = 0, MC68030UM § 9.7.3 ; bits CI
+  de deux registres qui concordent combinés en OU, § 9.3 ;
+  `icache020_test` § `checkTransparentCi030`). Restent : les proposer à Dirk
+  (branches `68030-tt-without-translation`, `a239a79`, et
+  `68030-tt-both-match`, `4ef9f2f`, brouillons dans `extern/moira/pr-drafts/`,
+  jamais publiés sans l'accord du propriétaire sur le texte exact) ; le
+  palier machines complet sur la file à 21 correctifs ; les [F] du chemin
+  machine — l'état TTx/CACR au premier chargement de TC au démarrage et sur
+  le chemin de réveil des PowerBook, où les TTx sont chargés juste avant TC
+  (*se règle par* une trace `didChangeCACR` et des registres MMU à ces deux
+  instants) ; le comportement des TTR du 68040 avec TC.E = 0 (cœur
+  inchangé ; *se règle par* la section des TTR du MC68040UM et un
+  reproducteur) ; MMUDIS, que le cœur ne modélise pas (*se règle par* le
+  câblage de la broche sur chaque carte 68030).
 - [ ] **L'instruction RESET efface TC.E, TT0.E et TT1.E dans le cœur de
   Dirk** (`execReset`, son commit `78f4896`, affirmé par son test « Enable
   Disable ») — MC68030UM § 8.1.1 (p. 413), § 7.8 (p. 407) et § 5.10.1
