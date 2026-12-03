@@ -55,8 +55,20 @@ add_test(NAME file_size_budget_test
          COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_file_sizes.sh"
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 set_tests_properties(file_size_budget_test PROPERTIES TIMEOUT 45)
+# tools/run_tier.py runs the hours-long tiers detached and resumes a dead
+# one; what it keeps from a killed segment decides which gates a recorded run
+# claims. This holds that reading on synthetic ctest logs. Links nothing.
+add_test(NAME run_tier_test
+         COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_tier_test.py"
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+set_tests_properties(run_tier_test PROPERTIES TIMEOUT 45)
 
 get_property(pom68k_tests DIRECTORY PROPERTY TESTS)
+
+# Staged JIT admission: holds back the JIT gates no stage has admitted yet
+# and defines pom68k_drop_held(). Needs pom68k_tests, edits it.
+include(${CMAKE_CURRENT_LIST_DIR}/Pom68kJitAdmission.cmake)
+
 foreach(t IN LISTS pom68k_tests)
     set(lbl "")
     if(t MATCHES "^wasm_")   # a second HOST for boot gates (Pom68kWasmPins)
@@ -144,8 +156,10 @@ endif()
 if(POM68K_JIT_NATIVE_BACKEND STREQUAL "x64")
     list(APPEND pom68k_smoke_gates jit_lockstep_x64_test jit_lockstep_x64_fine_test)
 endif()
+pom68k_drop_held(pom68k_smoke_gates)
 set_property(TEST ${pom68k_smoke_gates} APPEND PROPERTY LABELS smoke)
-if(TEST jit_lockstep_a64_coarse_test)
+if(TEST jit_lockstep_a64_coarse_test AND
+   NOT jit_lockstep_a64_coarse_test IN_LIST pom68k_jit_held)
     set_property(TEST jit_lockstep_a64_coarse_test APPEND PROPERTY LABELS smoke)
 endif()
 
@@ -164,6 +178,7 @@ if(POM68K_JIT)
          jit_asset_free_lockstep_test jit_copyback_write_040_test
          jit_copyback_bsr_040_test jit_copyback_pair_040_test)
 endif()
+pom68k_drop_held(pom68k_jit_fast_gates)
 set_property(TEST ${pom68k_jit_fast_gates} APPEND PROPERTY LABELS jit-fast)
 set_tests_properties(${pom68k_jit_fast_gates} PROPERTIES TIMEOUT 45)
 # One measured exception, set AFTER the blanket that would overwrite it
@@ -173,7 +188,7 @@ set_tests_properties(${pom68k_jit_fast_gates} PROPERTIES TIMEOUT 45)
 # AppleClang ASan and past 45 s under GCC ASan on a CI runner. 300 is
 # the instrumentation's honest ×7-8 with margin, not a loosened budget
 # for the native tier, whose other gates stay within the blanket.
-if(POM68K_JIT)
+if(POM68K_JIT AND NOT jit_asset_free_lockstep_test IN_LIST pom68k_jit_held)
     set_tests_properties(jit_asset_free_lockstep_test PROPERTIES TIMEOUT 300)
     # Grown since: 66 s under AppleClang ASan (2026-11-12), past 300 s under
     # GCC ASan in the nightly (run 43222539870). Instrumented builds only.
@@ -418,20 +433,19 @@ file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/pom68k_gates_absent.tsv
 # `make jitdev` builds ONLY what `ctest -L smoke` needs. The tree-wide LTO
 # makes a full `make` relink ~90 binaries after any core change; this is
 # three. Pair them: `make -j4 jitdev && ctest -L smoke`.
+set(pom68k_jitdev_deps q605_boot_etalon)
 if(POM68K_JIT)
-    add_custom_target(jitdev DEPENDS
-                      jit_backend_test jit_lockstep_test q605_boot_etalon)
-else()
-    add_custom_target(jitdev DEPENDS q605_boot_etalon)
+    list(APPEND pom68k_jitdev_deps jit_backend_test jit_lockstep_test)
 endif()
+pom68k_drop_held(pom68k_jitdev_deps)
+add_custom_target(jitdev DEPENDS ${pom68k_jitdev_deps})
 
 # Pair with `ctest -L jit-fast`: eight registrations, six small binaries,
 # no ROM/disk/SST corpus and no GUI dependency.
+set(pom68k_jitfast_deps docs_test config_test store_inventory_test)
 if(POM68K_JIT)
-    add_custom_target(jitfast DEPENDS
-                      jit_backend_test jit_asset_free_lockstep_test
-                      jit_copyback_write_040_test
-                      docs_test config_test store_inventory_test)
-else()
-    add_custom_target(jitfast DEPENDS docs_test config_test store_inventory_test)
+    list(APPEND pom68k_jitfast_deps jit_backend_test
+         jit_asset_free_lockstep_test jit_copyback_write_040_test)
 endif()
+pom68k_drop_held(pom68k_jitfast_deps)
+add_custom_target(jitfast DEPENDS ${pom68k_jitfast_deps})

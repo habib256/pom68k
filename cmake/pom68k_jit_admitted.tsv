@@ -1,0 +1,21 @@
+# gate	stage	evidence
+#
+# The JIT gates ADMITTED on Dirk Hoffmann's core (TODO.md, Phase 2). ASCII
+# only, comments included: CMake file(STRINGS) splits a line at a non-ASCII
+# byte.
+#
+# A POM68K_JIT=ON configure registers the gates named here and holds every
+# other row of pom68k_jit_gates.tsv back: DISABLED, out of the roster, in
+# the absent roster (cmake/Pom68kGatePolicy.cmake). A stage of the rebuild
+# is closed by the rows it adds here, in the commit that makes them green.
+#
+#   gate      a name from pom68k_jit_gates.tsv (anything else fails the
+#             configure)
+#   stage     the stage of the rebuild that admitted it (S1, S2a, ...)
+#   evidence  where the admitting run is recorded, without spaces: a
+#             CHANGELOG.md anchor or a STATUS.md recorded-run date
+#
+# -DPOM68K_JIT_GATES=all registers the whole list regardless: the bring-up
+# view of a stage in progress, never a tier to record.
+#
+# Empty since 2026-12-03: the engine is compiled out and nothing is admitted.

@@ -2824,6 +2824,105 @@ folder « Pom 1990-2.5 ok » through the keyboard and reading that exact name
 back from the HFS catalog. Dead keys and characters outside ASCII are not
 offered.
 
+**Long tiers run through `tools/run_tier.py`.** A machine tier lasts hours,
+and a tier that dies part-way must say so and be continued, not restarted —
+on 2026-12-03 one died of a host restart after three gates, leaving no end
+marker and nothing to resume. The runner
+builds (bounded, `--build-jobs 4`), then runs `ctest` in its own session,
+reparented to init, with the host kept awake on macOS:
+
+```bash
+tools/run_tier.py start -L 'm040|m030|etalon' -j3
+tools/run_tier.py status     # state, gates finished, reds, rough remaining time
+tools/run_tier.py resume     # after a death or a `stop`: only what is missing
+tools/run_tier.py record --note "full machine tier"    # one STATUS.md row
+tools/run_tier.py diff RUN_A RUN_B                     # the stability reading
+tools/run_tier.py verdict RUN_A RUN_B                  # STABLE / NOT STABLE
+tools/run_tier.py host       # is this host fit to time a tier?
+```
+
+Each run owns `<build-dir>/tier-runs/<stamp>-<commit>/` (inside the ignored
+build tree): the commit that was built and whether the tree was dirty, the
+roster the label selected, one console log and one per-gate log per `ctest`
+segment, and an end record. A run with no end record and no live process is
+reported `DEAD`. `resume` keeps the gates whose block is complete in the
+saved logs, runs the others by exact name, and refuses when `HEAD` moved
+since the build (`--force` records the mix in the note). The segments merge
+into one `LastTest.merged.log` that `gate_execution_census.py` and
+`status_md.py --record-run` read as a single run; `record` writes the label,
+`-j`, commit, wall time and segment count into the note, and names the gates
+of the roster that never ran. `stop` ends the worker, `ctest` and the gates `ctest` started
+(each segment's `ctest` leads its own process group, because it does not
+pass a signal on to its gates). `start` is refused while another tier is alive
+on the same source tree — two tiers share `hdv/work/` and the scratch images
+at the root — unless `--allow-concurrent` asserts disjoint labels. `diff`
+names every gate whose verdict differs between two runs, the gates present
+in one only, and the green gates whose time moved by more than 25 % and
+10 s: two runs of one tier on one tree that differ are the instability a
+stability verdict must explain. `run_tier_test` holds the log reading
+(unfinished blocks, merge, exact resume selection, diff) on synthetic logs.
+
+A run is comparable only to a run of the same thing, so each run records
+what it was:
+
+- **The tree.** The commit and a 12-digit fingerprint of the uncommitted
+  changes to the build inputs (`CMakeLists.txt`, `cmake/`, `src/`, `tests/`,
+  `extern/`, `tools/`, `share/`, `dev/`; tracked changes by their diff,
+  untracked files by content), printed `bdddae25+f5ba471af35d`. `+dirty`
+  alone could not tell the tree before a queue patch from the tree after
+  it; `resume` refuses when the commit or the fingerprint moved.
+- **The environment.** `start --env KEY=VALUE` (repeatable) reaches every
+  gate and is part of the run's identity and of the note `record` writes.
+  This is how one tier runs under another engine once a JIT stage builds:
+  `--env POM68K_CPU_ENGINE=jit`, then `diff` against the interpreter run of
+  the same tree reads verdict per gate and the median time ratio over the
+  gates executed in both. That ratio is a whole-tier reading, not a
+  performance admission (`docs/MEASURING.md` owns those).
+- **The host.** Load, free memory, free disk, a running Time Machine backup
+  and any foreign process holding a core, at each segment's start. The bar
+  is the bench harness's (`tests/BenchHarness.h`): a 1-minute load over a
+  quarter of the hardware threads is `HOST BUSY`. A busy host keeps the
+  run's verdicts and loses its times: `status`, `diff`, `verdict` and the
+  recorded note say so. `start --require-quiet` refuses instead; `host`
+  prints the reading and, on macOS, names `build/` and `hdv/work/` when
+  Time Machine follows them — gates rewrite scratch images by the gigabyte
+  there (`q630_ide_boot_etalon` was reported by macOS on 2026-12-03 for
+  8.6 GB written in 36 minutes).
+- **The baseline.** `baseline.json` is each gate's latest green time in an
+  earlier run of the same build tree under the same environment. `status`
+  prints `SLOW` for a green gate that took twice that and 30 s more: the
+  warning that precedes a `TIMEOUT` red with no fault of the gate's own. The
+  reference is a run, never ctest's `CTestCostData.txt`: that file is a mean
+  over every run the build tree ever saw, and on 2026-12-03 it still
+  averaged the fork's JIT era (`q605_boot_etalon` 8.6 s over 103 runs, 56 s
+  interpreted on this core). It only feeds the remaining-time estimate for
+  the gates no earlier run timed. A serial `ctest -j1` moreover rewrites
+  that file with `time / (runs + 1)` for each gate it ran, which misorders
+  the next parallel tier; the runner restores the true mean after a `-j1`
+  segment. A bare `ctest -j1` in the tree does not.
+
+`verdict` rules on two or more runs. It answers `STABLE` only when every run
+is finished, all are runs of one commit, one fingerprint, one label and one
+environment, every gate of the roster executed in each (a soft-skipped gate
+proved nothing, a red gate red twice is still red) and no verdict moved;
+each refusal is a `NO` line naming its gates. Time drifts are listed and do
+not refuse. `run_tier_test` holds each of those refusals.
+
+**JIT gates are admitted by stage.** `cmake/pom68k_jit_gates.tsv` is the list
+a `POM68K_JIT=ON` configure can register; `cmake/pom68k_jit_admitted.tsv`
+names the ones a stage of the rebuild has made green (gate, stage,
+evidence), and `cmake/Pom68kJitAdmission.cmake` applies it. With
+`POM68K_JIT=ON` and the default `POM68K_JIT_GATES=admitted`, an unadmitted
+JIT gate is held: `DISABLED` (ctest prints `Not Run (Disabled)`), out of the
+roster, the manifest, `smoke`, `jit-fast` and the `jitdev`/`jitfast`
+targets, and recorded in the absent roster with its labels — the union
+`STATUS.md` reports is the same in every mode. `-DPOM68K_JIT_GATES=all`
+registers the whole list for the stage in progress; no tier is recorded from
+it. The admitted list is validated on every configure, `POM68K_JIT=OFF`
+included: a row that names no gate of the list, a duplicate or a malformed
+row is a configure error. The hold governs registration only — an
+unadmitted gate's binary is still a target of `all`.
+
 `jitdev` builds only the binaries selected by the smoke working loop; its
 registrations re-run those binaries under several environments.
 
@@ -2848,16 +2947,16 @@ assets instead of skipping. The generated manifest and `STATUS.md` are the
 only maintained rosters.
 
 Labels are **derived from the test name** in one final policy module
-(`cmake/Pom68kGatePolicy.cmake:59-115`): `^wasm_` → `wasm` and nothing
+(`cmake/Pom68kGatePolicy.cmake:71-127`): `^wasm_` → `wasm` and nothing
 else (the WebAssembly pin replays); name ends in `etalon` → `etalon` (+
 `etalon-core` if it is in the fifteen-name `POM68K_ETALON_CORE` list, whose
 membership is a configure-time `FATAL_ERROR` if a name stops resolving);
 the three `gui_*smoke_test` gates → `gui`; anything else → `unit`; `^jit_` → `jit`; a
 substring match on the 68040 machine names → `m040`, and on the 68030
-ones → `m030` (`:79-93`,
+ones → `m030` (`:91-105`,
 since 2026-08-18). A gate added tomorrow is classified the moment it
 exists. **The loop MERGES with explicit labels since 2026-08-12**
-(`:101-114` — `get_test_property` + append + de-dup): an inline
+(`:113-126` — `get_test_property` + append + de-dup): an inline
 `LABELS` at `add_test` time survives; it used to be silently overwritten,
 which is how `quadra_event_scheduler_test` lost `m040` for two weeks.
 

@@ -17,7 +17,7 @@ cmake/Pom68kCpuGates.cmake                  123
 cmake/Pom68kDaynaGates.cmake             36
 cmake/Pom68kDevTools.cmake               161
 cmake/Pom68kFloppyGates.cmake            19
-cmake/Pom68kGatePolicy.cmake             437
+cmake/Pom68kGatePolicy.cmake             451
 cmake/Pom68kInterpGates.cmake             68
 cmake/Pom68kJitFuzzGates.cmake           280
 cmake/Pom68kJitGates.cmake               698

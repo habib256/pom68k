@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+# POM68K — Macintosh 68k emulator
+# VERHILLE Arnaud — Copyright (C) 2026 — GPLv3 (see LICENSE)
+"""Hold tools/run_tier.py's reading of ctest logs: what a resumed run keeps,
+what it runs again, and what two runs are said to disagree on."""
+import importlib.util
+from pathlib import Path
+import sys
+import unittest
+
+sys.dont_write_bytecode = True
+TOOLS = Path(__file__).resolve().parents[1] / "tools"
+sys.path.insert(0, str(TOOLS))
+SPEC = importlib.util.spec_from_file_location("run_tier", TOOLS / "run_tier.py")
+tier = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(tier)
+
+HEADER = "Start testing: Dec 03 20:42 +04\n" + "-" * 58 + "\n"
+
+
+def block(i, n, name, output="ok", passed=True, ended=True):
+    text = (f"{i}/{n} Testing: {name}\n{i}/{n} Test: {name}\n"
+            f"Command: \"/b/{name}\"\nDirectory: /b\n"
+            f"\"{name}\" start time: Dec 03 20:42 +04\nOutput:\n"
+            + "-" * 58 + f"\n{output}\n<end of output>\n")
+    if ended:
+        text += (f"Test time =   1.00 sec\n" + "-" * 58 + "\n"
+                 f"Test {'Passed' if passed else 'Failed'}.\n"
+                 f"\"{name}\" end time: Dec 03 20:42 +04\n"
+                 f"\"{name}\" time elapsed: 00:00:01\n" + "-" * 58 + "\n\n")
+    return text
+
+
+CONSOLE = """Test project /b
+        Start 113: a_etalon
+        Start 446: b_etalon
+  1/4 Test #113: a_etalon .........................   Passed  329.99 sec
+        Start   7: c_test
+  2/4 Test #446: b_etalon .........................***Failed   12.50 sec
+        Start   9: d_etalon
+  3/4 Test   #7: c_test ...........................***Timeout 600.01 sec
+"""
+
+
+class ConsoleTest(unittest.TestCase):
+    def test_verdicts_and_times(self):
+        r = tier.console_results(CONSOLE)
+        self.assertEqual(r["a_etalon"], ("Passed", 329.99))
+        self.assertEqual(r["b_etalon"], ("Failed", 12.5))
+        self.assertEqual(r["c_test"], ("Timeout", 600.01))
+        self.assertNotIn("d_etalon", r)
+
+    def test_a_started_gate_without_a_verdict_is_running(self):
+        self.assertEqual(tier.console_running(CONSOLE), ["d_etalon"])
+
+
+class MergeTest(unittest.TestCase):
+    def test_an_unfinished_block_is_not_a_result(self):
+        log = HEADER + block(1, 3, "a") + block(2, 3, "b", ended=False)
+        _, blocks = tier.complete_blocks(log)
+        self.assertEqual([n for n, _ in blocks], ["a"])
+        self.assertEqual(tier.remaining(["a", "b", "c"], log), ["b", "c"])
+
+    def test_segments_merge_into_one_census(self):
+        first = HEADER + block(1, 3, "a") + block(2, 3, "b", ended=False)
+        second = ("Start testing: Dec 03 23:00 +04\n" + "-" * 58 + "\n"
+                  + block(1, 2, "b", output="SKIP: no ROM")
+                  + block(2, 2, "c", passed=False)
+                  + "End testing: Dec 03 23:10 +04\n")
+        merged = tier.merge_logs([first, second])
+        rows = {n: s for n, s, _ in tier.census(merged)}
+        self.assertEqual(rows, {"a": "executed", "b": "skipped",
+                                "c": "failed"})
+        # The run is dated by its FIRST segment, as status_md.py reads it.
+        self.assertTrue(merged.startswith("Start testing: Dec 03 20:42"))
+        self.assertEqual(merged.count("Start testing:"), 1)
+        self.assertEqual(tier.remaining(["a", "b", "c"], merged), [])
+
+    def test_an_empty_salvage_keeps_nothing(self):
+        self.assertEqual(tier.merge_logs(["", ""]), "")
+        self.assertEqual(tier.remaining(["a"], ""), ["a"])
+
+    def test_resume_selects_exact_names(self):
+        import re
+        rx = re.compile(tier.exact_regex(["q605_boot_etalon", "lc3_test"]))
+        self.assertTrue(rx.search("q605_boot_etalon"))
+        self.assertFalse(rx.search("jit_q605_boot_etalon"))
+        self.assertFalse(rx.search("lc3_test_extra"))
+
+
+class DiffTest(unittest.TestCase):
+    def test_verdict_change_membership_and_drift(self):
+        a = {"same": ("executed", 100.0), "flaky": ("executed", 50.0),
+             "slow": ("executed", 100.0), "noise": ("executed", 2.0),
+             "gone": ("executed", 1.0)}
+        b = {"same": ("executed", 104.0), "flaky": ("failed", 50.0),
+             "slow": ("executed", 180.0), "noise": ("executed", 5.0),
+             "new": ("skipped", None)}
+        changes, only_a, only_b, drift = tier.diff_runs(a, b)
+        self.assertEqual(changes, [("flaky", "executed", "failed")])
+        self.assertEqual((only_a, only_b), (["gone"], ["new"]))
+        # 2 s -> 5 s is a ratio, not a drift: under the absolute floor.
+        self.assertEqual(drift, [("slow", 100.0, 180.0)])
+
+
+class IdentityTest(unittest.TestCase):
+    def test_env_pairs(self):
+        env = tier.parse_env(["POM68K_CPU_ENGINE=jit", "B=a=b", "A="])
+        self.assertEqual(env, {"POM68K_CPU_ENGINE": "jit", "B": "a=b",
+                               "A": ""})
+        self.assertEqual(tier.env_tag(env), "A= B=a=b POM68K_CPU_ENGINE=jit")
+        self.assertEqual(tier.env_tag({}), "")
+        for bad in ("NOVALUE", "=x", "1A=x", "A B=x"):
+            with self.assertRaises(SystemExit):
+                tier.parse_env([bad])
+
+    def test_tree_tag_tells_two_dirty_trees_apart(self):
+        self.assertEqual(tier.tree_tag({"head": "abc", "tree": "f00"}),
+                         "abc+f00")
+        self.assertEqual(tier.tree_tag({"head": "abc", "tree": ""}), "abc")
+        # A run recorded before the fingerprint existed keeps its old tag.
+        self.assertEqual(tier.tree_tag({"head": "abc", "dirty": True}),
+                         "abc +dirty")
+
+
+class CostTest(unittest.TestCase):
+    COST = "a_etalon 42 100.0\nb_etalon 3 10.0\nnever 0 0\n---\nc_test\n"
+
+    def test_cost_file(self):
+        self.assertEqual(tier.parse_cost(self.COST),
+                         {"a_etalon": 100.0, "b_etalon": 10.0})
+
+    def test_a_serial_run_does_not_erase_the_means(self):
+        before = "q605 103 8.62564\nplus 10 2.0\nnew 0 0\n---\nfailed\n"
+        # What ctest -j1 wrote after q605 ran 55.61 s and `new` 4 s.
+        after = "q605 104 0.534712\nplus 10 2.0\nnew 1 4\n---\nfailed\n"
+        fixed = tier.repair_serial_cost(before, after)
+        cost = tier.parse_cost(fixed)
+        self.assertAlmostEqual(cost["q605"], (8.62564 * 103 + 55.61) / 104,
+                               places=2)
+        self.assertEqual((cost["plus"], cost["new"]), (2.0, 4.0))
+        self.assertTrue(fixed.endswith("---\nfailed\n"))
+        # A parallel run, which averaged correctly, is left alone.
+        self.assertEqual(tier.repair_serial_cost(before, before), before)
+
+    def test_slow_is_a_ratio_and_an_absolute_floor(self):
+        cost = tier.parse_cost(self.COST)
+        results = {"a_etalon": ("Passed", 350.0),    # x3.5: slow
+                   "b_etalon": ("Passed", 35.0),     # x3.5 but +25 s: noise
+                   "new_gate": ("Passed", 900.0)}    # no record: no claim
+        self.assertEqual(tier.slow_gates(results, cost),
+                         [("a_etalon", 350.0, 100.0)])
+        # A red gate is reported red, not slow.
+        results["a_etalon"] = ("Timeout", 350.0)
+        self.assertEqual(tier.slow_gates(results, cost), [])
+
+    def test_median_ratio_counts_only_gates_executed_in_both(self):
+        a = {"x": ("executed", 100.0), "y": ("executed", 50.0),
+             "z": ("executed", 10.0), "tiny": ("executed", 1.0),
+             "red": ("failed", 10.0)}
+        b = {"x": ("executed", 50.0), "y": ("executed", 10.0),
+             "z": ("executed", 10.0), "tiny": ("executed", 9.0),
+             "red": ("executed", 1.0)}
+        self.assertEqual(tier.time_ratio(a, b), (0.5, 3))
+        self.assertEqual(tier.time_ratio(a, {}), (None, 0))
+
+
+class HostTest(unittest.TestCase):
+    def test_a_quiet_host_warns_of_nothing(self):
+        self.assertEqual(tier.host_warnings(
+            {"threads": 10, "load1": 2.4, "mem_free_pct": 90,
+             "disk_free_gib": 137.0, "backup_running": False, "busy": []}),
+            [])
+        self.assertEqual(tier.host_warnings({}), [])
+
+    def test_the_busy_bar_is_the_bench_harness_bar(self):
+        # tests/BenchHarness.h: 1-min load over threads / 4, 1.0 under 5.
+        self.assertTrue(tier.host_warnings({"threads": 10, "load1": 2.6}))
+        self.assertFalse(tier.host_warnings({"threads": 4, "load1": 0.9}))
+        self.assertTrue(tier.host_warnings({"threads": 4, "load1": 1.1}))
+
+    def test_each_cause_is_named(self):
+        w = tier.host_warnings({"threads": 10, "load1": 0.5,
+                                "backup_running": True,
+                                "busy": [("mds_stores", 120.0)],
+                                "mem_free_pct": 10, "disk_free_gib": 3.0})
+        self.assertEqual(len(w), 4)
+        self.assertIn("mds_stores", w[1])
+
+
+def run(name, table, **over):
+    r = {"name": name, "state": "finished", "head": "abc", "tree": "",
+         "label": ("m040", None), "env": {}, "roster": sorted(table),
+         "table": table, "busy": False}
+    r.update(over)
+    return r
+
+
+class StabilityTest(unittest.TestCase):
+    GREEN = {"a": ("executed", 100.0), "b": ("executed", 50.0)}
+
+    def verdict(self, *runs):
+        ok, lines = tier.stability(list(runs))
+        return ok, "\n".join(lines)
+
+    def test_two_identical_green_runs_are_stable(self):
+        ok, text = self.verdict(run("r1", self.GREEN), run("r2", self.GREEN))
+        self.assertTrue(ok, text)
+        self.assertNotIn("NO ", text)
+
+    def test_one_run_is_not_a_verdict(self):
+        self.assertFalse(self.verdict(run("r1", self.GREEN))[0])
+
+    def test_a_time_drift_is_named_and_does_not_refuse(self):
+        slow = {"a": ("executed", 300.0), "b": ("executed", 50.0)}
+        ok, text = self.verdict(run("r1", self.GREEN), run("r2", slow))
+        self.assertTrue(ok, text)
+        self.assertIn("TIME a: 100.0 s -> 300.0 s", text)
+
+    def test_what_refuses(self):
+        g = self.GREEN
+        cases = {
+            "verdict moved": run("r2", {"a": ("failed", 1.0), "b": g["b"]}),
+            "same red twice is still red": None,
+            "soft-skip": run("r2", {"a": ("skipped", None), "b": g["b"]}),
+            "never ran": run("r2", {"a": g["a"]}, roster=["a", "b"]),
+            "unfinished": run("r2", g, state="stopped"),
+            "other commit": run("r2", g, head="def"),
+            "other dirty tree": run("r2", g, tree="f00"),
+            "other label": run("r2", g, label=("m030", None)),
+            "other engine": run("r2", g, env={"POM68K_CPU_ENGINE": "jit"}),
+        }
+        for what, second in cases.items():
+            first = run("r1", g)
+            if second is None:
+                red = {"a": ("failed", 1.0), "b": g["b"]}
+                first, second = run("r1", red), run("r2", red)
+            ok, text = self.verdict(first, second)
+            self.assertFalse(ok, what)
+            self.assertIn("NO ", text, what)
+
+    def test_a_busy_host_marks_the_times_not_the_verdict(self):
+        ok, text = self.verdict(run("r1", self.GREEN, busy=True),
+                                run("r2", self.GREEN))
+        self.assertTrue(ok)
+        self.assertIn("HOST BUSY", text)
+
+
+if __name__ == "__main__":
+    unittest.main()
