@@ -882,7 +882,7 @@ Host obligations when the model is armed:
 ## 8. Save-state contract
 
 **On `main` since 2026-12-03 this section is the fork's history** (frozen
-on `main_old`). The CPU payload is Dirk Hoffmann's `Moira::serialize()`
+on `0139930a`). The CPU payload is Dirk Hoffmann's `Moira::serialize()`
 (`MoiraSerialize_cpp.h`): his version, the CPU/disassembler/coprocessor
 models, the core's state, both caches, both MMUs with their ATCs (restored,
 no longer flushed) and the FPU. `src/MoiraCompat.h` `pomVisitState` feeds

@@ -6,7 +6,7 @@ rewrote Moira from 2026-11-02 on his `FPU` branch (own MMU030/MMU040, an MIT
 FPU on `MFloat80`, a 020/030 cache, runners against UAE, MAME, Musashi and
 SingleStepTests), since merged into his `master`. This note sorts every row
 of the fork's inventory (`extern/moira/POM68K_VENDOR.md` § *Fork inventory*,
-the NeoST fork frozen on `main_old`) against his code, so the size and shape
+the NeoST fork frozen on `0139930a`) against his code, so the size and shape
 of the POM68K layer is known.
 
 **Sorted against** Dirk's `FPU` @ `70e7aff7` (2026-11-22); **re-read on

@@ -34,10 +34,13 @@ trouvé sur un Mac qui est un comportement du processeur va dans son cœur ;
 seul ce qui est propre au Macintosh reste dans la couche de POM68K
 (`src/MoiraCompat.h`, les wrappers CPU).
 
-**Deux branches.** `main_old` (`0139930a`, poussée) fige l'ancien POM68K :
+**Une branche, un commit de référence.** `0139930a` fige l'ancien POM68K :
 le fork NeoST de Moira et le JIT actif, tels qu'avant la bascule
-(`1689ebe7`). Elle ne reçoit plus de travail ; elle sert de référence pour
-comparer un comportement et de source pour reconstruire le JIT. `main` est
+(`1689ebe7`). C'est un ancêtre de `main`, et son code est celui de la
+release source `moira-pom68k-20261122-228e63a5` (trois commits de
+documentation et d'outils plus tard) ; la branche `main_old` qui le nommait
+a été supprimée le 2026-12-03. Il sert de référence pour comparer un
+comportement et de source pour reconstruire le JIT. `main` est
 la nouvelle référence : la Moira de Dirk (`master`, commit dans
 `extern/moira/patches/BASE`, branche FPU fusionnée) plus la file de
 correctifs (`extern/moira/POM68K_VENDOR.md` § Inventory of local patches),
@@ -51,7 +54,7 @@ ses gates enregistrés absents dans `cmake/pom68k_jit_gates.tsv`. Bascule et
    sens du critère de sortie écrit en tête de la phase (règles de
    `CLAUDE.md` § Validating the interpreter). En cours.
 2. **§ Phase 2 — Reconstruire le JIT** sur ce cœur, petit à petit à partir
-   du code de `main_old` : fonctionnel d'abord, rapide ensuite, chaque étape
+   du code de `0139930a` : fonctionnel d'abord, rapide ensuite, chaque étape
    admise par ses propres gates (`src/jit/POM68K_JIT.md`).
 
 Tout le reste (jalons produit, vitesse hors CPU, NeoST, dépôt) est après les
@@ -370,7 +373,7 @@ Chaque ligne d'une liste se corrige (correctif de la file), se tranche
 
 - [ ] **Décider du modèle de cache 68040 au-dessus du cœur**
   (`cache040_test`), avant le JIT : le cœur de Dirk n'émule pas les caches
-  68040 ; le modèle du fork (`main_old`, `docs/CACHE_040.md`) et ses lignes
+  68040 ; le modèle du fork (`0139930a`, `docs/CACHE_040.md`) et ses lignes
   de `› Justesse 68040` en dépendent.
 - [ ] **Réécrire `mmu040_atc_test` sur son MMU040.**
 - [ ] **CALLM/RTM** (`callm_rtm_test`, `moira_interp_callm_rtm_test`) :
@@ -865,7 +868,7 @@ nouveau profil dira si le cœur de Dirk a un équivalent.
 
 ## Phase 2 — Reconstruire le JIT
 
-Ouvre quand la phase 1 est sortie. Le code vient de `main_old`, famille par
+Ouvre quand la phase 1 est sortie. Le code vient de `0139930a`, famille par
 famille ; chaque étape est admise par ses propres gates, réenregistrés
 depuis `cmake/pom68k_jit_gates.tsv`. Règles d'admission
 (`src/jit/POM68K_JIT.md`, `CLAUDE.md` § JIT policy) : l'interpréteur est
@@ -885,12 +888,12 @@ de Dirk).
 
 ### Fonctionnel d'abord — étapes
 
-- [ ] **1. La couture sur le cœur de Dirk.** Ce que le JIT de `main_old`
+- [ ] **1. La couture sur le cœur de Dirk.** Ce que le JIT de `0139930a`
   demandait au cœur : `PomJitLayout`, `pomJitSync`, fenêtres de fetch et de
   données, ATC 040. Hook par hook, décider ce qui peut entrer chez Dirk
   (boucle amont de la phase 1) et ce qui reste dans la couche de POM68K.
 - [ ] **2. Les fenêtres de l'interpréteur.** La fenêtre de fetch du 68000
-  (`pomJitFetch000` sur `main_old`, gate `jit_lockstep_68000_test`) que la
+  (`pomJitFetch000` sur `0139930a`, gate `jit_lockstep_68000_test`) que la
   politique garde (`POM68K_JIT.md` § 2.2), puis la fenêtre de fetch des
   030/040 et la fenêtre de données du 68030 ; re-mesurer alors la fenêtre
   de données 040, laissée éteinte sur le fork après une mesure sur l'ancien
@@ -913,7 +916,7 @@ de Dirk).
 
 ### JIT justesse et parité des hôtes
 
-Écrites sur `main_old` ; chacune se requalifie quand son étape revient.
+Écrites sur `0139930a` ; chacune se requalifie quand son étape revient.
 
 - [ ] **GLUE et Pb030 après le retrait du vidage CACR : les restes.**
   `se30_boot_etalon` perdait 5 % (blocs périmés gardés à travers 826
@@ -926,7 +929,7 @@ de Dirk).
   écrire U/M) sans rompre l'identité avec l'interpréteur.
 - [ ] **Tenir une table de parité datée au-delà de `canEmit`.**
   `jit_backend_parity_test` ne balaie que l'encodage. Écarts connus sur
-  `main_old` : côté a64 seul, `POM68K_JIT_REG_CACHE`, `_A64_PACING`,
+  `0139930a` : côté a64 seul, `POM68K_JIT_REG_CACHE`, `_A64_PACING`,
   `_WATCH_OPCODE`, `_040_LATE_POLL` et `jit_store_guard_a64_test` ; côté
   x64 seul, le lockstep CCR compact ; dans `caps()`, `profitScore68030` (64
   contre 0) et `maxAccessThunk030` (2 contre 1).
@@ -959,14 +962,14 @@ de Dirk).
 Aucune ligne n'est une lacune de conformité ; chacune n'ouvre qu'avec un
 profil temporel reproductible sur le JIT reconstruit et se mesure en ABBA
 intra-binaire, empreintes identiques. Ordre de rendement attendu d'après
-les profils de `main_old` (`CHANGELOG` 2026-11-07 (quatorzième), profils du
+les profils de `0139930a` (`CHANGELOG` 2026-11-07 (quatorzième), profils du
 2026-11-11, (sixth) du 2026-11-12).
 
 - [ ] **Re-référencer les tables de performance des deux hôtes** sur
   l'arbre reconstruit : les empreintes de `POM68K_JIT.md` (M4 du
   2026-08-23, x86-64 du 2026-08-10) n'étaient déjà plus reproductibles.
 - [ ] **Le runtime du moteur** (21 % sur le LC II, 14 % sur le Q605 dans
-  les profils de `main_old`) : chaînage direct de blocs ; les sorties « cpu
+  les profils de `0139930a`) : chaînage direct de blocs ; les sorties « cpu
   flags » et « not compilable » sont les deux autres fuites.
 - [ ] **Le code généré lui-même** (22 à 52 % selon le profil) : profil par
   bloc d'abord. Restaient non mesurés : écritures de `pc`/`pc0` devant
@@ -983,7 +986,7 @@ les profils de `main_old` (`CHANGELOG` 2026-11-07 (quatorzième), profils du
   implémentée sur x64. Portage x64 ou décision dans l'IR ; sinon retirer
   `POM68K_JIT_040_LATE_POLL`.
 - [ ] **Amener le JIT du mode D-cache 040 dans le budget produit.**
-  46,63 s cache actif contre 11,03 s sans sur `main_old`. Dépend de
+  46,63 s cache actif contre 11,03 s sans sur `0139930a`. Dépend de
   § Phase 1 › Temps (double comptage) et › Justesse 68040.
 - [ ] **Ne pas rouvrir l'écart d'admission 68030 sans profil temporel
   neuf.** Seau non supporté plafonné à 1,24 % contre un plancher de 10 ‰ ;
@@ -1000,7 +1003,7 @@ les profils de `main_old` (`CHANGELOG` 2026-11-07 (quatorzième), profils du
   Vraies collisions de masque de code (`CHANGELOG` 2026-08-21) ;
   spécialisation seulement après profil et preuves identiques.
 
-Déjà mesurés et refusés sur `main_old`, à ne rouvrir que sur un profil qui
+Déjà mesurés et refusés sur `0139930a`, à ne rouvrir que sur un profil qui
 les redemande : fenêtre gardée armée sur les pas à drapeau, fenêtre
 plafonnée à la longueur du bloc, `pomJitFetch` forcé en ligne,
 `POM68K_JIT_ARM_BACKOFF` (bruit en ABBA), taille du cache de dispatch
@@ -1011,10 +1014,10 @@ plafonnée à la longueur du bloc, `pomJitFetch` forcé en ligne,
 ## Vitesse — côté hôte POM68K, hors CPU
 
 Indépendant du moteur CPU ; à re-profiler sur l'interpréteur de Dirk, les
-parts relevées sur `main_old` (`CHANGELOG` 2026-11-07 (quatorzième),
+parts relevées sur `0139930a` (`CHANGELOG` 2026-11-07 (quatorzième),
 profils du 2026-11-11) ne valent plus.
 
-- [ ] **L'interpréteur 68HC05 (Cuda/Egret, 5 à 17 % sur `main_old`)** :
+- [ ] **L'interpréteur 68HC05 (Cuda/Egret, 5 à 17 % sur `0139930a`)** :
   code hôte pur, sans effet sur la trace — table de dispatch, `read8`
   inliné.
 - [ ] **Ne réveiller à chaque instruction du MCU que ce que le MCU voit —
@@ -1033,7 +1036,7 @@ profils du 2026-11-11) ne valent plus.
 - [ ] **L'audit d'échéance des Centris**, après le PIC1654S de § Phase 1 ›
   Temps.
 - [ ] **`Cpu030::catchUp` et `Cpu040::catchUp` hors ligne** : petit, 0,5 %
-  du profil du LC II sur `main_old`, sous le plancher de mesure.
+  du profil du LC II sur `0139930a`, sous le plancher de mesure.
 
 ---
 
@@ -1237,7 +1240,7 @@ arrive, la tâche remonte dans la section de son jalon.
 
 ## NeoST — la copie du fork et ce qu'on lui doit
 
-Hors du chemin principal : NeoST garde le fork de Moira dont `main_old` est
+Hors du chemin principal : NeoST garde le fork de Moira dont `0139930a` est
 la dernière forme POM68K. Ce que NeoST doit faire chez lui (périmètre
 TT/Falcon/accélérateurs, `g_cur` et le modèle CPU figé à `M68000`,
 save-state versionné pour un `Registers` élargi, C++20, entitlement JIT du
@@ -1293,7 +1296,7 @@ La question du 68010 interrompu avec une pile impaire vaut aussi pour
 NeoST : elle est en § Phase 1 › Socle.
 
 *Obsolètes avec la bascule sur le cœur de Dirk* (le fork n'est plus sur
-`main`, il reste sur `main_old`) :
+`main`, il reste à `0139930a`) :
 - « Unifier les chemins de fetch du 68000 » (`read<>`, `prefetch`,
   `fullPrefetch`, `pomJitFetch000`) : `pomJitFetch000` n'existe plus dans
   `extern/moira/Moira` ; la fenêtre de fetch 68000 revient en § Phase 2,

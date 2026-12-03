@@ -340,7 +340,7 @@ int main() {
     // (`PomIcache`, `pomJitData030*`) were printed here; neither exists on
     // Dirk Hoffmann's core, which runs its own instruction cache, and the JIT
     // is compiled out. The JIT rebuild (TODO § Phase 2) takes them back from
-    // `main_old` together with the 030 half of the fingerprint.
+    // `0139930a` together with the 030 half of the fingerprint.
 
     if (periphStatsOn) {
         const Cpu030::PeriphStats& st = cpu.periphStats();

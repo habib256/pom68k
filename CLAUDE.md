@@ -191,9 +191,10 @@ conflict, preserve the reproducer and record the ruling in `CHANGELOG.md`.
 that composition, and `extern/moira/patches/queue.tsv` tracks each patch's
 evidence and pull request. The Macintosh layer lives above it, in
 `src/MoiraCompat.h` and the CPU wrappers. Before any patch, fetch his
-`master`, read his new commits and drop a patch he covers. Branch `main_old` (`0139930a`) freezes
+`master`, read his new commits and drop a patch he covers. Commit `0139930a` (an ancestor of `main`; its code is the source release
+`moira-pom68k-20261122-228e63a5`; branch `main_old`, deleted 2026-12-03) freezes
 the previous POM68K (the NeoST fork, JIT on): a reference to compare against
-and the source for rebuilding the JIT, never a branch to develop on. `main`
+and the source for rebuilding the JIT, never a base to develop on. `main`
 proves the interpreter first, then rebuilds the JIT on it piece by piece
 (`TODO.md` § Objectif principal). `extern/moira/POM68K_VENDOR.md` holds the
 queue's inventory and the fork's history; `docs/MOIRA_CONVERGENCE.md` sorts
@@ -235,7 +236,7 @@ automatic policy; never infer one from the other (each backend's `caps()` is
 the source of truth). Opcode coverage alone never makes a native backend the
 default: conformance, whole-tier stability and same-process performance are
 independent admissions. The fork's architectural 68040 I/D-cache model
-(`main_old`, `docs/CACHE_040.md`) is not on `main`: Dirk's core does not
+(`0139930a`, `docs/CACHE_040.md`) is not on `main`: Dirk's core does not
 emulate the 68040 caches, and a model above it is an open decision
 (`TODO.md`).
 

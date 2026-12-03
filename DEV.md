@@ -2696,7 +2696,7 @@ current:
   core (68040 cache model, 020/030 i-cache timing overlay, 68040 walk
   selector, exception trace). Dirk Hoffmann's Moira, the base since
   2026-11-24, has none of these mechanisms, so the knobs were inert and
-  were removed on 2026-11-25; `main_old` keeps them.
+  were removed on 2026-11-25; `0139930a` keeps them.
 
 ### How this list stays true
 
