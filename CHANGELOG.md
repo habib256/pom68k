@@ -16,7 +16,7 @@ first, an unqualified entry normally being that day's first and so its last
 line here. (Before 2026-07-28 a day's several entries are all unqualified:
 ordered, but unlabelled — the qualifier convention starts with the JIT work.)
 A `> **Superseded:**` blockquote under a heading points at the entry that
-overturned it (`grep -n '^> \*\*Superseded' CHANGELOG.md`, 16 of them).
+overturned it (`grep -n '^> \*\*Superseded' CHANGELOG.md`, 17 of them).
 
 **Adding an entry:** **prepend** the section — the nine 2026-08-10/08-12
 entries were *appended* at the bottom instead and sat there below the
@@ -40,6 +40,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ### Retractions, reversals and corrections
 
+- **"A state saved with another FPU option is now refused with both configurations named" (2026-12-03) — reversed the same day by the owner: it loads into the session's configuration, as before v42; only another CPU model is refused** → [Another FPU option loads again](#2026-12-03-fpu-option-states)
 - **"a refill served from the latch with the cache disabled under-counts the no-cache column" (2026-11-24, `TODO.md`) and "trace as after a TRAP" for a 6888x mid-instruction exception (2026-11-26 (ninth))** — the first is documented behaviour (MC68030UM 11.6, MC68020UM 1.6); the second is one of two readings, left [F] → [Seven PR branches](#2026-11-27-dirk-pr-branches)
 - **"the 68020/68030 already went through readInstr()" and the MOVE EA,CCR / TRAPV rows as evidence of a charged refill (2026-11-26 (seventh)); "A signaling NaN raises SNAN only (6.1.2)" (2026-11-26)** — the first is false without an emulated cache and the rows show no extra prefetch; the second is contested by MC68881UM 4.5.4.2 → [Queue triage](#2026-11-26-queue-triage)
 - **"[F] … what a bare RTE then meets is unknown" for a 68882 handler without FSAVE, and "a pending trap is taken before FMOVEM and FMOVE FPcr dispatch, against MC68881UM § 6.4.2.2" (2026-11-25 (fourth)) — the first is documented (§ 7.5.4.2, Figure 7-34: taken again), the second is a self-contradiction of the manual, left [F]** → [Patch 16 after review](#2026-11-26-fmove9-review)
@@ -629,6 +630,8 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-03 (sixth) — A save state taken with another FPU option loads again, into the session's configuration; only another CPU model is refused](#2026-12-03-fpu-option-states)
+- [2026-12-03 (fifth) — The Portable and PowerBook 100 pins exchanged by the owner: the four red Portable/PB100 gates of the machine tier pass](#2026-12-03-portable-repin)
 - [2026-12-03 (fourth) — x86-64 leg on 51acb33a: the -Werror build is clean, asset-free and unit tiers green, the 13 SST gates agree with AArch64 vector for vector; sst68030_solo sits 13 vectors above its floor on both hosts](#2026-12-03-x64-leg)
 - [2026-12-03 (third) — /CDIS is modelled: Moira takes the pin (queue patch 18, format v43) and the GLUE boards drive it from VIA2 PB0, which no ROM writes](#2026-12-03-cdis-glue)
 - [2026-12-03 (second) — CIIN is each board's answer (negated everywhere), and the MMU mapping the ROMs build was measured at the Finder: no 68030 profile leaves I/O cachable](#2026-12-03-ciin-cimap)
@@ -1481,6 +1484,96 @@ Newest first.
 
 ---
 
+<a id="2026-12-03-fpu-option-states"></a>
+## 2026-12-03 (sixth) — A save state taken with another FPU option loads again, into the session's configuration; only another CPU model is refused
+
+**Decision (owner).** A state taken with another FPU option loads into the
+session's configuration, as it did before v42. This corrects § 3 of
+[the serialize() entry](#2026-12-03-moira-serialize), which had made such a
+load a refusal.
+
+**What "FPU option" covers.** The options that change the CPU's FPU on one
+machine profile: `POM68K_NOFPU` on the 68020/68030 boards (coprocessor none
+against 68881 or 68882, `Cpu020`, `Cpu030`, `Moira030Cpu`, `RbvCpu`,
+`IIfxCpu`, `Pb030Cpu`, `MscCpu`); the 68LC040's soft 68882 on or off
+(`POM68K_Q605_NOFPU`, `POM68K_CENTRIS_BAREFPU`, `POM68K_Q630_BAREFPU`,
+`POM68K_Q700_BAREFPU`); and, where the option selects the CPU itself,
+68040 against 68LC040 (`POM68K_CENTRIS_FPU`, `POM68K_Q630_LC040`,
+`POM68K_Q700_LC040`, through `Moira040Cpu::selectIdentity`). Before v42 the
+stream carried no model, so all of these loaded; so did any other model,
+which the machine-profile check of the header kept out in practice.
+
+**The rule** (`MoiraCompat::pomVisitState`, `src/MoiraCompat.h`). The
+soft-FPU flag in front of Dirk's stream is read and not applied. After his
+`serialize()` has loaded, the session's CPU, disassembler and coprocessor
+models and the FPU model are put back over the stream's in every case.
+Two models are the same CPU if they are equal or are the 68040 and the
+68LC040 (`pomSameCpu`); any other pair is refused with both configurations
+named, as are another Moira version, an out-of-range model and a truncated
+stream (read as zeros, a 68000 to his load). The transactional rollback
+still reloads into the saved configuration. No format change: `kVersion`
+stays 43, the flag byte stays in the stream.
+
+**What his model setters do to the loaded state.** [C] Moira `5011f37`
+`Moira.cpp`: `setCPModel()` only reconfigures the units and rebuilds the
+jump table; `setModel()`, for a model it changes, also empties the caches,
+masks the CACR and clears loop mode. Neither touches the FPU registers,
+`resetState`, `pendingTrap` or `unimp`. For the one CPU change a load
+accepts, 68040 against 68LC040, the rest is not state: his core does not
+emulate the 68040 caches, `readInstr` tracks the fetch latch below the
+68EC040 only, both models have the CACR mask `$80008000`, and loop mode is
+the 68010's. `moira_state_test` compares the whole stream after such a
+load. `configureUnits()` leaves the FPU model alone on a 68LC040 and on a
+coprocessor set to none, hence the explicit `fpu.setModel()` of the
+session's.
+
+**A session without FPU.** Its FPU is reset after the load (`FPU::reset()`:
+quiet NaNs, FPCR, FPSR and FPIAR zero, the NULL state, no pending trap, no
+unimplemented-instruction frame), the state of a session that never had
+one; the next FPU instruction takes the F-line exception. Before v42 the
+stream's FPU values stayed in such a session: never executed, but saved
+again with the next state, where a later session with an FPU would have
+met a stale pending trap. That is the one observable difference from the
+old behaviour. A session with an FPU keeps the stream's FPU registers,
+control registers, pending trap and frame.
+
+**Tests.** `moira_state_test`: the two refusal cases of the serialize()
+entry become acceptance checks, and new ones are added: 68030 with a
+68882 into a 68881 session (stream identical but for the coprocessor byte,
+FPU registers and pending trap kept); into a 68030 without FPU (integer
+state, PC and clock exact, FPU reset, F-line vector 11 on the FADD); back
+from no FPU into a 68882 session; soft 68882 into a bare 68LC040 (F-line)
+and back (the FADDs run); 68040 into a 68LC040 with the soft 68882 (stream
+identical but for the flag and models, the next FADD gives the 68040's FP1)
+and back; 68040 into a bare 68LC040. Still refused: another Moira version,
+an invalid model, a 68030 state in a 68020 session and in a 68LC040
+session, a truncated stream. `savestate_v8_test`: an LC II with and
+without its 68882 loads the other's state and runs on as the source.
+`savestate_040_test`: the Centris 650 as 68040, 68LC040 with the soft
+68882 and bare 68LC040, each state into each other session, whole
+machine, which keeps its CPU and runs on as the source.
+
+<a id="2026-12-03-portable-repin"></a>
+## 2026-12-03 (fifth) — The Portable and PowerBook 100 pins exchanged by the owner: the four red Portable/PB100 gates of the machine tier pass
+
+**Decision (owner).** `tools/pixel_pins.tsv`:
+`portable_boot_etalon@System_7.1_HD.dsk` is now `cc4a869f52d960ad`,
+`pb100_boot_etalon@System_7.1_HD.dsk` `f3c9095a373a7f28`, the two known
+screens exchanged. The cause is in
+[the rebase onto 5011f37](#2026-12-02-rebase-5011f37), which left the swap
+pending: Dirk's `aa884b1` brings 68000 `MOVEM.L <ea>,list` to [B] M68000UM
+(ninth edition) § 8.9 Table 8-10 (64 measured cases agree; the old count had
+4 clocks and one read too many in the 32 long cases), and the two machines'
+phase moved with it. The comment above the two rows still says "Previous
+pin: cc4a869f52d960ad", which is again the Portable's.
+
+**Gates (AArch64, M4).** `ctest -R 'portable|pb100' -j1`: 11/11 executed
+and passed (boot, agent boot and sleep for both profiles, the PMU, board,
+product and slicing gates), recorded in `STATUS.md`. These are the four
+gates red in the machine tier of 2026-12-02 and of c100248d.
+
+---
+
 <a id="2026-12-03-x64-leg"></a>
 ## 2026-12-03 (fourth) — x86-64 leg on 51acb33a: the -Werror build is clean, asset-free and unit tiers green, the 13 SST gates agree with AArch64 vector for vector; sst68030_solo sits 13 vectors above its floor on both hosts
 
@@ -1635,6 +1728,10 @@ bus termination per region stays a plan (`TODO.md`).
 
 <a id="2026-12-03-moira-serialize"></a>
 ## 2026-12-03 — Save states adopt Dirk's Moira::serialize() for the CPU; the ATCs now travel (format v42)
+
+> **Superseded in part:** § 3's refusal of a state taken with another FPU
+> option is reversed: it loads into the session's configuration
+> ([2026-12-03 (sixth)](#2026-12-03-fpu-option-states)).
 
 **Decision (owner).** The CPU payload of a save state is Dirk Hoffmann's
 `Moira::serialize()` (`1713d64`, `1805397`; `MoiraSerialize_cpp.h`), no

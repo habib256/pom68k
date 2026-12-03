@@ -66,18 +66,11 @@ corrige une régression de notre #58 (les lectures d'instruction de CAS,
 CAS2 et TAS traitées comme des cycles RMW par la MMU). Détail :
 `CHANGELOG.md` 2026-12-02. Dans l'ordre :
 
-1. **Réépingler le Portable et le PB100.** `aa884b1` aligne le 68000
-   `MOVEM.L <ea>,liste` sur MC68000UM Table 8-10 (12+8n, 3+2n lectures ;
-   l'ancien comportement faisait 4 cycles et une lecture de trop). Les
-   deux écrans connus échangent leur phase : permuter les deux lignes
-   `portable_boot_etalon` / `pb100_boot_etalon` de `tools/pixel_pins.tsv`
-   (refusé à l'agent le 2026-12-02, à faire par le propriétaire), puis
-   rejouer les gates Portable/PB100 et enregistrer le palier dans
-   `STATUS.md`.
-2. Le palier machines AArch64 sur `5011f37` + 17 : 317/321 verts
-   (316 exécutés), seuls les quatre pins ci-dessus en rouge ; journal
-   conservé hors dépôt. Reste : (a) sur x86-64, le palier machines
-   `m040|m030|etalon` et les 14 gates `asset-none` étiquetés `m030`/`m040`
+1. Le palier machines AArch64 sur `5011f37` + 17 : 317/321 verts
+   (316 exécutés), seuls les quatre gates Portable/PB100 en rouge, verts
+   depuis l'échange de leurs épingles (`CHANGELOG.md` 2026-12-03,
+   cinquième) ; journal conservé hors dépôt. Reste : (a) sur x86-64, le
+   palier machines `m040|m030|etalon` et les 14 gates `asset-none` étiquetés `m030`/`m040`
    (le build `-Werror`, `asset-none` et `unit|jit` hors ces étiquettes et
    les 13 gates SST sont verts sur `51acb33a`, `CHANGELOG.md` 2026-12-03,
    quatrième) ; relever les quatre lignes de
@@ -95,22 +88,22 @@ CAS2 et TAS traitées comme des cycles RMW par la MMU). Détail :
    (`Disk605.moof`, `Oids v1.4.moof`, `System 6.0.8 - System Startup.img`,
    une image HFS 1,44 Mo) ; les copier dans `disks35/` de cet hôte pour
    qu'ils s'y exécutent.
-3. **Proposer le correctif 17 en amont** : branche locale
+2. **Proposer le correctif 17 en amont** : branche locale
    `68030-rmw-instruction-fetch` dans `moira-pr` (correctif + sous-cas
    `MmuExecTests`, `ctest -LE dasm` 25/25), brouillon
    `extern/moira/pr-drafts/68030-rmw-instruction-fetch.md` ; à pousser sur
    le fork et poster après lecture du texte exact par le propriétaire.
-4. La façade Musashi de Dirk (`MOIRA_VIRTUAL_API=false`) ne définit pas le
+3. La façade Musashi de Dirk (`MOIRA_VIRTUAL_API=false`) ne définit pas le
    délégué du correctif 5 : ses cibles `callbacksmoira` et `sim` ne lient
    plus avec la file. À régler si le correctif 5 part en PR.
-5. [F] Position de la lecture supplémentaire de `MOVEM.L <ea>,liste` sur
+4. [F] Position de la lecture supplémentaire de `MOVEM.L <ea>,liste` sur
    68000 : le cœur la fait à l'adresse de l'opérande avant les registres,
    SingleStepTests et MAME après le dernier ; le manuel ne fixe que le
    nombre. À trancher par une capture de bus sur 68000.
-6. **Verdict de stabilité** du cœur de Dirk ; s'il est stable, faire
+5. **Verdict de stabilité** du cœur de Dirk ; s'il est stable, faire
    approuver par le propriétaire `scratchpad/2026-11-25/JIT_PLAN.md`
    (questions Q1-Q8) avant tout code JIT (§ Phase 2).
-7. En parallèle, sans bloquer : le seul point encore ouvert de la note de
+6. En parallèle, sans bloquer : le seul point encore ouvert de la note de
    passation `scratchpad/2026-11-25/HANDOVER.md` est la limite FCL [F]
    (§ Phase 1 › Boucle amont, « Mesurer sur un vrai 68030 ») ; les autres
    sont faits (adresse de faute 68040 : correctif 11, PR #53 ; FMOVE vers la
@@ -1242,7 +1235,8 @@ Le juge commun du 68000 est `sst68000` (ordre et date de chaque cycle bus).
   (fourteenth), (fifteenth), (seventh)). Reste à comprendre pourquoi le
   Finder laisse la montre sur les deux machines (`InitCursor` puis
   `SetCursor` depuis `$7ABEFA`) — *à requalifier sur le cœur de Dirk* (le
-  pointeur du Portable a été ré-épinglé le 2026-11-24). À ne pas reprendre :
+  pointeur du Portable a été ré-épinglé le 2026-11-24, et les épingles des
+  deux machines échangées le 2026-12-03 après `aa884b1`). À ne pas reprendre :
   `71b92cc` (retard d'échantillonnage IPL, non tranché côté NeoST).
 La question du 68010 interrompu avec une pile impaire vaut aussi pour
 NeoST : elle est en § Phase 1 › Socle.

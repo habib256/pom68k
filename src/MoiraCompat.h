@@ -242,22 +242,23 @@ public:
             return *this;
         }
     };
+
+    // The session's configuration is the authority over a load. A state
+    // taken with another FPU option loads into the session's FPU option: the
+    // LC040's soft 68882 on or off, another coprocessor model (none, 68881,
+    // 68882) and, on the profiles whose FPU option selects the CPU itself
+    // (Moira040Cpu::selectIdentity: POM68K_CENTRIS_FPU, POM68K_Q630_LC040,
+    // POM68K_Q700_LC040), the 68040 against the 68LC040. That was the rule
+    // before v42, whose stream carried no model at all. Another CPU model
+    // is refused.
     template <class Ar> void pomVisitState(Ar& ar) {
         // The LC040's soft 68882 is POM68K configuration his stream does not
-        // see. A load restores the configuration the session built, never
-        // another one: a mismatch is refused before anything is mutated.
+        // see: written in front of it, read back and not applied.
         bool softFpu = lc040SoftFpu;
         ar(softFpu);
-        if constexpr (Ar::loading) {
-            if (softFpu != lc040SoftFpu) {
-                pomRefuseState(ar, "the state's CPU is " +
-                    pomConfigName(cpuModel, cpModel, softFpu) + ", this session's is " +
-                    pomConfigName(cpuModel, cpModel, lc040SoftFpu));
-                return;
-            }
-        }
         const auto cpu0 = cpuModel, dasm0 = dasmModel;
         const auto cp0 = cpModel;
+        const auto fpu0 = fpu.getModel();
         PomMoiraArchive<Ar> moiraAr{ar};
         try {
             serialize(moiraAr);
@@ -270,22 +271,54 @@ public:
         }
         if constexpr (Ar::loading) {
             // His load applies the stream's models with the base setModel(),
-            // which knows nothing of the soft 68882. A state from another
-            // configuration (or a truncated stream read as zeros) is refused,
-            // and the session's configuration is put back at once, so the
-            // transactional rollback reloads into the configuration it saved.
-            if (cpuModel != cpu0 || dasmModel != dasm0 || cpModel != cp0) {
+            // which knows nothing of the soft 68882. The session's models are
+            // put back in every case, so the transactional rollback of a
+            // refused load reloads into the configuration it saved.
+            if (!pomSameCpu(cpuModel, cpu0) || !pomSameCpu(dasmModel, dasm0)) {
+                // Another CPU model, or a truncated stream read as zeros.
                 const std::string why = "the state's CPU is " +
                     pomConfigName(cpuModel, cpModel, softFpu) + ", this session's is " +
                     pomConfigName(cpu0, cp0, lc040SoftFpu);
-                setModel(cpu0, dasm0);
-                setCPModel(cp0);
+                pomKeepSessionModels(cpu0, dasm0, cp0, fpu0);
                 pomRefuseState(ar, why);
+                return;
             }
+            pomKeepSessionModels(cpu0, dasm0, cp0, fpu0);
+            // Neither his setModel() nor his setCPModel() touches the FPU
+            // registers or the pending state, so a session with an FPU keeps
+            // what the stream loaded. A session without one can never take a
+            // pending arithmetic trap or deliver an unimplemented-instruction
+            // frame: its FPU goes to the state reset() leaves (NaNs, zero
+            // control registers, NULL frame), the state of a session that
+            // never had one.
+            if (!hasFPU()) fpu.reset();
         }
     }
 
 private:
+    // Two models are the same CPU to a load if they differ by the FPU
+    // option alone: the 68040 and the 68LC040.
+    static bool pomSameCpu(moira::CPUModel a, moira::CPUModel b) {
+        const auto family = [](moira::CPUModel m) {
+            return m == moira::CPUModel::M68LC040 ? moira::CPUModel::M68040 : m;
+        };
+        return family(a) == family(b);
+    }
+    // Puts the session's models back over the stream's. The only CPU model
+    // change a load accepts (a refused one is rolled back) is 68040 against 68LC040, where what his
+    // setModel() resets is not state: it empties caches his core does not
+    // emulate on a 68040 (nor latch: Moira::readInstr tracks the fetch
+    // latch below the 68EC040 only), masks the CACR with the same mask
+    // (MoiraInfo_cpp.h getCacrMask) and leaves loop mode, a 68010 state.
+    // moira_state_test compares the whole stream after such a load.
+    void pomKeepSessionModels(moira::CPUModel cpu, moira::CPUModel dasm,
+                              moira::CPModel cp, moira::FPUModel fpuModel) {
+        setModel(cpu, dasm);
+        setCPModel(cp);
+        // configureUnits() leaves the FPU model alone on a 68LC040 and on a
+        // coprocessor set to none: put back the session's.
+        fpu.setModel(fpuModel);
+    }
     // A reader that can name its refusal gets the reason (sav::Reader); one
     // that cannot report a failure gets the exception.
     template <class Ar> static void pomRefuseState(Ar& ar, const std::string& why) {

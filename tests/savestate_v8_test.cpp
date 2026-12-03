@@ -93,7 +93,9 @@ struct Machine {
     Cpu030   cpu{mem, jit::defaultResolvedConfig(),
                  pom68k::defaultCoreConfig().cpu};
 
-    explicit Machine(const std::vector<uint8_t>& rom) {
+    explicit Machine(const std::vector<uint8_t>& rom, bool withFpu = false)
+        : cpu{mem, jit::defaultResolvedConfig(), pom68k::defaultCoreConfig().cpu,
+              withFpu} {
         mem.loadRom(rom);
         mem.setCpu(&cpu);
         cpu.hardReset();
@@ -285,6 +287,33 @@ int main() {
         // stopped, so nothing else could have moved it).
         check(m.counter() == before,
               "reject: a refused load left the machine untouched");
+    }
+
+    // ── 4. Another FPU option loads into the session's ──────────────────
+    // POM68K_NOFPU relaunches the same LC II without its 68882: a state
+    // saved with the other option loads, the session keeps its own, and the
+    // machine runs on.
+    for (const bool srcFpu : {true, false}) {
+        const auto srcOwner = std::make_unique<Machine>(rom, srcFpu);
+        Machine& src = *srcOwner;
+        src.run(200000);
+        const Blob state = src.save();
+        const uint32_t atSave = src.counter();
+        const auto dstOwner = std::make_unique<Machine>(rom, !srcFpu);
+        Machine& dst = *dstOwner;
+        dst.run(100000);
+        std::string err;
+        check(pom68k::load(dst.mem, dst.cpu, pom68k::SnapMachine::LcII,
+                           state.data(), state.size(), err) && err.empty(),
+              srcFpu ? "FPU option: a 68882 state loads without the 68882"
+                     : "FPU option: a no-FPU state loads with the 68882");
+        check(dst.counter() == atSave &&
+              dst.cpu.getFPUModel() == (srcFpu ? MoiraFpu::NONE : MoiraFpu::M68882),
+              "FPU option: guest RAM restored, the session's FPU kept");
+        dst.run(150000);
+        src.run(150000);
+        check(dst.counter() == src.counter(),
+              "FPU option: the integer program runs on as the source's");
     }
 
     if (gFails) {

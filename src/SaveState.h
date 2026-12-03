@@ -31,7 +31,9 @@
 // Integers are encoded little-endian explicitly, so the format is defined
 // rather than accidental. Snapshots are still same-version artifacts:
 // the header pins a format version and the machine profile, and a mismatch
-// is refused (see SaveState.cpp).
+// is refused (see SaveState.cpp). The CPU configuration stays the
+// session's: a state taken with another FPU option loads into it, another
+// CPU model is refused (MoiraCompat.h pomVisitState).
 
 #pragma once
 #include <array>

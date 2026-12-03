@@ -31,6 +31,7 @@ class Cpu : public MoiraCompat {
 public:
     using moira::Moira::flags;
     using moira::Moira::restart;
+    using moira::Moira::fpu;
     std::vector<moira::u8> mem = std::vector<moira::u8>(1 << 20);
     mutable int holeReads = 0;
     mutable long reads16 = 0;
@@ -519,15 +520,66 @@ void restartInFlight020() {
           "68020: restored handler, RTE and retried MOVE match the uninterrupted CPU");
 }
 
-// Refusals: a wrong Moira version, an invalid configuration, another
-// configuration and a truncated stream fail the archive with a reason,
-// never with an exception, and leave the session's configuration in place.
+// Refusals: a wrong Moira version, an invalid configuration, another CPU
+// model and a truncated stream fail the archive with a reason, never with
+// an exception, and leave the session's configuration in place.
 // Payload bytes: [0] soft-FPU flag, [1..16] his version (four i32, sav
 // little-endian), [17] CPU model, [18] disassembler model, [19] coprocessor.
 bool refused(Cpu& dst, const std::vector<moira::u8>& bytes, const char* needle) {
     sav::Reader ar(bytes.data(), bytes.size());
     try { dst.state(ar); } catch (...) { return false; }
     return !ar.ok() && ar.reason().find(needle) != std::string::npos;
+}
+bool loads(Cpu& dst, const std::vector<moira::u8>& bytes) {
+    sav::Reader ar(bytes.data(), bytes.size());
+    try { dst.state(ar); } catch (...) { return false; }
+    return ar.ok() && ar.remaining() == 0;
+}
+bool sameFp(Cpu& a, Cpu& b) {
+    for (int n = 0; n < 8; ++n) {
+        moira::u32 x[3], y[3];
+        a.getFP(n, x); b.getFP(n, y);
+        if (x[0] != y[0] || x[1] != y[1] || x[2] != y[2]) return false;
+    }
+    return a.getFPCR() == b.getFPCR() && a.getFPSR() == b.getFPSR() &&
+           a.getFPIAR() == b.getFPIAR();
+}
+// The FPU of a CPU that never had one: hard reset values, nothing pending.
+bool fpuAtReset(Cpu& cpu) {
+    moira::u32 w[3];
+    cpu.getFP(0, w);
+    return (w[0] >> 16) == 0x7fff && cpu.getFPCR() == 0 && cpu.getFPSR() == 0 &&
+           cpu.getFPIAR() == 0 && cpu.fpu.resetState && !cpu.fpu.pendingTrap &&
+           !cpu.fpu.unimp.valid;
+}
+// The bytes a session saves right after a load: the stream's, with the
+// session's soft-FPU flag and models.
+std::vector<moira::u8> asSession(std::vector<moira::u8> bytes, const Cpu& session) {
+    bytes[0] = session.getFPUModel() == MoiraFpu::M68882 &&
+               session.getModel() == moira::CPUModel::M68LC040;
+    bytes[17] = bytes[18] = moira::u8(session.getModel());
+    bytes[19] = moira::u8(session.getCPModel());
+    return bytes;
+}
+// A CPU at $1000 in front of FADD.X FP0,FP1 twice, its F-line handler at
+// $3000, FP0 = FP1 = 1.0, the FPU control registers and D3 set.
+void fpuProgram(Cpu& cpu) {
+    cpu.program(0x1000, {0xf200, 0x00a2, 0xf200, 0x00a2, 0x4e71});
+    cpu.lng(0x2c, 0x3000);
+    cpu.start();
+    if (cpu.hasFPU()) {
+        const moira::u32 one[] = {0x3fff0000, 0x80000000, 0};
+        cpu.setFP(0, one);
+        cpu.setFP(1, one);
+        cpu.setFPCR(0x0010);
+        cpu.setFPSR(0x0208);
+        cpu.setFPIAR(0x0ffe);
+    }
+    cpu.setD(3, 0xc0ffee03);
+}
+bool tookFline(Cpu& cpu) {
+    cpu.execute();
+    return cpu.getPC0() == 0x3000 && (cpu.word(cpu.getSP() + 6) & 0x0fff) == 0x2c;
 }
 void refusals() {
     Cpu src(moira::CPUModel::M68030, MoiraFpu::M68882);
@@ -545,25 +597,24 @@ void refusals() {
     bad = good; bad[17] = 0x7f;
     check(refused(dst, bad, "invalid CPU configuration") && save(dst) == before,
           "refusal: an invalid CPU model, named, the CPU untouched");
-    bad = good; bad[19] = moira::u8(moira::CPModel::NONE);
-    check(refused(dst, bad, "this session's is 68030 with a 68882") &&
-          dst.getModel() == moira::CPUModel::M68030 && dst.getFPUModel() == MoiraFpu::M68882,
-          "refusal: another coprocessor, the session's configuration kept");
 
-    // The LC040's soft 68882: POM68K's own flag, refused before anything
-    // is read; a truncated stream read as zeros (a 68000 to his load) puts
-    // back the 68LC040 and its soft-FPU table.
+    // Another CPU model: refused, the session's models put back.
+    Cpu m020(moira::CPUModel::M68020, MoiraFpu::M68881);
+    m020.start();
+    check(refused(m020, good, "this session's is 68020 with a 68881") &&
+          m020.getModel() == moira::CPUModel::M68020 && m020.getFPUModel() == MoiraFpu::M68881,
+          "refusal: a 68030 state in a 68020 session, the configuration kept");
+    Cpu lc040(moira::CPUModel::M68LC040, MoiraFpu::M68882);
+    lc040.start();
+    check(refused(lc040, good, "this session's is 68LC040 with the soft 68882") &&
+          lc040.getModel() == moira::CPUModel::M68LC040 && lc040.hasFPU(),
+          "refusal: a 68030 state in a 68LC040 session, the configuration kept");
+
+    // A truncated stream read as zeros (a 68000 to his load) puts back the
+    // 68LC040 and its soft-FPU table.
     Cpu soft(moira::CPUModel::M68LC040, MoiraFpu::M68882);
-    soft.program(0x1000, {0xf200, 0x00a2, 0xf200, 0x00a2, 0x4e71});
-    soft.start();
-    const moira::u32 one[] = {0x3fff0000, 0x80000000, 0};
-    soft.setFP(0, one);
+    fpuProgram(soft);
     const auto softState = save(soft);
-    Cpu bare(moira::CPUModel::M68LC040);
-    bare.start();
-    const auto bareBefore = save(bare);
-    check(refused(bare, softState, "soft 68882") && save(bare) == bareBefore,
-          "refusal: the soft 68882 against a bare 68LC040, the CPU untouched");
     Cpu target(moira::CPUModel::M68LC040, MoiraFpu::M68882);
     target.start();
     const std::vector<moira::u8> cut(softState.begin(), softState.begin() + 17);
@@ -578,6 +629,98 @@ void refusals() {
     soft.execute(); soft.execute(); target.execute(); target.execute();
     check(again.ok() && target.getPC0() == 0x1008 && save(target) == save(soft),
           "refusal: the same CPU then loads a good state and runs its FADDs");
+}
+
+// Another FPU option: the state loads into the session's configuration
+// (the rule before v42). The integer state is the stream's exactly, the FPU
+// state too where the session has an FPU; a session without one keeps a
+// reset FPU and takes the F-line exception on the next FPU instruction.
+void fpuOptions() {
+    // 68030: a 68882 state, with an arithmetic trap pending, into a 68881
+    // session and into a session without FPU.
+    Cpu src(moira::CPUModel::M68030, MoiraFpu::M68882);
+    fpuProgram(src);
+    src.fpu.pendingTrap = 50;
+    const auto state = save(src);
+    Cpu with881(moira::CPUModel::M68030, MoiraFpu::M68881);
+    with881.start(); with881.mem = src.mem;
+    check(loads(with881, state) && with881.getFPUModel() == MoiraFpu::M68881 &&
+          save(with881) == asSession(state, with881) && sameFp(with881, src) &&
+          with881.fpu.pendingTrap == 50,
+          "FPU option: a 68882 state loads into a 68881 session, all of it kept");
+    Cpu bare030(moira::CPUModel::M68030);
+    bare030.start(); bare030.mem = src.mem;
+    check(loads(bare030, state) && bare030.getFPUModel() == MoiraFpu::NONE &&
+          !bare030.hasFPU() && bare030.getD(3) == 0xc0ffee03 &&
+          bare030.getPC0() == src.getPC0() && bare030.getClock() == src.getClock() &&
+          fpuAtReset(bare030),
+          "FPU option: a 68882 state loads into a 68030 without FPU, the FPU reset");
+    check(tookFline(bare030), "FPU option: that 68030 takes the F-line on its FADD");
+    // And back: the bare 68030's state into a 68882 session, then its FADDs.
+    const auto bareState = save(bare030);
+    Cpu with882(moira::CPUModel::M68030, MoiraFpu::M68882);
+    with882.start(); with882.mem = bare030.mem;
+    check(loads(with882, bareState) && with882.getFPUModel() == MoiraFpu::M68882 &&
+          save(with882) == asSession(bareState, with882) && fpuAtReset(with882),
+          "FPU option: a no-FPU 68030 state loads into a 68882 session");
+
+    // 68LC040: the soft 68882 off, then on.
+    // The 68LC040 sources run their first FADD before the save, so the
+    // state has a filled i-cache latch to carry across a CPU model change.
+    Cpu soft(moira::CPUModel::M68LC040, MoiraFpu::M68882);
+    fpuProgram(soft);
+    soft.execute();
+    const auto softState = save(soft);
+    Cpu bare(moira::CPUModel::M68LC040);
+    bare.start(); bare.mem = soft.mem;
+    check(loads(bare, softState) && bare.getModel() == moira::CPUModel::M68LC040 &&
+          !bare.hasFPU() && bare.getD(3) == 0xc0ffee03 && fpuAtReset(bare),
+          "FPU option: a soft-68882 state loads into a bare 68LC040, the FPU reset");
+    check(tookFline(bare), "FPU option: the bare 68LC040 takes the F-line on its FADD");
+    Cpu bareSrc(moira::CPUModel::M68LC040);
+    fpuProgram(bareSrc);
+    Cpu soft2(moira::CPUModel::M68LC040, MoiraFpu::M68882);
+    soft2.start(); soft2.mem = bareSrc.mem;
+    const auto bareSrcState = save(bareSrc);
+    check(loads(soft2, bareSrcState) && soft2.hasFPU() &&
+          save(soft2) == asSession(bareSrcState, soft2),
+          "FPU option: a bare 68LC040 state loads into one with the soft 68882");
+    soft2.execute(); soft2.execute();
+    check(soft2.getPC0() == 0x1008, "FPU option: the soft 68882 then runs its FADDs");
+
+    // 68040 against 68LC040: the profiles whose FPU option selects the CPU.
+    Cpu full(moira::CPUModel::M68040, MoiraFpu::M68040);
+    fpuProgram(full);
+    full.execute();
+    const auto fullState = save(full);
+    Cpu lcSoft(moira::CPUModel::M68LC040, MoiraFpu::M68882);
+    lcSoft.start(); lcSoft.mem = full.mem;
+    check(loads(lcSoft, fullState) && lcSoft.getModel() == moira::CPUModel::M68LC040 &&
+          lcSoft.getFPUModel() == MoiraFpu::M68882 &&
+          save(lcSoft) == asSession(fullState, lcSoft) && sameFp(lcSoft, full),
+          "FPU option: a 68040 state loads into a 68LC040 with the soft 68882");
+    full.execute(); lcSoft.execute();
+    moira::u32 a[3], b[3];
+    full.getFP(1, a); lcSoft.getFP(1, b);
+    check(lcSoft.getPC0() == 0x1008 && a[0] == b[0] && a[1] == b[1] && a[2] == b[2],
+          "FPU option: both then run the same FADDs to the same FP1");
+    Cpu lcBare(moira::CPUModel::M68LC040);
+    lcBare.start(); lcBare.mem = soft.mem;
+    Cpu full2(moira::CPUModel::M68040, MoiraFpu::M68040);
+    full2.start(); full2.mem = soft.mem;
+    check(loads(full2, softState) && full2.getModel() == moira::CPUModel::M68040 &&
+          full2.getFPUModel() == MoiraFpu::M68040 &&
+          save(full2) == asSession(softState, full2) && sameFp(full2, soft),
+          "FPU option: a soft-68882 68LC040 state loads into a 68040");
+    full2.execute();
+    check(full2.getPC0() == 0x1008, "FPU option: the 68040 then runs its FADDs");
+    Cpu fullSrc(moira::CPUModel::M68040, MoiraFpu::M68040);
+    fpuProgram(fullSrc);
+    lcBare.mem = fullSrc.mem;
+    check(loads(lcBare, save(fullSrc)) && lcBare.getModel() == moira::CPUModel::M68LC040 &&
+          !lcBare.hasFPU() && lcBare.getD(3) == 0xc0ffee03 && fpuAtReset(lcBare) &&
+          tookFline(lcBare),
+          "FPU option: a 68040 state into a bare 68LC040, the FPU reset, then F-line");
 }
 
 int main() {
@@ -606,6 +749,7 @@ int main() {
     mappedRoundTrip(false); mappedRoundTrip(true);
     restartInFlight020();
     refusals();
+    fpuOptions();
     std::printf("moira_state_test: %d failure(s)\n", failures);
     return failures ? 1 : 0;
 }

@@ -288,14 +288,22 @@ JIT translations directly, via `jitMapChanged()` ([§4](#4-jit--the-second-execu
   still drives save and load. His stream carries his version, the CPU,
   disassembler and coprocessor models, and every state item of the core,
   the caches, both MMUs with their ATCs and the FPU; POM68K adds the
-  LC040 soft-68882 flag in front. His version check and his model check
-  throw `SnapshotError`; the adapter turns it, a soft-FPU mismatch and a
-  stream whose models differ from the session's into `Reader::fail(why)`,
-  puts the session's configuration back at once, and the transactional
-  loader rolls back. `sav::kVersion` stays the authority (his version does
-  not see the local patch queue). The host owns the configuration: a load
-  never changes it. `moira_state_test` loads fresh bare CPUs at executed
-  PMMU/FPU continuation boundaries and checks resumed execution.
+  LC040 soft-68882 flag in front. The host owns the configuration: a load
+  never changes it, and the session's models are put back over the
+  stream's on every load. A state taken with another FPU option loads
+  into the session's: the soft 68882 on or off, another coprocessor
+  (none, 68881, 68882), and the 68040 against the 68LC040 where the FPU
+  option selects the CPU (`POM68K_CENTRIS_FPU`, `POM68K_Q630_LC040`,
+  `POM68K_Q700_LC040`). Where the session has an FPU it keeps the
+  stream's FPU registers and state; where it has none its FPU is reset,
+  so no pending trap or unimplemented-instruction frame survives, and the
+  next FPU instruction takes the F-line exception. His version check and his model check throw
+  `SnapshotError`; the adapter turns it, another CPU model and a
+  truncated stream into `Reader::fail(why)`, and the transactional loader
+  rolls back. `sav::kVersion` stays the authority (his version does not
+  see the local patch queue). `moira_state_test` loads fresh bare CPUs at
+  executed PMMU/FPU continuation boundaries and checks resumed execution,
+  and loads each FPU option into the others.
 - **Format v43** adds the CPU's /CDIS pin to Dirk's stream (queue patch
   18), one byte after `ipl`. On the GLUE boards it is a copy of VIA2 PB0:
   `MacIIMemory::updateCdis` re-drives it after either chunk is restored

@@ -295,6 +295,57 @@ void testCopybackSnapshot(const char* family, const std::vector<uint8_t>& rom, i
           family, "cache: v29 refused before mutating the target");
 }
 #endif
+// Another FPU option on the same profile: the Centris 650 with
+// POM68K_CENTRIS_FPU (68040), by default (68LC040 with the soft 68882) and
+// with POM68K_CENTRIS_BAREFPU (bare 68LC040). Each state loads into each
+// session, which keeps its own CPU and FPU and runs on.
+struct CentrisOptionRig {
+    CentrisMemory mem;
+    CentrisCpu cpu;
+    static constexpr auto kKind = pom68k::SnapMachine::Centris650;
+    CentrisOptionRig(const std::vector<uint8_t>& rom, const pom68k::CoreCpuConfig& c)
+        : mem(pom68k::defaultCoreConfig(), 8u << 20),
+          cpu(mem, jit::defaultResolvedConfig(), c) {
+        mem.loadRom(rom); mem.setCpu(&cpu); cpu.hardReset();
+    }
+};
+void testFpuOptions(const std::vector<uint8_t>& rom) {
+    struct Option { const char* name; bool full, bare; MoiraFpu fpu; };
+    const Option options[] = {{"68040", true, false, MoiraFpu::M68040},
+                              {"soft 68882", false, false, MoiraFpu::M68882},
+                              {"bare LC040", false, true, MoiraFpu::NONE}};
+    auto config = [](const Option& o) {
+        auto c = pom68k::defaultCoreConfig().cpu;
+        c.centrisFull040 = o.full;
+        c.centrisBareFpu = o.bare;
+        return c;
+    };
+    for (const auto& from : options) {
+        const auto srcOwner = std::make_unique<CentrisOptionRig>(rom, config(from));
+        auto& src = *srcOwner;
+        src.cpu.runCycles(200000);
+        const Blob state = saveOf(src);
+        const uint32_t atSave = counterOf(src);
+        src.cpu.runCycles(150000);
+        for (const auto& into : options) {
+            if (&from == &into) continue;
+            const auto dstOwner = std::make_unique<CentrisOptionRig>(rom, config(into));
+            auto& dst = *dstOwner;
+            dst.cpu.runCycles(100000);
+            std::string err;
+            const std::string what = std::string(from.name) + " into " + into.name;
+            const bool loaded = pom68k::load(dst.mem, dst.cpu, CentrisOptionRig::kKind,
+                                             state.data(), state.size(), err) && err.empty();
+            const bool kept = dst.cpu.getFPUModel() == into.fpu &&
+                dst.cpu.getModel() == (into.full ? moira::CPUModel::M68040
+                                                 : moira::CPUModel::M68LC040);
+            const bool restored = counterOf(dst) == atSave;
+            dst.cpu.runCycles(150000);
+            check(loaded && kept && restored && counterOf(dst) == counterOf(src),
+                  "fpu", (what + ": loads, keeps its CPU, runs on").c_str());
+        }
+    }
+}
 }  // namespace
 
 int main() {
@@ -306,6 +357,7 @@ int main() {
     testFamily<Q700Rig>("q700", rom);
     testFamily<Q900Rig>("q900", rom);
     testFamily<Q630Rig>("q630", rom);
+    testFpuOptions(rom);
 #if POM68K_CACHE040_MODEL
     for (int engine : {0, 1}) {
         testCopybackSnapshot<Q605Rig>("q605", rom, engine);

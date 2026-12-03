@@ -267,7 +267,7 @@ POM68K answers one width per wrapper:
 
 `ciin()` is each board's (`*Memory::ciin()`, relayed by `MoiraCpu::ciin`,
 § 2): negated everywhere. `read32` is always two `read16` calls
-(`src/MoiraCompat.h:313-319`). The cache `refresh()` is
+(`src/MoiraCompat.h:346-352`). The cache `refresh()` is
 called after a state load, by Dirk's `serialize()`
 (`extern/moira/Moira/MoiraSerialize_cpp.h:90-91`). The GLUE VIA2
 port B reads PB0 high as an input (`setInB`, `src/MacIIMemory.cpp:168`);

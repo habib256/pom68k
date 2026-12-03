@@ -887,9 +887,11 @@ on `main_old`). The CPU payload is Dirk Hoffmann's `Moira::serialize()`
 models, the core's state, both caches, both MMUs with their ATCs (restored,
 no longer flushed) and the FPU. `src/MoiraCompat.h` `pomVisitState` feeds
 it from POM68K's archive through an `operator<<` adapter, adds the LC040
-soft-68882 flag in front, and turns his `SnapshotError` and any change of
-configuration into a refused load (`Reader::fail(why)`); the session's
-configuration is never changed by a load. Format v42 (`src/SaveState.h`).
+soft-68882 flag in front, and turns his `SnapshotError` and another CPU
+model into a refused load (`Reader::fail(why)`); the session's
+configuration is never changed by a load, and a state taken with another
+FPU option loads into it (CHANGELOG 2026-12-03 (sixth)). Format v42
+(`src/SaveState.h`).
 
 The core owns the state inventory in `MoiraState.h`:
 `Moira::pomVisitState(Ar&)`. The host supplies an archive with a variadic
