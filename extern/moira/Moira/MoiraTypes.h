@@ -81,6 +81,24 @@ static constexpr int portSize(u8 dsack)
 
 
 //
+// Synchronous termination, as reported by the STERM and CBACK pins (68030)
+//
+
+/** A 32-bit port of a 68030 system can terminate a bus cycle in two ways
+ * (68030 User's Manual, 7.1.7 and 7.2.10):
+ *
+ *     DSACK0/DSACK1  Asynchronous cycle, at least three clocks (see dsack)
+ *     STERM          Synchronous cycle, at least two clocks
+ *
+ * A device that terminates with STERM can also assert CBACK to acknowledge a
+ * burst request. Only then does the 68030 fill a cache line in burst mode.
+ * The CPU ignores CBACK on a cycle terminated by DSACK0/DSACK1.
+ */
+static constexpr u8 STERM = 0b01;   ///< STERM asserted
+static constexpr u8 CBACK = 0b10;   ///< CBACK asserted
+
+
+//
 // Enumerations
 //
 

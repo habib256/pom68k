@@ -88,10 +88,13 @@ namespace MOIRA_NAMESPACE {
  * Misses and burst fills
  *
  * A miss reads the missing longword. If burst fills are enabled, the cache is
- * not frozen and the port is 32 bits wide, the remaining longwords of the
- * line are fetched right behind it (in wrap-around order). A burst fill is
- * only started if the missed longword is the line's only valid entry. A narrower
- * port needs two or four smaller transactions per longword and doesn't burst.
+ * not frozen and the device acknowledges the burst, the remaining longwords
+ * of the line are fetched right behind it (in wrap-around order). A burst fill
+ * is only started if the missed longword is the line's only valid entry. A
+ * device acknowledges a burst if it has a 32-bit port, terminates the cycle
+ * with STERM and asserts CBACK (see Moira::sterm). Otherwise, the cache loads
+ * a single longword. A narrower port needs two or four smaller transactions
+ * per longword.
  *
  * Data cache
  *
@@ -179,7 +182,8 @@ public:
     virtual void refresh() = 0;
 
     // Indicates whether a miss at a physical address is served by a burst fill.
-    // This requires the 68030 layout, the burst bit in the CACR and a 32 bit port.
+    // This requires the 68030 layout, the burst bit in the CACR and a device
+    // that acknowledges the burst (see burstAcknowledged).
     virtual bool burstEnabled(u32 phys) const = 0;
 
     //
@@ -221,6 +225,9 @@ protected:
 
     // Indicates whether the device at a physical address inhibits caching (CIIN, 68030 only)
     bool externallyInhibited(u32 physical) const;
+
+    // Indicates whether the device at a physical address acknowledges a burst (STERM and CBACK, 68030 only)
+    bool burstAcknowledged(u32 physical) const;
     
     
     //

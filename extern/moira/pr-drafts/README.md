@@ -13,6 +13,7 @@ exact text.
 | `reset-bus-fault.md` | `reset-bus-fault` | `dd3c41e` (pushed: `f448640`) | 4 (reset half) |
 | `68030-rmw-instruction-fetch.md` | `68030-rmw-instruction-fetch` (local, not pushed; on `5011f37`) | `f6ea3b4` | 17 |
 | `68030-cdis.md` | `68030-cdis` (local, not pushed; on `5011f37`) | `9814442` | 18 |
+| `68030-bus-termination.md` | `68030-bus-termination` (local, not pushed; on `5011f37`) | `70876fb` | 19 |
 | `68030-tt-without-translation.md` | `68030-tt-without-translation` (local, not pushed; on `5011f37`) | `a239a79` | not in the queue |
 | `68030-tt-both-match.md` | `68030-tt-both-match` (local, not pushed; on `5011f37`) | `4ef9f2f` | not in the queue |
 
@@ -25,5 +26,8 @@ master quoted in the drafts are unchanged there. `trace-frame-fault`
 and `reset-bus-fault` both append to `Tests/Unit/BusErrorTests.cpp`: the
 second one merged needs a rebase that keeps both sets of tests. Fetch them with
 `git fetch https://github.com/habib256/Moira.git <branch>`.
+`68030-bus-termination` was written on `5011f37`: `ctest -LE dasm` 25/25
+there (its draft), and its manual quotes were read again in the locked
+MC68030UM-1989 when it was vendored as queue patch 19 (2026-12-03).
 Delete a draft once its pull request is open and recorded in
 `../patches/queue.tsv`.

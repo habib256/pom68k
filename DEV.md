@@ -997,7 +997,7 @@ Apple's ROM lists all three among the optional-FPU machines (the FPU lives
 in the Duo Dock, `USTNonCritTsts.a:3681-3683`), and those three profiles keep none.
 Blueprint
 and the remaining milestones: `docs/DUO_BRINGUP.md`. The map is
-`MscMemory.h:179-209` — the LC-family `$50Fxxxxx` shape with three deltas: a
+`MscMemory.h:180-210` — the LC-family `$50Fxxxxx` shape with three deltas: a
 **GSC** LCD controller (regs `$50F20000`, 128 KB VRAM at `$60000000`),
 `$50FA0000` power_cycle_w, and no floppy at all (the Duo Dock carries it).
 Box IDs at `$5FFFFFFC`: Duo 210 `$A55A1004`, **230 `$A55A1005`**, 250

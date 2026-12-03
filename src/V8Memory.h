@@ -17,6 +17,7 @@
 #pragma once
 #include "DeviceSnapshot.h"
 #include "CoreConfig.h"
+#include "BusPort.h"
 #include "DaynaPortBus.h"
 #include "jit/JitGuard.h" 
 #include "Via6522.h"
@@ -647,4 +648,24 @@ public:
     // [F] Mac TV: schematic not read. Settled by: the Mac TV schematic.
     // Moira samples it on a 68030 only; the LC runs a 68020.
     static constexpr bool ciin(uint32_t) noexcept { return false; }
+
+    // ── Bus port: width and termination (boardBusPort, MoiraCpu.h) ──
+    // The V8 decodes A31 + A23-A0 (read8); the regions below are that decode.
+    // Per-region table: tests/bus_port_board.tsv (bus_port_board_test).
+    // [B] LC, LC II, Classic II RAM $000000-$9FFFFF: 16-bit, the V8 drives
+    //     both DSACK lines and sees D16-D31 only (SCH 051-0021 PDF pp. 2, 3;
+    //     DCD3 Table 12-1, PDF p. 307; SCH classic_ii.pdf PDF p. 2).
+    // [F] ROM $A00000-$AFFFFF: wired 32 bits wide (four x8 parts on D0-D31,
+    //     SCH 051-0021 PDF p. 6; classic_ii.pdf p. 5), the V8's DSACK code
+    //     for it inferred. STERM and CBACK are pulled up on the LC II and the
+    //     Color Classic (SCH 051-0021 p. 2, color_classic.pdf p. 1) [B], so a
+    //     32-bit ROM would be DSACK-terminated. Settled by: the V8 ERS or a
+    //     bus capture on an LC II.
+    // [F] I/O $F00000-$FFFFFF (VRAM $F40000-$FBFFFF), every region of the
+    //     Color Classic and the Mac TV. Settled by: the same capture, their
+    //     schematics. Classic II FPU/ROM slot: 16-bit, /DSACK1 only [B]
+    //     (classic_ii.pdf p. 5).
+    // bus-port-pending: modelled 16-bit DSACK at every address (the
+    //     wrapper's fixed DSACK_16); hardware ROM 32-bit DSACK [F, wiring B].
+    static constexpr pom68k::BusPort busPort(uint32_t) noexcept { return pom68k::bus::kPort16; }
 };

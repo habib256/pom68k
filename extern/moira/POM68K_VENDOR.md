@@ -16,10 +16,10 @@ its 158 rows against Dirk's rewrite).
 | distinct `pom*` extension identifiers | **0** (0 of them `pomJit*`) | `grep -rhoE '\bpom[A-Za-z0-9_]*' Moira/ \| sort -u \| wc -l` |
 | `POM68K`-marked lines | **0** | `grep -rn POM68K Moira/ \| wc -l` |
 | source files carrying a marker | **0 of 50** | `grep -rln POM68K Moira/ \| wc -l` |
-| patches in the queue below | **18** | `ls extern/moira/patches/*.patch` |
+| patches in the queue below | **19** | `ls extern/moira/patches/*.patch` |
 
 Each patch is one commit on top of the base, with its gate or reproducer
-listed below. Patches 1-4, 7, 12-18 cite the manual passages they
+listed below. Patches 1-4, 7, 12-19 cite the manual passages they
 implement (12's 68040 half is [F]); 9 infers its rule from three passages;
 5, 6 and 8 cite none; 10 and 11 rest on SingleStepTests only. `patches/queue.tsv` records
 each patch's evidence, upstream pull request and gates, and
@@ -113,6 +113,19 @@ byte moved POM68K's save-state format to v43. It is prepared upstream as
 branch `68030-cdis` (`9814442` on `5011f37`, with a `MmuExecTests` case),
 draft in `pr-drafts/68030-cdis.md`.
 
+**Patch 19 (2026-12-03).** The core asked a host for the port width only
+(`dsack()`) and let every 32-bit port burst, so a board whose 32-bit memory
+is DSACK-terminated (the GLUE family, the PowerBook 140/170) or bursts with
+STERM and CBACK (IIci, IIsi, IIfx, Duo) could not express the difference
+(`docs/CACHE_BUS_030.md` § 1, § 5). Patch 19 adds the delegate `sterm()`;
+its default keeps today's behaviour, no state is added. POM68K's boards
+answer it through `pom68k::boardBusPort` (`src/MoiraCpu.h`), each memory
+class with its `busPort()`, all still equal to the previous answers
+(`tests/bus_port_board.tsv`). It is prepared upstream as branch
+`68030-bus-termination` (`70876fb` on `5011f37`, with a `MmuExecTests` case
+and the Musashi facade's delegate), draft in
+`pr-drafts/68030-bus-termination.md`.
+
 **Updating the base.** Fetch his `master`, read every new commit touching
 `Moira/` (he fixes things in parallel: his `58e0405b` made one of ours
 redundant), rebase the queue (`git am` the patches on a clone at the new
@@ -141,6 +154,7 @@ on the pristine and the patched tree, then the machine tiers.
 | 16 | 68020: report a locked read-modify-write fault with RM too | `MoiraDataflow_cpp.h`, `MoiraExceptions.h`, `MoiraExceptions_cpp.h`, `MoiraExec_cpp.h` | MC68020UM 6.2.1-6.2.3: RM marks a fault in a data cycle of TAS, CAS or CAS2; with RM set and DF cleared RTE continues behind the instruction, with DF set it reruns it. Upstream (PR #56, #58) does this on the 68030 and later; the patch sets RM on the 68020 and stacks the end of the instruction in the same internal word (SP + $14) of the 68020 long frame; RTE then cancels the 68020 restart, whose rollback took an indexed operand's frame (PC behind the instruction words) for an untouched one. A 68020 handler that emulated TAS looped before (findings_repro case 6: 14 bus errors). The 68040 LK bit is not covered | `berr020_test` |
 | 17 | 68030: instruction fetches are not read-modify-write cycles for the MMU | `MoiraExecMMU_cpp.h` | MC68030UM 7.1.1: RMC "is asserted at the beginning of the first bus cycle of a read-modify-write operation, and remains asserted until completion of the final bus cycle of the operation"; 7.3.3, Figure 7-29: the bus is locked for the operand read and write only; 8.2.3 and 9.5.1.1: the MMU takes a cycle with RMC asserted as a write. Upstream (PR #58, `22ab31b`) passed the mark for every translation while `rmwCycle` is set, the extension words and the final prefetch included: the code page was marked modified and a write-protected code page faulted on the fetch. The mark now goes with data space only. Corrects our own merged PR; to be proposed upstream | `moira_rules_test` |
 | 18 | 68020/68030: the CDIS input disables the caches | `Cache/Cache.h`, `Cache/Cache.cpp`, `Moira.h`, `Moira.cpp`, `MoiraSerialize_cpp.h` | MC68030UM 6.1: the assertion of CDIS "disables the caches, regardless of the state of the enable bits in CACR"; 5.11.1: it "does not flush" them, the entries serve again once it is negated; MC68020UM 4.3 and 3.10 say the same of the 68020 instruction cache. `setCDIS()`/`getCDIS()` beside `setIPL()`; while asserted `refresh()` keeps both caches inactive; a write hit bypasses the cache as with ED cleared (7.6; the manuals do not say, [F]); negated at power-up, kept across `reset()`, serialized after `ipl` (save-state format v43). POM68K drives it from VIA2 PB0 on the GLUE boards (`MacIIMemory::updateCdis`); no ROM writes that bit | `icache020_test`, `glue_cdis_test` |
+| 19 | 68030: a burst fill needs STERM and CBACK | `Cache/Cache.h`, `Cache/Cache.cpp`, `MoiraDataflow_cpp.h`, `MoiraInterface.h`, `MoiraTypes.h` | MC68030UM 6.1.3.2: a burst needs "a 32-bit synchronous transfer (STERM must be asserted)" and CBACK, and "The MC68030 ignores the assertion of CBACK during cycles terminated with DSACKx"; 7.3.7: burst filling "only from 32-bit ports that terminate bus cycles with" STERM and assert CBACK. New delegate `u8 sterm(u32)` (flags `STERM`, `CBACK` in `MoiraTypes.h`); `Cache::burstAcknowledged()` replaces the port-width test of both `burstEnabled()`. 11.3.3 (two-clock bus cycles), 7.2.8 (a DSACKx cycle, three clocks at least) and 7.2.10 (STERM, two): a 68030 instruction fill from a 32-bit DSACK-terminated port is charged one clock more. Default: `STERM \| CBACK` on a 32-bit port, else 0, i.e. today's behaviour; asked on a 68030 miss from a 32-bit port only, never on a hit, the 68020 or the 68040; no state. Left for separate patches: a bus error on a burst follower, no CBREQ on a line-crossing first access, the 8-bit port fill charge, the burst follower charge ([F]) | `icache020_test`, `bus_port_board_test` |
 
 Patch 11 is exercised alone by `sst68000 --only DIVS,DIVU` on the
 SingleStepTests 68000/v1 corpus; `system_boot_etalon` is the Plus boot

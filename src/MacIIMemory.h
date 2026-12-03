@@ -6,6 +6,7 @@
 
 #pragma once
 #include "DeviceSnapshot.h"
+#include "BusPort.h"
 #include "CoreConfig.h"
 #include "MachineCatalog.h"
 #include "DaynaPortBus.h"
@@ -487,6 +488,30 @@ public:
     // [F] IIx: schematic not read. Settled by: the IIx logic board schematic.
     // Moira samples it on a 68030 only; the Mac II and II FDHD run a 68020.
     static constexpr bool ciin(uint32_t) noexcept { return false; }
+
+    // ── Bus port: width and termination (boardBusPort, MoiraCpu.h) ──
+    // Asked for the 68020 (II, II FDHD) and the 68030 (IIx, IIcx, SE/30):
+    // the width on every data cycle, cache fill and code fetch, the
+    // termination by the 68030 on a cache miss from a 32-bit port. Per-region
+    // table: tests/bus_port_board.tsv (bus_port_board_test).
+    // [B] RAM $00000000-$3FFFFFFF, ROM $40000000-$4FFFFFFF: 32-bit ports
+    //     terminated by the GLUE's /DSACK0 and /DSACK1 (GMFH PDF pp. 136,
+    //     173, 177; DCD3 PDF p. 358 for the SE/30 RAM). STERM and CBACK are
+    //     pulled up (SCH IIcx 050-0245-A PDF p. 1, SE/30 PDF p. 8): no cycle
+    //     is synchronous and none bursts.
+    // [B] I/O $50000000-$5FFFFFFF: every device address is acknowledged with
+    //     /DSACK0 alone, an 8-bit port (GMFH PDF p. 177).
+    // [F] NuBus $60000000-$FFFFFFFF (SE/30 video at $FE000000) through the
+    //     NuChip. Settled by: the Mac II/IIx schematics or a bus capture.
+    // The burst is unreached at the Finder: the 97221136 ROM never sets IBE
+    // or DBE, and System 7.0 on the SE/30 writes CACR = $2109.
+    // bus-port-pending: modelled 32-bit STERM | CBACK at every address (the
+    //     wrapper's fixed DSACK_32 and Moira's default termination, kept so
+    //     that nothing moves); hardware RAM/ROM 32-bit DSACK, I/O 8-bit DSACK.
+    //     A per-region answer must decode as the board does: in 24-bit mode
+    //     the GLUE folds the CPU-side address (physAddr()), so it becomes a
+    //     member function there.
+    static constexpr pom68k::BusPort busPort(uint32_t) noexcept { return pom68k::bus::kBurst32; }
 
     // ── /CDIS, the CPU's cache disable input, from VIA2 PB0 ──
     // This class owns VIA2, so it owns the pin: updateCdis() drives the

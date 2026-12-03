@@ -24,10 +24,12 @@
 //
 // It also holds the 68030's answer to the CIIN input (checkCiin030, both
 // caches, [B] MC68030UM-1989 § 5.7.1, § 6.1, § 6.1.2.1), the core half of
-// the board answers ciin_board_test holds (docs/CACHE_BUS_030.md), and
-// the /CDIS input of the 68020 and the 68030 (checkCdis, queue patch 18,
+// the board answers ciin_board_test holds (docs/CACHE_BUS_030.md), the
+// /CDIS input of the 68020 and the 68030 (checkCdis, queue patch 18,
 // [B] MC68020UM-1992 § 3.10, § 4.3; MC68030UM-1989 § 5.11.1, § 6.1), the
-// core half of glue_cdis_test.
+// core half of glue_cdis_test, and the 68030's bus termination
+// (checkTermination030, queue patch 19, [B] MC68030UM-1989 § 6.1.3.2,
+// § 7.2.8, § 7.2.10, § 7.3.7), the core half of bus_port_board_test.
 
 #include "MoiraCompat.h"
 
@@ -85,8 +87,18 @@ public:
     // CDIS (checkCdis): a program byte write to kCdisSwitch drives the pin
     // (non-zero asserts it), as a board's port bit would.
     static constexpr u32 kCdisSwitch = 0x3FFF4;
+    // STERM/CBACK (checkTermination030, queue patch 19): sterm() answers
+    // `stermAnswer` at every address (-1: Moira's default, the answer
+    // POM68K's boards give today), and records each address it is asked for.
+    int stermAnswer = -1;
+    mutable std::vector<u32> stermAt;
+    u8 defaultSterm(u32 a) const { return MoiraCompat::sterm(a); }
 
 private:
+    u8 sterm(u32 a) const override {
+        stermAt.push_back(a);
+        return stermAnswer < 0 ? MoiraCompat::sterm(a) : u8(stermAnswer);
+    }
     bool ciin(u32 a) const override { return ciinOn && a >= kCiinLo && a < kCiinHi; }
     void control(u32 a, u32 v) const {
         if (a == kCiinSwitch) const_cast<TestCpu *>(this)->ciinOn = v != 0;
@@ -485,11 +497,13 @@ void checkModel(Model model)
 // two words). [F] for silicon: no capture of these loops.
 struct LoopRun { double warm; long long cold; int minBalance; };
 
-LoopRun runLoop(Model model, u16 op, int n, u32 cacr)
+LoopRun runLoop(Model model, u16 op, int n, u32 cacr, u32 base = 0x1000, int sterm = -1,
+                int *stermCalls = nullptr)
 {
     auto c = std::make_unique<TestCpu>();
     c->setModel(model);
-    Asm a{*c, 0x1000};
+    c->stermAnswer = sterm;
+    Asm a{*c, base};
     a.moveLImmD0(cacr).w(0x4E7B).w(0x0002);      // MOVEC D0,CACR
     a.w(0x41F9).l(0x20000);                      // LEA $20000,A0
     a.w(0x3E3C).w(199);                          // MOVE.W #199,D7
@@ -498,16 +512,20 @@ LoopRun runLoop(Model model, u16 op, int n, u32 cacr)
     for (int i = 0; i < n; i++) a.w(op);
     a.w(0x51CF); a.w(u16(top - a.pc));           // DBF D7,top
     a.w(0x60FE);                                 // BRA.S *
-    c->put32(0, kStack); c->put32(4, 0x1000);
+    c->put32(0, kStack); c->put32(4, base);
     c->reset();
     while (c->getPC() != top) c->execute();
     long long start[200]; int it = 0, minBalance = c->balance();
     while (it < 200) {
-        if (c->getPC() == top) start[it++] = c->getClock();
+        if (c->getPC() == top) {
+            if (it == 100) c->stermAt.clear();   // stermCalls: the measured passes
+            start[it++] = c->getClock();
+        }
         if (it == 200) break;
         c->execute();
         if (c->balance() < minBalance) minBalance = c->balance();
     }
+    if (stermCalls) *stermCalls = int(c->stermAt.size());
     return { double(start[199] - start[99]) / 100.0, start[1] - start[0], minBalance };
 }
 
@@ -684,6 +702,155 @@ void checkCiin030()
     CHECK(reads(nwa.bus, 0x20010, 0x20014) == 1 && nwa.d2 == 0xCAFEBABE,
           "WA=0 under CIIN (control): %d reads of $20010, expected 1; D2=%08X",
           reads(nwa.bus, 0x20010, 0x20014), nwa.d2);
+}
+
+// ── 68030: bus termination, STERM and CBACK (Moira::sterm) ─────────────
+// Queue patch 19. The host answers sterm() for a 32-bit port: 0 (DSACKx),
+// STERM, or STERM | CBACK; the boards' answers per region are
+// bus_port_board_test's (tests/bus_port_board.tsv). MMU off, no CIIN.
+//   [B] MC68030UM-1989 § 6.1.3.2 (PDF p. 316): "the current cycle must be a
+//       32-bit synchronous transfer (STERM must be asserted) ... The device
+//       must also assert CBACK"; "The MC68030 ignores the assertion of CBACK
+//       during cycles terminated with DSACKx." § 7.3.7 (p. 371): burst
+//       filling "only from 32-bit ports that terminate bus cycles with" STERM
+//       and assert CBACK. § 6.1.3.1 (p. 312): otherwise "the bus controller
+//       transfers a single long word for the corresponding cache entry".
+//   [B] § 7.2.8 (p. 344): a DSACKx cycle takes "a minimum of three clock
+//       cycles"; § 7.2.10 (p. 346): STERM, "a minimum access time transfer
+//       in two clock periods"; § 11.3.3 (p. 560): the timing tables assume
+//       two-clock bus cycles. Moira charges a fill 2 clocks, so a
+//       DSACK-terminated instruction fill from a 32-bit port costs one more.
+//   [F] Cycle totals are Moira's model, not a capture. Settled by: a 68030
+//       bus capture of these loops on a DSACK and on a STERM port.
+// Ports (TestCpu::dsack): $00000-$3FFFF 32 bits, $40000-$7FFFF 16 bits.
+constexpr int kDefault = -1, kAsync = 0, kSync = STERM, kCbackOnly = CBACK, kBurst = STERM | CBACK;
+constexpr int kAnswers[] = { kDefault, kAsync, kSync, kCbackOnly, kBurst };
+
+struct TermRun {
+    std::vector<Access> bus; std::vector<u32> stermAt; u32 d2 = 0;
+    int firstFill = 0;   // reads of the line [kLine, kLine + 16) by the step that first reads it
+};
+
+TermRun runTerm(void (*build)(Asm &), int answer, u32 line = 0)
+{
+    auto c = std::make_unique<TestCpu>();
+    c->setModel(Model::M68030);
+    c->stermAnswer = answer;
+    for (u32 base : { 0x20000u, 0x60000u })
+        for (u32 i = 0; i < 4; i++) c->put32(base + 4 * i, 0x01010101u * (i + 1));
+    { Asm s{*c, 0x21000}; s.loop(3).rts(); }      // a 32-bit port
+    { Asm s{*c, 0x61000}; s.loop(3).rts(); }      // a 16-bit port
+    Asm a{*c, 0x1000};
+    build(a);
+    c->put16(kEnd, 0x60FE);
+    c->put32(0, kStack); c->put32(4, 0x1000);
+    c->reset();
+    std::vector<Step> steps;
+    run(*c, 100000, steps);
+    TermRun r;
+    for (auto &s : steps) {
+        r.bus.insert(r.bus.end(), s.bus.begin(), s.bus.end());
+        if (!r.firstFill) r.firstFill = reads(s.bus, line, line + 16);
+    }
+    r.stermAt = c->stermAt; r.d2 = c->getD(2);
+    return r;
+}
+
+int askedIn(const std::vector<u32> &at, u32 lo, u32 hi)
+{
+    int n = 0;
+    for (u32 a : at) n += a >= lo && a < hi;
+    return n;
+}
+
+// MOVE.L of the third, then the fourth long word of a line.
+void dBurst32(Asm &a) { a.setCacr(CACR::ED | CACR::DBE).moveLAbsD2(0x20008).moveLAbsD2(0x2000C).end(); }
+void dBurst16(Asm &a) { a.setCacr(CACR::ED | CACR::DBE).moveLAbsD2(0x60008).moveLAbsD2(0x6000C).end(); }
+void iBurst32(Asm &a) { a.setCacr(CACR::E | CACR::IBE).jsr(0x21000).end(); }
+void iBurst16(Asm &a) { a.setCacr(CACR::E | CACR::IBE).jsr(0x61000).end(); }
+
+const char *answerName(int answer)
+{
+    switch (answer) {
+        case kDefault: return "default"; case kAsync: return "0"; case kSync: return "STERM";
+        case kCbackOnly: return "CBACK"; default: return "STERM|CBACK";
+    }
+}
+
+void checkTermination030()
+{
+    // ── The default answer is today's: every 32-bit port bursts ──────────
+    {
+        TestCpu c;
+        c.setModel(Model::M68030);
+        CHECK(c.defaultSterm(0x20000) == (STERM | CBACK) && c.defaultSterm(0x60000) == 0 &&
+              c.defaultSterm(0xA0000) == 0,
+              "default sterm(): %X/%X/%X for 32/16/8-bit ports, expected 3/0/0",
+              c.defaultSterm(0x20000), c.defaultSterm(0x60000), c.defaultSterm(0xA0000));
+    }
+    for (int answer : kAnswers) {
+        const bool bursts = answer == kDefault || answer == kBurst;
+        // ── Data cache, 32-bit port: a burst needs STERM and CBACK ───────
+        // Burst: the miss on $20008 reads the whole line (wrap-around), the
+        // MOVE.L of $2000C hits. Single entry: two long reads.
+        const TermRun d = runTerm(dBurst32, answer);
+        CHECK(reads(d.bus, 0x20000, 0x20010, 4) == (bursts ? 4 : 2) && d.d2 == 0x04040404,
+              "data, 32-bit port, sterm %s: %d long reads of the line, expected %d; D2=%08X",
+              answerName(answer), reads(d.bus, 0x20000, 0x20010, 4), bursts ? 4 : 2, d.d2);
+        // ── Data cache, 16-bit port: never a burst, never asked ──────────
+        const TermRun d16 = runTerm(dBurst16, answer);
+        CHECK(reads(d16.bus, 0x60000, 0x60010, 2) == 4 && askedIn(d16.stermAt, 0x40000, 0x80000) == 0,
+              "data, 16-bit port, sterm %s: %d word reads of the line (expected 4), sterm() "
+              "asked %d times there (expected 0)", answerName(answer),
+              reads(d16.bus, 0x60000, 0x60010, 2), askedIn(d16.stermAt, 0x40000, 0x80000));
+        // ── Instruction cache, the same rule ─────────────────────────────
+        // The subroutine and its prefetch span the whole line ($21000-$2100F),
+        // fetched once in either mode; a burst reads it all in the step of
+        // the first miss (the JSR), a single-entry fill one long word there.
+        const TermRun i = runTerm(iBurst32, answer, 0x21000);
+        CHECK(reads(i.bus, 0x21000, 0x21010, 4) == 4 && i.firstFill == (bursts ? 4 : 1),
+              "instruction, 32-bit port, sterm %s: %d long reads of the line (expected 4), "
+              "%d by the first miss (expected %d)", answerName(answer),
+              reads(i.bus, 0x21000, 0x21010, 4), i.firstFill, bursts ? 4 : 1);
+        const TermRun i16 = runTerm(iBurst16, answer, 0x61000);
+        CHECK(reads(i16.bus, 0x61000, 0x61010, 2) == 8 && i16.firstFill == 2 &&
+              askedIn(i16.stermAt, 0x40000, 0x80000) == 0,
+              "instruction, 16-bit port, sterm %s: %d word reads (expected 8), %d by the first "
+              "miss (expected 2), sterm() asked %d times there (expected 0)", answerName(answer),
+              reads(i16.bus, 0x61000, 0x61010, 2), i16.firstFill,
+              askedIn(i16.stermAt, 0x40000, 0x80000));
+    }
+
+    // ── Fill charge: +1 only for a 68030 DSACK fill from a 32-bit port ───
+    // 8 x NOP + DBF, 200 passes, five long words per pass. CACR = 0: every
+    // long word is a fill (the 68020 manual loop's 32 clocks per pass, as
+    // checkManualLoops holds for the 68020); CACR = E: every fetch hits (22)
+    // and sterm() is never asked. A 16-bit port adds 4 per fill (52) whatever
+    // the answer, and is never asked. The default reproduces today's counts.
+    for (Model model : { Model::M68030, Model::M68020 }) {
+        modelName = model == Model::M68030 ? "68030" : "68020";
+        for (int answer : kAnswers) {
+            const bool slow = model == Model::M68030 && (answer == kAsync || answer == kCbackOnly);
+            int asked = 0, askedHit = 0, asked16 = 0;
+            const LoopRun cold = runLoop(model, 0x4E71, 8, 0, 0x1000, answer, &asked);
+            const LoopRun warm = runLoop(model, 0x4E71, 8, CACR::E, 0x1000, answer, &askedHit);
+            const LoopRun narrow = runLoop(model, 0x4E71, 8, 0, 0x41000, answer, &asked16);
+            CHECK(cold.warm == (slow ? 37.0 : 32.0),
+                  "CACR=0, 32-bit port, sterm %s: %.2f clocks per pass, expected %d",
+                  answerName(answer), cold.warm, slow ? 37 : 32);
+            CHECK(warm.warm == 22.0, "cache hits, sterm %s: %.2f clocks per pass, expected 22",
+                  answerName(answer), warm.warm);
+            CHECK(narrow.warm == 52.0, "CACR=0, 16-bit port, sterm %s: %.2f clocks per pass, "
+                  "expected 52", answerName(answer), narrow.warm);
+            CHECK(askedHit == 0 && asked16 == 0 && (model == Model::M68030 || asked == 0),
+                  "sterm %s: asked %d times on hits, %d on a 16-bit port, %d on the %s "
+                  "(expected 0, 0, %s)", answerName(answer), askedHit, asked16, asked,
+                  modelName, model == Model::M68030 ? "any" : "0");
+            CHECK(model == Model::M68020 || asked > 0,
+                  "sterm %s: never asked on 68030 fills from a 32-bit port", answerName(answer));
+        }
+    }
+    modelName = "68030";
 }
 
 // ── Save state: lines, latch and cycle budget travel (MoiraCompat.h) ────
@@ -912,11 +1079,13 @@ int main(int argc, char **argv)
     modelName = "68030";
     checkCiin030();
     checkCdis(Model::M68030);
+    checkTermination030();
     if (failures) {
         std::printf("[icache020_test] FAIL: %d check(s)\n", failures);
         return 1;
     }
     std::printf("[icache020_test] OK: 68020/EC020 i-cache hit/miss, port split, "
-                "E/F/CE/C, FC2 tag, stale code, cycles, save state, CDIS; 68030 CIIN, CDIS\n");
+                "E/F/CE/C, FC2 tag, stale code, cycles, save state, CDIS; 68030 CIIN, CDIS, "
+                "STERM/CBACK\n");
     return 0;
 }

@@ -20,6 +20,7 @@
 #pragma once
 #include "DeviceSnapshot.h"
 #include "CoreConfig.h"
+#include "BusPort.h"
 #include "DaynaPortBus.h"
 #include "jit/JitGuard.h"
 #include "Via6522.h"
@@ -398,4 +399,12 @@ public:
     // [F] IIvx, IIvi: schematics not read; negated by the same reading as the
     //     V8 boards. Settled by: their schematics.
     static constexpr bool ciin(uint32_t) noexcept { return false; }
+
+    // ── Bus port: width and termination (boardBusPort, MoiraCpu.h) ──
+    // Per-region table: tests/bus_port_board.tsv (bus_port_board_test).
+    // [F] IIvx, IIvi: RAM, ROM $40000000, I/O $50000000, VRAM $60000000 and
+    //     the NuBus slots not read. Settled by: their schematics.
+    // bus-port-pending: hardware unread; modelled 16-bit DSACK at every
+    //     address (Moira's default width).
+    static constexpr pom68k::BusPort busPort(uint32_t) noexcept { return pom68k::bus::kPort16; }
 };

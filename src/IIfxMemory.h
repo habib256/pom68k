@@ -39,6 +39,7 @@
 #pragma once
 #include "DeviceSnapshot.h"
 #include "CoreConfig.h"
+#include "BusPort.h"
 #include "AdbLine.h"
 #include "ApplePic.h"
 #include "Asc.h"
@@ -344,4 +345,16 @@ public:
     // [F] IIfx: schematic not read; negated by the same reading as the other
     //     030 boards. Settled by: the IIfx logic board schematic.
     static constexpr bool ciin(uint32_t) noexcept { return false; }
+
+    // ── Bus port: width and termination (boardBusPort, MoiraCpu.h) ──
+    // Per-region table: tests/bus_port_board.tsv (bus_port_board_test).
+    // [B] RAM $00000000-$3FFFFFFF and ROM $40000000-$4FFFFFFF: 32-bit, the
+    //     FMC answers in burst mode (GMFH PDF pp. 158-159).
+    // [B] I/O $50000000-$5FFFFFFF: the OSS terminates with DSACKx (same
+    //     pages); [F] its width per region.
+    // [F] NuBus $60000000-$FFFFFFFF. Settled by: the IIfx schematic or a bus
+    //     capture.
+    // bus-port-pending: modelled 16-bit DSACK at every address (Moira's
+    //     default width); hardware RAM and ROM 32-bit STERM | CBACK.
+    static constexpr pom68k::BusPort busPort(uint32_t) noexcept { return pom68k::bus::kPort16; }
 };

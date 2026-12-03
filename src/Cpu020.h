@@ -61,29 +61,8 @@ private:
     int cacrFlushPolicy_ = -1;      // -1 = the board's own answer (didChangeCACR)
     moira::u16 read16OnReset(moira::u32 addr) const override;
     void didChangeCACR(moira::u32 value) override;
-    // The port width of the addressed device, asked by Moira for both
-    // models of this wrapper: the 68020 (Mac II, II FDHD) and the 68030
-    // (IIx, IIcx, SE/30). Every model on its Core::C68020 path consults it
-    // for data reads and writes (readBus/writeBus, readLongSplit), for the
-    // 020/030 cache fills and for the code-fetch charge (readInstr: +4 on a
-    // port narrower than 32 bits); on the 68030 a 32-bit answer also makes
-    // a line burst-fillable (Cache::burstEnabled, with CACR IBE/DBE). A
-    // 32-bit long still reaches the board as two read16 calls
-    // (MoiraCompat::read32), so only the charge and the split differ.
-    // [B] Guide to the Macintosh Family Hardware 2nd ed., PDF pp. 136, 173,
-    // 177: the GLUE generates DSACKx; RAM and ROM answer as a 32-bit port
-    // (Designing Cards and Drivers 3rd ed., PDF p. 358: the SE/30 answers
-    // RAM with /DSACK0 and /DSACK1), every I/O device address with /DSACK0
-    // alone, an 8-bit port. STERM is pulled up (IIcx 050-0245-A sheet 1,
-    // SE/30 050-0253-01), so no cycle of these boards can burst.
-    // Not modelled per region: 32 bits everywhere, so I/O is answered as a
-    // 32-bit port, and Moira would burst-fill a line the board cannot. The
-    // burst is unreached at the Finder: the 97221136 ROM never sets IBE or
-    // DBE, and System 7.0 on the SE/30 writes CACR = $2109.
-    // docs/CACHE_BUS_030.md holds the per-region table and the plan.
-    // [F] Unknown: the NuBus slot space's width and termination through
-    // the NuChip. Settled by: the Mac II/IIx schematics or a bus capture.
-    moira::u8 dsack(moira::u32) const override { return moira::DSACK_32; }
+    // The port width and termination (dsack, sterm) are the board's:
+    // MacIIMemory::busPort, relayed by MoiraCpu.
     // Inline: this is the tail of every sync() charge (MoiraCpu::sync).
     void catchUp() { if (clock >= periphDeadline_) [[unlikely]] flushTicks(); }
 

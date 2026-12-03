@@ -37,6 +37,7 @@
 #pragma once
 #include "DeviceSnapshot.h"
 #include "CoreConfig.h"
+#include "BusPort.h"
 #include "DaynaPortBus.h"
 #include "jit/JitGuard.h"
 #include "Via6522.h"
@@ -461,4 +462,18 @@ public:
     //     030PU net, pulled up by 1K (R59).
     // [F] IIsi: schematic not read. Settled by: the IIsi schematic.
     static constexpr bool ciin(uint32_t) noexcept { return false; }
+
+    // ── Bus port: width and termination (boardBusPort, MoiraCpu.h) ──
+    // Per-region table: tests/bus_port_board.tsv (bus_port_board_test).
+    // [B] RAM $00000000-$3FFFFFFF (the IIci's video is RAM bank A): 32-bit,
+    //     the MDU asserts STERM and CBACK, so a line bursts (IIci: SCH
+    //     mac_iici.pdf PDF p. 7, MDU STERM pin 89, CBACK pin 95; GMFH PDF
+    //     p. 234. IIsi: DCD3 PDF pp. 69, 358, 385).
+    // [B] IIci I/O $50000000-$5FFFFFFF: the MDU's /DSACK0 alone, an 8-bit
+    //     port (GMFH PDF p. 181).
+    // [F] ROM $40000000-$4FFFFFFF, the IIsi's I/O, NuBus/PDS
+    //     $60000000-$FFFFFFFF. Settled by: the IIsi schematic, a bus capture.
+    // bus-port-pending: modelled 16-bit DSACK at every address (Moira's
+    //     default width); hardware RAM 32-bit STERM | CBACK, IIci I/O 8-bit.
+    static constexpr pom68k::BusPort busPort(uint32_t) noexcept { return pom68k::bus::kPort16; }
 };

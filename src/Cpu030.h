@@ -157,13 +157,7 @@ private:
     void checkCoprocessorBus(moira::u32 addr) const;
     moira::u8 read8(moira::u32 addr) const override;
     moira::u16 read16(moira::u32 addr) const override;
-    // Port width for every V8 profile and model (data, cache fills, fetch
-    // charge: see Cpu020.h). [B] LC II 051-0021 sheets 2-3 and DCD3 Table
-    // 12-1: RAM is a 16-bit V8 port, STERM is pulled up (no burst). Not
-    // per region: the 32-bit ROM wiring (four x8 parts on D0-D31, sheet 6)
-    // is answered as 16 bits. [F] the V8's DSACK code per region; settled
-    // by a bus capture on an LC II (docs/CACHE_BUS_030.md § 5, § 8).
-    moira::u8 dsack(moira::u32) const override { return moira::DSACK_16; }
+    // Port width and termination: V8Memory::busPort, relayed by MoiraCpu.
     void write8(moira::u32 addr, moira::u8 value) const override;
     void write16(moira::u32 addr, moira::u16 value) const override;
     friend pom68k::MoiraCpu<Cpu030, V8Memory>;

@@ -228,11 +228,11 @@ caught it.
   sub-480-line mode still fires once per frame. (The old `vtotal_ > 480`
   guard that pinned such modes to the legacy 60 Hz / 525-line shape is
   gone — `Dafb.cpp:403-408`.)
-- **V8 frame geometry is pinned to the 12" modeline** (`V8Memory.h:599`, `:574-580`:
+- **V8 frame geometry is pinned to the 12" modeline** (`V8Memory.h:600`, `:574-580`:
   `montype_` defaults to 2, 512×384, and the frame constants are computed
   from that dot clock) whatever the monitor sense says. MAME pins the 13"
   instead, and of the four gate arrays only **RBV** re-derives the frame
-  from the sense (`RbvMemory::recalcFrame`, `RbvMemory.h:314`,
+  from the sense (`RbvMemory::recalcFrame`, `RbvMemory.h:315`,
   `RbvMemory.cpp:129`). A
   *different* choice from MAME's, not a lesser one — neither is
   sense-driven. → **Reopen now that** the V8 monitor sense is selectable
@@ -306,7 +306,7 @@ Twelve wrappers, one per platform: `Cpu68k` (the compacts, cycle-exact
   each `catchUp()` is `if (clock < periphDeadline_) return;`). Their
   `kPeriphBatch` constant survives only as the **upper bound** on a
   computed deadline, and on `Cpu030` also as the explicit non-conformant
-  cadence of the Egret/Cuda HLE fallback (`Cpu030.h:242-244`).
+  cadence of the Egret/Cuda HLE fallback (`Cpu030.h:236-238`).
 
   Still on a batch by default, three wrappers — but the story changed on
   **2026-08-13**: two of them now HAVE the deadline, measured, and it is
@@ -913,9 +913,9 @@ same class of mistake as the false green in § 5.
 the drain is a fixed 22 257 Hz via fractional accumulators. **Four** flavours
 share the file, each pinned by the version byte its `$800` returns:
 `AscV8` — one class, two identities: version `$E8` on the V8/VASP
-integrations and `$E9` on the Duo (`MscMemory.h:309`)
+integrations and `$E9` on the Duo (`MscMemory.h:310`)
 and version `$00` on the Mac II / IIfx / IIci **discrete** cell, which is
-exactly what `AscV8::classic()` tests (`Asc.h:146`, `MacIIMemory.h:353`);
+exactly what `AscV8::classic()` tests (`Asc.h:146`, `MacIIMemory.h:354`);
 `AscSonora` (`$BC`, Spice/Sonora — `Asc.cpp:566-572`),
 `AscIosb` (`$BB`, Q605 stereo — `:393`) and `AscEasc` (`$B0`, the real EASC
 on the discrete-040 Quadra 700/900/950 — `:754`, landed as MAME-audit action
@@ -1299,7 +1299,7 @@ IIfx, IIci, the Centris/Quadra DJMEMC boards, the Quadra 700 and the 68030
 PowerBooks — `CentrisMemory.h`, `Q700Memory.h` and `Pb030Memory.h` each hold
 an `Rtc rtc_`), the Egret/Cuda XPRAM (V8, Sonora, VASP, IIsi, Q605, Q630,
 and the Quadra 900/950, whose Egret replaces the discrete chip), or the PG&E's own internal RAM + 32 KB SRAM on the Duo
-(`MscMemory.h:184-191`, with MAME's `$91` power-flag scrub).
+(`MscMemory.h:185-192`, with MAME's `$91` power-flag scrub).
 
 - **`ScsiDisk` flat-HFS façade** (`ScsiDisk.cpp:43-208`, `ScsiDisk::applyFlatHfsFacade`): synthesizes an
   in-memory DDM + partition map + Apple_Driver43 in front of bare HFS `.dsk`

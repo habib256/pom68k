@@ -159,6 +159,31 @@ MOIRA_DEFAULT(u8 dsack(u32 addr) const, return DSACK_16;)
  */
 MOIRA_DEFAULT(bool ciin(u32 addr) const, return false;)
 
+/** @brief Returns the synchronous termination bits for the addressed device (68030)
+ *
+ * A 32-bit port terminates a bus cycle either asynchronously with DSACK0 and
+ * DSACK1 or synchronously with STERM. A device that asserts STERM can also
+ * acknowledge a burst request with CBACK. The result is a combination of the
+ * flags STERM and CBACK:
+ *
+ *   0              The device terminates with DSACK0 and DSACK1
+ *   STERM          The device terminates synchronously, without bursts
+ *   STERM | CBACK  The device terminates synchronously and supports bursts
+ *
+ * A cache miss with the burst bit set in the CACR (IBE or DBE) is filled in
+ * burst mode only if the device asserts both STERM and CBACK. Otherwise, the
+ * cache loads a single long word. A DSACK terminated instruction fetch that
+ * misses the cache takes a clock more than a synchronous one.
+ *
+ * The CPU calls this function on an instruction or data cache miss of a 68030
+ * model, for addresses at which dsack() reports a 32-bit port. It doesn't call
+ * it on a cache hit. The default implementation returns STERM | CBACK for a
+ * 32-bit port, so every 32-bit port supports bursts.
+ *
+ * @param addr  The physical address of the bus cycle
+ */
+MOIRA_DEFAULT(u8 sterm(u32 addr) const, return dsack(addr) == DSACK_32 ? u8(STERM | CBACK) : u8(0);)
+
 /** @brief Indicates whether the addressed device accepts the write cycle of TAS
  *
  * TAS reads a byte, sets bit 7 and writes the byte back in an indivisible

@@ -7,7 +7,10 @@ and Moira model today. Implemented 2026-12-03: CIIN answered by each board
 (§ 2, § 6) and the MMU mapping each ROM and System sets up, measured at the
 Finder (§ 4.3); the gates are in § 7. /CDIS implemented the same day:
 Moira's input (queue patch 18) and the GLUE boards' VIA2 PB0 relay (§ 3,
-§ 6). Bus termination remains a plan.*
+§ 6). Bus termination, the same day: Moira's `sterm()` delegate (queue
+patch 19) and each 68030 board's `busPort()` relay (§ 6, table in
+`tests/bus_port_board.tsv`), every board still answering what it answered
+before; the per-board switches are `TODO.md`'s.*
 
 Grades follow `CLAUDE.md` § Evidence grades. Schematic page numbers are
 one-based PDF pages; sheet numbers are the drawing's own where it prints
@@ -241,29 +244,53 @@ defaults to `DSACK_16`. Every model on the `Core::C68020` path (68020,
 68030, 68040) consults it in four places:
 - data reads and writes: `readLongSplit` at `extern/moira/Moira/MoiraDataflow_cpp.h:694-718`, plus the word paths;
 - the 020/030 cache fills (`burstFill()` reads through `read32`);
-- the code-fetch charge, `portSize` at `extern/moira/Moira/MoiraDataflow_cpp.h:987-988`: +2 for a fill, +4 more on a narrow port;
-- the 68030 burst decision, `burstEnabled()` at `extern/moira/Moira/Cache/Cache.cpp:116-119`, which treats any 32-bit answer as burst-capable — no STERM, no CBACK.
+- the code-fetch charge, `portSize` at `extern/moira/Moira/MoiraDataflow_cpp.h:987-1000`: +2 for a fill, +4 more on a narrow port;
+- the 68030 burst decision, `burstAcknowledged()` at `extern/moira/Moira/Cache/Cache.cpp:89-94`.
 
-`burstFill()` (`extern/moira/Moira/Cache/Cache.cpp:90-106`) charges no
-cycle for the three extra long words. `ciin()`
+Queue patch 19 (2026-12-03) adds the `sterm()` delegate
+(`extern/moira/Moira/MoiraInterface.h:185`): 0 for a DSACK-terminated port,
+`STERM`, or `STERM | CBACK`. A 68030 miss with IBE or DBE set bursts only
+from a 32-bit port answering both (`burstAcknowledged()`, UM030 § 6.1.3.2,
+§ 7.3.7), and a 68030 instruction fill from a 32-bit DSACK port costs one
+clock more than the two the fill is charged (§ 11.3.3, § 7.2.8, § 7.2.10).
+Its default is `STERM | CBACK` on a 32-bit port, else 0: the behaviour
+before the patch. It is asked on a 68030 miss from a 32-bit port only.
+
+`burstFill()` (`extern/moira/Moira/Cache/Cache.cpp:96-113`) charges no
+cycle for the three extra long words ([F], § 8). `ciin()`
 (`extern/moira/Moira/MoiraInterface.h:160`) is asked on a 68030 miss
 (`externallyInhibited`, `extern/moira/Moira/Cache/Cache.cpp:84-87`).
 
 Moira's /CDIS input is queue patch 18: `ICache::refresh()` and
-`DCache::refresh()` (`extern/moira/Moira/Cache/Cache.cpp:109-113`,
-`:209-213`) compute `active` from `emulated`, the CACR and `!cdis`, and
+`DCache::refresh()` (`extern/moira/Moira/Cache/Cache.cpp:115-119`,
+`:215-219`) compute `active` from `emulated`, the CACR and `!cdis`, and
 `Moira::setCDIS()` calls both on a change. The data paths test it before
 `readDataCache` (`extern/moira/Moira/MoiraDataflow_cpp.h:828`) and
-`writeDataCache` (`extern/moira/Moira/MoiraDataflow_cpp.h:1065`).
+`writeDataCache` (`extern/moira/Moira/MoiraDataflow_cpp.h:1077`).
 
-POM68K answers one width per wrapper:
+Each 68030 board answers both through its memory class (2026-12-03): a
+`static constexpr BusPort busPort(uint32_t)` (`src/BusPort.h`: the DSACK
+code and the STERM/CBACK flags) with the per-region evidence and grades in
+its comment, relayed by `pom68k::boardBusPort` to the `MoiraCpu::dsack()`
+and `sterm()` overrides (`src/MoiraCpu.h`), as CIIN is. A class that states
+nothing gets Moira's defaults (the 68040 boards, whose `Moira040Cpu` keeps
+its own `dsack()`, and the Portable). Each answer is still the one the
+machine had before, the same at every address:
 
-| Wrapper | `dsack()` | Boards | Where |
+| Memory class | `busPort()` | Boards | Before |
 |---|---|---|---|
-| `Cpu020` | `DSACK_32` | II, II FDHD, IIx, IIcx, SE/30 | `src/Cpu020.h:86` |
-| `Cpu030` | `DSACK_16` | LC, LC II, Classic II, Color Classic, Mac TV | `src/Cpu030.h:166` |
-| `Moira040Cpu` | `DSACK_16` | 68040 boards (the 040 has no DSACK sizing; a calibration choice) | `src/Moira040Cpu.h:215` |
-| all other 030 wrappers | Moira default `DSACK_16` | IIci, IIsi, IIfx, Sonora, VASP, PowerBooks, Duos | — |
+| `MacIIMemory` | 32-bit, `STERM \| CBACK` | II, II FDHD, IIx, IIcx, SE/30 | `Cpu020`'s fixed `DSACK_32`, Moira's default termination |
+| `V8Memory` | 16-bit | LC, LC II, Classic II, Color Classic, Mac TV | `Cpu030`'s fixed `DSACK_16` |
+| `RbvMemory`, `IIfxMemory`, `SonoraMemory`, `VaspMemory`, `Pb030Memory`, `MscMemory` | 16-bit | IIci, IIsi, IIfx, Sonora, VASP, PowerBooks, Duos | Moira's default `DSACK_16` |
+| (`Moira040Cpu`) | `DSACK_16` | 68040 boards (the 040 has no DSACK sizing; a calibration choice) | unchanged, `src/Moira040Cpu.h:215` |
+
+Every override compiles to a constant return, as the wrappers' fixed
+`dsack()` did. `tests/bus_port_board.tsv` holds one row per board and
+region: bounds, the hardware's width and termination with grades and
+sources (§ 5), and the modelled answer; `bus_port_board_test` checks each
+class against the model columns and lists the rows where the model still
+differs from the hardware (15 on 2026-12-03, the `bus-port-pending`
+comments). `grep -rn bus-port-pending src/` lists the classes to switch.
 
 `ciin()` is each board's (`*Memory::ciin()`, relayed by `MoiraCpu::ciin`,
 § 2): negated everywhere. `read32` is always two `read16` calls
@@ -336,18 +363,28 @@ nothing, which is correct since no cache card is emulated.
   chunk's pin byte contradicts the restored VIA2 the pin follows VIA2 in
   both restore orders; `setCDIS()` has one caller, `MacIIMemory.cpp`.
 
+- `icache020_test` § `checkTermination030` (asset-none, the core, queue
+  patch 19): on a 32-bit port a 68030 data or instruction miss with
+  DBE/IBE bursts the whole line for the default answer and `STERM | CBACK`,
+  and fills one long word for 0, `STERM` alone and `CBACK` alone; a 16-bit
+  port never bursts and is never asked; 8 x NOP + DBF with the cache off
+  costs 32 clocks a pass (37 for 0 and `CBACK` alone on the 68030, 32 on
+  the 68020 whatever the answer), 22 with every fetch a hit, 52 from a
+  16-bit port, and `sterm()` is never asked on a hit. The default answer
+  reproduces the previous counts.
+- `bus_port_board_test` (asset-none, the boards): each relayed memory
+  class against `tests/bus_port_board.tsv` (both bounds, the middle and
+  every 16 MB of each region), every profile with RAM, ROM and I/O rows;
+  the rows where the model differs from the hardware are printed.
+
 **Gates still planned**
 
-- Asset-none, CPU level (extend `icache020_test` and `berr020_test`, which already switch the port width):
-  - a 32-bit DSACK miss with IBE set fills one entry, STERM with CBACK fills four;
-  - cycle counts per port width;
-  - `tools/dirk_moira` replays unchanged.
-- Asset-none, board level: one TSV of (board, region, width, termination, grade, source) checked against each `*Memory` answer.
+- `tools/dirk_moira` replay of the oracle vectors on the queue with patch 19.
 
 **Expected blast radius**
 
 - /CDIS: none, since no ROM drives it.
-- Termination: the boot etalons of the IIci, IIsi, IIfx, Duo, PowerBook 140, LC II and Classic II, and the timing-sensitive gates (`lcii_asc_chime_etalon`, `cclassic_asc_chime_etalon`, `iifx_input_etalon`, `duo230_sleep_etalon`, `lcii_simcity_etalon`, agent frame budgets). Settled-screen pixel pins should hold.
+- Termination, at each board's switch (none moved on 2026-12-03, every answer being the previous one): the boot etalons of the IIci, IIsi, IIfx, Duo, PowerBook 140, LC II and Classic II, and the timing-sensitive gates (`lcii_asc_chime_etalon`, `cclassic_asc_chime_etalon`, `iifx_input_etalon`, `duo230_sleep_etalon`, `lcii_simcity_etalon`, agent frame budgets). Settled-screen pixel pins should hold.
 
 ## 8. Open [F] items and what settles each
 

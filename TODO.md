@@ -435,13 +435,65 @@ Chaque ligne d'une liste se corrige (correctif de la file), se tranche
   (p. 301) disent que l'instruction ne modifie aucun registre interne. Choix
   délibéré de sa part : à lui soumettre en discussion avant tout correctif ;
   vérifier d'abord ce que les ROM Macintosh attendent après un RESET.
-- [ ] **Terminaison de bus par région** (largeur DSACK, STERM, CBACK/rafale
-  par carte, `docs/CACHE_BUS_030.md` § 5-7) : chaque `*Memory` répond pour
-  sa région, `dsack()` ne fait que relayer ; délégué STERM/CBACK au cœur.
-  Requalification attendue des etalons sensibles au temps (boots IIci, IIsi,
-  IIfx, Duo, PowerBook 140, LC II, Classic II ; `lcii_asc_chime_etalon`,
-  `cclassic_asc_chime_etalon`, `iifx_input_etalon`, `duo230_sleep_etalon`,
-  `lcii_simcity_etalon`, budgets d'agent).
+- [ ] **Terminaison de bus par région : basculer chaque carte.** Le cœur
+  sait le dire depuis le 2026-12-03 (correctif 19 de la file, délégué
+  `sterm()`), et chaque `*Memory` 68030 répond par son `busPort()` statique,
+  relayé par `pom68k::boardBusPort` (`src/MoiraCpu.h`) ; toutes rendent
+  encore la réponse d'avant. `tests/bus_port_board.tsv` porte, par carte et
+  région, le matériel noté et la valeur modélisée ; `bus_port_board_test`
+  liste les 15 lignes où ils diffèrent, et `grep -rn bus-port-pending src/`
+  les classes. Un basculement = la colonne « model » et le `busPort()` de
+  la carte changent ensemble, puis on requalifie ses etalons ; un écran
+  épinglé qui bouge (`tools/pixel_pins.tsv`) est l'arbitrage du
+  propriétaire, jamais un réalignement d'office. Dans l'ordre :
+  1. **GLUE (IIx, IIcx, SE/30 ; II et II FDHD pour la largeur)** : RAM et
+     ROM 32 bits DSACK (`0`, plus de rafale, +1 horloge par remplissage
+     d'instruction sur 68030), I/O 8 bits [B]. La réponse doit décoder
+     comme la carte : en mode 24 bits la GLUE replie l'adresse
+     (`physAddr()`), donc `busPort()` devient une fonction membre ici.
+     Etalons : `iix_boot`, `iicx_boot`, `se30_boot`, leurs `*_agent_boot`,
+     `*_cimap`, `iicx_824_8bit` ; `macii_*` et `maciifdhd_*` (largeur I/O).
+  2. **V8 (LC, LC II, Classic II)** : ROM 32 bits DSACK (largeur [F] :
+     câblage B, code DSACK du V8 inféré ; à trancher avant ou à basculer en
+     le disant). Etalons : `lc_boot`, `lcii_boot`, `classic2_boot`, leurs
+     agents, `lcii_asc_chime`, `lcii_simcity`, `lc_prober_oracle`, cimap.
+  3. **PowerBook 140/170 (Jaws)** : RAM 32 bits DSACK [B] (145/145B [F] :
+     même lecture). Jaws et Niagra/Pangola partagent `Pb030Memory` :
+     la réponse prend le modèle de la carte. Etalons : `pb140_boot`,
+     `pb170_boot`, `pb145*_boot`, `interp_pb14*`/`interp_pb170_boot`, agents.
+  4. **IIci, IIsi (RBV)** : RAM 32 bits `STERM | CBACK` (rafale réelle avec
+     CACR $3111), I/O du IIci 8 bits [B]. Etalons : `iici_boot`,
+     `iisi_boot`, `interp_iisi_boot`, agents, cimap.
+  5. **IIfx** : RAM et ROM 32 bits `STERM | CBACK` [B] ; I/O OSS en DSACK,
+     largeur [F]. Etalons : `iifx_boot`, `interp_iifx_boot`,
+     `iifx_input_etalon`, agent, cimap.
+  6. **Duo 210-270c, PowerBook 150 (MSC)** : RAM 32 bits `STERM | CBACK`
+     (lu sur la carte EVT ; production [F]), I/O 8 bits [B]. Etalons :
+     `duo*_boot`, `interp_duo230_boot`, `duo230_sleep_etalon`,
+     `duo_persist`, `duo_soak`, `msc_parity_test`, agents, cimap. Les Duo
+     280/280c (68040 sur `MscMemory`) relèvent du recalibrage 68040.
+  Les budgets de trame d'agent et les `*_cimap*` suivent chaque bascule.
+- [ ] **Terminaison : ce que le correctif 19 laisse au cœur** (correctifs
+  séparés, chacun avec sa preuve manuel et son test) : une erreur de bus sur
+  un mot suiveur de rafale ne prend pas d'exception, l'entrée reste
+  invalide (MC68030UM § 6.1.3.2, p. 319 ; `burstFill()` laisse filer la
+  `BusError` de `read32`) ; pas de CBREQ au premier accès d'un opérande à
+  cheval sur deux lignes (§ 6.1.3.2, p. 318 ; Moira lance la rafale) ; le
+  remplissage depuis un port 8 bits (quatre cycles DSACK, au moins
+  12 horloges, chargé +2 +4) ; le remplissage du 68020, toujours DSACK
+  (3 horloges au moins, MC68020UM § 5) mais chargé +2 comme un cycle
+  STERM du 68030.
+- [ ] **Terminaison : les [F]** — coût des mots suiveurs d'une rafale (non
+  facturés ; *se règle par* une mesure sur un 68030 à mémoire STERM, IIci) ;
+  CBACK relâché tôt, CIIN ou BERR sur les cycles 2-4 (§ 6.1.3.2, la carte
+  décide sur la première adresse) ; états d'attente par carte (Jaws « two
+  wait states », carte cache du IIci 5-2-2-2) ; largeurs et terminaisons
+  non lues (`docs/CACHE_BUS_030.md` § 8 items 4-6 : code DSACK du V8 par
+  région, ROM du IIci/IIsi, NuBus via le NuChip/BIU, Color Classic, Mac TV,
+  Sonora, VASP, Niagra, Pangola, Duo de production) ; proposer la branche
+  `68030-bus-termination` à Dirk (brouillon
+  `extern/moira/pr-drafts/68030-bus-termination.md`, jamais publié sans
+  l'accord du propriétaire sur le texte exact).
 
 ### Temps — le modèle de débit 030/040
 

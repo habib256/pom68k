@@ -985,7 +985,19 @@ Moira::readInstr(u32 addr)
         // Charge the fill of a longword that misses the cache, plus the narrow-port penalty.
         // Without cache emulation, every new longword is a miss.
         if (fill) budget.penalty += 2;
-        if (busAccess && portSize(dsack(phys)) != 4) budget.penalty += 4;
+        if (busAccess) {
+
+            if (portSize(dsack(phys)) != 4) {
+
+                budget.penalty += 4;
+
+            } else if (fill && (cpuModel == CPUModel::M68EC030 || cpuModel == CPUModel::M68030)) {
+
+                // The fill charge is a two-clock bus cycle (MC68030UM 11.3.3). A cycle terminated
+                // by DSACK takes at least three clocks (7.2.8), one terminated by STERM two (7.2.10).
+                if (!(sterm(phys) & STERM)) budget.penalty += 1;
+            }
+        }
 
         return result;
 

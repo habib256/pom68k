@@ -379,7 +379,7 @@ different address width, stack window, vectors, map and peripherals) plus
    **Still absent on Duos (JeDI has its own internal SWIM):** no floppy
    (the drive lives in the Dock; `MscMemory` has no SWIM), no drive sounds, no
    live CD-bay swap (`attachCdromEmpty` absent), and `mouseButton(bool)` takes
-   no index so button 1 is dropped (`MscMemory.h:198`).
+   no index so button 1 is dropped (`MscMemory.h:199`).
 4. ✅ **Input through the PMU**, both halves. The **keyboard matrix**
    (2026-08-13, `PgePmu`): rows selected on port C, columns on port A (X0-X7)
    and port B bits 0-2 (X8-X10), modifiers on port B bits 3-7, all active low,

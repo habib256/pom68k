@@ -86,6 +86,13 @@ Cache::externallyInhibited(u32 physical) const
     return layout == Layout::M68030 && moira.ciin(physical);
 }
 
+bool
+Cache::burstAcknowledged(u32 physical) const
+{
+    // A burst needs a 32-bit port that terminates with STERM and asserts CBACK
+    return portSize(moira.dsack(physical)) == 4 && (moira.sterm(physical) & (STERM | CBACK)) == (STERM | CBACK);
+}
+
 void
 Cache::burstFill(u32 logical, u32 physical, bool supervisor)
 {
@@ -115,7 +122,7 @@ ICache::refresh()
 bool
 ICache::burstEnabled(u32 phys) const
 {
-    return getLayout() == Layout::M68030 && (moira.reg.cacr & CACR::IBE) && portSize(moira.dsack(phys)) == 4;
+    return getLayout() == Layout::M68030 && (moira.reg.cacr & CACR::IBE) && burstAcknowledged(phys);
 }
 
 void
@@ -215,7 +222,7 @@ DCache::refresh()
 bool
 DCache::burstEnabled(u32 phys) const
 {
-    return getLayout() == Layout::M68030 && (moira.reg.cacr & CACR::DBE) && portSize(moira.dsack(phys)) == 4;
+    return getLayout() == Layout::M68030 && (moira.reg.cacr & CACR::DBE) && burstAcknowledged(phys);
 }
 
 void

@@ -5,6 +5,14 @@ add_executable(ciin_board_test tests/ciin_board_test.cpp)
 target_link_libraries(ciin_board_test PRIVATE pom68k_core)
 add_test(NAME ciin_board_test COMMAND ciin_board_test)
 
+# Bus port per board and region (docs/CACHE_BUS_030.md § 5): each memory
+# class's busPort() against tests/bus_port_board.tsv; rows where the model
+# differs from the hardware are listed, not failed. Core half: icache020_test.
+add_executable(bus_port_board_test tests/bus_port_board_test.cpp)
+target_link_libraries(bus_port_board_test PRIVATE pom68k_core)
+add_test(NAME bus_port_board_test COMMAND bus_port_board_test
+         ${CMAKE_CURRENT_SOURCE_DIR}/tests/bus_port_board.tsv)
+
 # /CDIS on the GLUE boards (docs/CACHE_BUS_030.md § 3): MacIIMemory relays
 # VIA2 PB0 to the CPU pin; the core half is icache020_test's checkCdis. Runs
 # from the source tree: it also checks that no other board calls setCDIS().

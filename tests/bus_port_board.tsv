@@ -1,0 +1,62 @@
+# Bus port per board and region: what the hardware answers a bus cycle and what POM68K models.
+# Held by bus_port_board_test (cmake/Pom68kCacheMapGates.cmake): each memory class's busPort()
+# (relayed to Moira's dsack()/sterm() by pom68k::boardBusPort, src/MoiraCpu.h) must equal the
+# model columns at the bounds and across each region; rows whose known hardware answer differs
+# from the model are listed, not failed: they are the remaining switches (TODO.md).
+# Evidence and sources: docs/CACHE_BUS_030.md § 1, § 5 (grades per CLAUDE.md; page numbers are
+# one-based PDF pages; GMFH, DCD3 and SCH as in that note's § 0).
+# board: the memory class; profiles: catalogue slugs whose CPU wrapper relays it.
+# lo, hi: inclusive physical bounds in the board's own decode (V8: A31 + A23-A0).
+# width: 32, 16, 8 or ? (unknown); term: dsack (DSACKx), sterm (STERM, no burst),
+# burst (STERM and CBACK), ? (unknown), - (no such input: 68040). A 16- or 8-bit port is
+# DSACK-terminated by construction (MC68030UM-1989 § 7.2.10: STERM is for 32-bit ports).
+board	profiles	region	lo	hi	hw_width	width_grade	hw_term	term_grade	source	model_width	model_term
+MacIIMemory	macii,maciifdhd,iix,iicx,se30	RAM	00000000	3FFFFFFF	32	B	dsack	B	GMFH pp. 136, 173, 177; DCD3 p. 358 (SE/30 RAM: DSACK0 and DSACK1); STERM and CBACK pulled up: SCH IIcx 050-0245-A p. 1, SE/30 p. 8	32	burst
+MacIIMemory	macii,maciifdhd,iix,iicx,se30	ROM	40000000	4FFFFFFF	32	B	dsack	B	GMFH pp. 136, 173, 177; STERM and CBACK pulled up (as RAM)	32	burst
+MacIIMemory	macii,maciifdhd,iix,iicx,se30	I/O	50000000	5FFFFFFF	8	B	dsack	B	GMFH p. 177: every device address acknowledged with GLUE /DSACK0 alone	32	burst
+MacIIMemory	macii,maciifdhd,iix,iicx,se30	NuBus	60000000	FFFFFFFF	?	F	?	F	NuChip not read; settled by the Mac II/IIx schematics or a bus capture	32	burst
+IIfxMemory	iifx	RAM	00000000	3FFFFFFF	32	B	burst	B	GMFH pp. 158-159: FMC burst	16	dsack
+IIfxMemory	iifx	ROM	40000000	4FFFFFFF	32	B	burst	B	GMFH pp. 158-159: FMC burst	16	dsack
+IIfxMemory	iifx	I/O	50000000	5FFFFFFF	?	F	dsack	B	GMFH pp. 158-159: the OSS terminates with DSACKx; width per region not read	16	dsack
+IIfxMemory	iifx	NuBus	60000000	FFFFFFFF	?	F	?	F	not read	16	dsack
+RbvMemory	iici	RAM	00000000	3FFFFFFF	32	B	burst	B	SCH mac_iici.pdf p. 7: MDU STERM pin 89, CBACK pin 95; GMFH p. 234; video in RAM bank A	16	dsack
+RbvMemory	iisi	RAM	00000000	3FFFFFFF	32	B	burst	B	DCD3 pp. 69, 358, 385: MDU STERM, burst	16	dsack
+RbvMemory	iici,iisi	ROM	40000000	4FFFFFFF	?	F	?	F	not read; settled by the schematics or a bus capture	16	dsack
+RbvMemory	iici	I/O	50000000	5FFFFFFF	8	B	dsack	B	GMFH p. 181: MDU /DSACK0 only	16	dsack
+RbvMemory	iisi	I/O	50000000	5FFFFFFF	?	F	?	F	IIsi schematic not read	16	dsack
+RbvMemory	iici,iisi	NuBus/PDS	60000000	FFFFFFFF	?	F	?	F	not read	16	dsack
+V8Memory	lc,lcii	RAM	00000000	009FFFFF	16	B	dsack	B	SCH 051-0021 pp. 2, 3 (V8 drives both DSACK lines, D16-D31); DCD3 Table 12-1 p. 307	16	dsack
+V8Memory	lc,lcii	ROM	00A00000	00AFFFFF	32	F	dsack	B	wiring 32 bits (four x8 on D0-D31, SCH 051-0021 p. 6; DCD3 Table 12-1), V8 DSACK code inferred; STERM and CBACK pulled up (SCH 051-0021 p. 2)	16	dsack
+V8Memory	lc,lcii	I/O	00F00000	00FFFFFF	?	F	?	F	V8 DSACK code per region (VRAM $F40000-$FBFFFF) unread; settled by the V8 ERS or a bus capture	16	dsack
+V8Memory	classic2	RAM	00000000	009FFFFF	16	B	dsack	B	SCH classic_ii.pdf p. 2 (as LC II)	16	dsack
+V8Memory	classic2	ROM	00A00000	00AFFFFF	32	F	dsack	F	wiring 32 bits (four x8 on D0-D31, SCH classic_ii.pdf p. 5), code inferred; CBACK pulled up (B), STERM unread	16	dsack
+V8Memory	classic2	I/O	00F00000	00FFFFFF	?	F	?	F	unread; the FPU/ROM slot is 16-bit, /DSACK1 only (SCH classic_ii.pdf p. 5)	16	dsack
+V8Memory	cclassic	RAM	00000000	009FFFFF	?	F	dsack	B	STERM and CBACK pulled up (SCH color_classic.pdf p. 1); widths unread	16	dsack
+V8Memory	cclassic	ROM	00A00000	00AFFFFF	?	F	dsack	B	STERM and CBACK pulled up (SCH color_classic.pdf p. 1)	16	dsack
+V8Memory	cclassic	I/O	00F00000	00FFFFFF	?	F	dsack	B	STERM and CBACK pulled up (SCH color_classic.pdf p. 1)	16	dsack
+V8Memory	mactv	RAM	00000000	009FFFFF	?	F	?	F	Mac TV schematic not read	16	dsack
+V8Memory	mactv	ROM	00A00000	00AFFFFF	?	F	?	F	Mac TV schematic not read	16	dsack
+V8Memory	mactv	I/O	00F00000	00FFFFFF	?	F	?	F	Mac TV schematic not read	16	dsack
+SonoraMemory	lc3,lc3plus,lc520,lc550,cclassic2	RAM	00000000	3FFFFFFF	?	F	?	F	not read	16	dsack
+SonoraMemory	lc3,lc3plus,lc520,lc550,cclassic2	ROM	40000000	4FFFFFFF	?	F	?	F	not read	16	dsack
+SonoraMemory	lc3,lc3plus,lc520,lc550,cclassic2	I/O	50000000	5FFFFFFF	?	F	?	F	not read	16	dsack
+SonoraMemory	lc3,lc3plus,lc520,lc550,cclassic2	VRAM	60000000	6FFFFFFF	?	F	?	F	not read	16	dsack
+VaspMemory	iivx,iivi	RAM	00000000	3FFFFFFF	?	F	?	F	not read	16	dsack
+VaspMemory	iivx,iivi	ROM	40000000	4FFFFFFF	?	F	?	F	not read	16	dsack
+VaspMemory	iivx,iivi	I/O	50000000	5FFFFFFF	?	F	?	F	not read	16	dsack
+VaspMemory	iivx,iivi	VRAM	60000000	6FFFFFFF	?	F	?	F	not read	16	dsack
+Pb030Memory	pb140,pb170	RAM	00000000	3FFFFFFF	32	B	dsack	B	DCD3 pp. 505-506 (32-bit, two wait states); STERM to TP341 with pull-up (SCH 050-0410 p. 2)	16	dsack
+Pb030Memory	pb145,pb145b	RAM	00000000	3FFFFFFF	32	F	dsack	F	the PowerBook 140/170 reading, not shown to cover the 145/145B	16	dsack
+Pb030Memory	pb140,pb145,pb145b,pb170	ROM	40000000	4FFFFFFF	?	F	?	F	not read	16	dsack
+Pb030Memory	pb140,pb145,pb145b,pb170	I/O	50000000	5FFFFFFF	?	F	?	F	not read	16	dsack
+Pb030Memory	pb140,pb145,pb145b,pb170	VRAM	FEE00000	FEEFFFFF	?	F	?	F	not read	16	dsack
+Pb030Memory	pb160,pb165,pb180,pb165c,pb180c	RAM	00000000	3FFFFFFF	?	F	?	F	Niagra and Pangola boards not read	16	dsack
+Pb030Memory	pb160,pb165,pb180,pb165c,pb180c	ROM	40000000	4FFFFFFF	?	F	?	F	not read	16	dsack
+Pb030Memory	pb160,pb165,pb180,pb165c,pb180c	I/O	50000000	5FFFFFFF	?	F	?	F	not read	16	dsack
+Pb030Memory	pb160,pb165,pb180	VRAM	60000000	6FFFFFFF	?	F	?	F	Niagra video, not read	16	dsack
+Pb030Memory	pb165c,pb180c	VRAM	FC000000	FCFFFFFF	?	F	?	F	Pangola video, not read	16	dsack
+MscMemory	duo210,duo230,duo250,duo270c,pb150	RAM	00000000	3FFFFFFF	32	B	burst	B	SCH powerbook_duo_metropolis_evt.pdf p. 8, U20: MSC STERM pin 98, CBREQ 100, CBACK 101 (EVT board; production boards and the PowerBook 150 unread)	16	dsack
+MscMemory	duo210,duo230,duo250,duo270c,pb150	ROM	40000000	4FFFFFFF	?	F	?	F	not read	16	dsack
+MscMemory	duo210,duo230,duo250,duo270c,pb150	I/O	50000000	5FFFFFFF	8	B	dsack	B	SCH powerbook_duo_metropolis_evt.pdf p. 8: MSC /DSACK0 only, D24-D31	16	dsack
+MscMemory	duo210,duo230,duo250,duo270c,pb150	VRAM	60000000	6FFFFFFF	?	F	?	F	GSC VRAM, not read	16	dsack
+MscMemory	duo280,duo280c	all	00000000	FFFFFFFF	32	B	-	B	68040 on the MSC: no dynamic bus sizing (MC68040UM-1993 § 7.2); the 68040 wrappers' 16-bit answer is the TODO's recalibration item	16	dsack

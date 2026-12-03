@@ -35,6 +35,7 @@
 #pragma once
 #include "DeviceSnapshot.h"
 #include "CoreConfig.h"
+#include "BusPort.h"
 #include "DaynaPortBus.h"
 #include "jit/JitGuard.h"
 #include "Via6522.h"
@@ -390,4 +391,19 @@ public:
     //     Settled by: their schematics. Moira samples it on a 68030 only;
     //     the Duo 280/280c run a 68040.
     static constexpr bool ciin(uint32_t) noexcept { return false; }
+
+    // ── Bus port: width and termination (boardBusPort, MoiraCpu.h) ──
+    // Per-region table: tests/bus_port_board.tsv (bus_port_board_test).
+    // [B] Duo EVT board RAM $00000000-$3FFFFFFF: 32-bit, the MSC drives
+    //     STERM (pin 98), takes CBREQ (100) and drives CBACK (101): bursts
+    //     (SCH powerbook_duo_metropolis_evt.pdf PDF p. 8, U20). [F] the
+    //     production boards and the PowerBook 150.
+    // [B] I/O $50000000-$5FFFFFFF: the MSC's /DSACK0 alone on D24-D31, an
+    //     8-bit port (same sheet).
+    // [F] ROM $40000000-$4FFFFFFF, GSC VRAM $60000000. Settled by: the
+    //     production schematics or a bus capture. The Duo 280/280c relay
+    //     this answer to a 68040, which has no dynamic bus sizing.
+    // bus-port-pending: modelled 16-bit DSACK at every address (Moira's
+    //     default width); hardware RAM 32-bit STERM | CBACK, I/O 8-bit.
+    static constexpr pom68k::BusPort busPort(uint32_t) noexcept { return pom68k::bus::kPort16; }
 };

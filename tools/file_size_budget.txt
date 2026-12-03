@@ -10,7 +10,7 @@ CLAUDE.md                                300
 cmake/Pom68kAfpGates.cmake               27
 cmake/Pom68kAgentGates.cmake             76
 cmake/Pom68kAudioGates.cmake             12
-cmake/Pom68kCacheMapGates.cmake          62
+cmake/Pom68kCacheMapGates.cmake          70
 cmake/Pom68kComponentGates.cmake         700
 cmake/Pom68kCorpusGates.cmake             12
 cmake/Pom68kCpuGates.cmake                  123

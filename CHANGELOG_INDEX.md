@@ -1,6 +1,6 @@
 # CHANGELOG — index by subsystem
 
-**Generated** by `tools/changelog_index.py` from the 914 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
+**Generated** by `tools/changelog_index.py` from the 915 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
 
 `CHANGELOG.md` carries two indexes of its own — [by date](CHANGELOG.md#index-by-date), newest first, and [by topic](CHANGELOG.md#index-by-topic), phrased as the question a reader arrives with. This third one answers a different question: *everything that ever happened to one subsystem*.
 
@@ -9,7 +9,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 | Subsystem | Entries |
 |---|---:|
 | [JIT — the second execution engine](#jit--the-second-execution-engine) | 118 |
-| [CPU cores, MMU, FPU and the WinUAE oracle](#cpu-cores-mmu-fpu-and-the-winuae-oracle) | 184 |
+| [CPU cores, MMU, FPU and the WinUAE oracle](#cpu-cores-mmu-fpu-and-the-winuae-oracle) | 185 |
 | [MCU firmware LLE — Egret, Cuda, PIC, PG&E](#mcu-firmware-lle--egret-cuda-pic-pge) | 38 |
 | [Storage — SCSI, IWM, SWIM, media](#storage--scsi-iwm-swim-media) | 106 |
 | [Video — decoders, the raster beam, DAFB](#video--decoders-the-raster-beam-dafb) | 32 |
@@ -329,6 +329,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 - **2026-12-02** — [The queue rebased onto Dirk's 5011f37 (#55, #56, #58 merged), 17 patches; our #58 had made instruction fetches read-modify-write cycles (patch 17); upstream's 68000 MOVEM.L now matches the manual, and the Portable pins moved](CHANGELOG.md#2026-12-02-rebase-5011f37)
 - **2026-12-03** — [Save states adopt Dirk's Moira::serialize() for the CPU; the ATCs now travel (format v42)](CHANGELOG.md#2026-12-03-moira-serialize)
 - **2026-12-03 (second)** — [CIIN is each board's answer (negated everywhere), and the MMU mapping the ROMs build was measured at the Finder: no 68030 profile leaves I/O cachable](CHANGELOG.md#2026-12-03-ciin-cimap)
+- **2026-12-03 (seventh)** — [Bus termination reaches the core (queue patch 19, sterm()) and each 68030 board's memory class; every board still answers what it did, and 15 regions are listed where that differs from the hardware](CHANGELOG.md#2026-12-03-bus-termination)
 - **2026-12-03 (sixth)** — [A save state taken with another FPU option loads again, into the session's configuration; only another CPU model is refused](CHANGELOG.md#2026-12-03-fpu-option-states)
 - **2026-12-03 (third)** — [/CDIS is modelled: Moira takes the pin (queue patch 18, format v43) and the GLUE boards drive it from VIA2 PB0, which no ROM writes](CHANGELOG.md#2026-12-03-cdis-glue)
 

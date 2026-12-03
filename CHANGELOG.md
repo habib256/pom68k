@@ -298,6 +298,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ### CPU cores, MMU/FPU, and the WinUAE oracle
 
+- **what port width and termination does each 68030 board answer, and where does that still differ from the hardware?** → [2026-12-03 (seventh) — Bus termination reaches the core and each board's memory class](#2026-12-03-bus-termination)
 - **When does the 68040 cache replacement counter advance, and do the JIT paths keep it?** → [On every cache access](#2026-11-10-cache040-counter)
 
 - **What does an instruction fetch cost on the 68020, cached or not?** → [A hit adds nothing to the cache-case tables, a bus fetch adds 2 on a 32-bit port: warm loops land on the manual's cache case, 2026-11-21](#2026-11-21-icache-020-on)
@@ -630,6 +631,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-03 (seventh) — Bus termination reaches the core (queue patch 19, sterm()) and each 68030 board's memory class; every board still answers what it did, and 15 regions are listed where that differs from the hardware](#2026-12-03-bus-termination)
 - [2026-12-03 (sixth) — A save state taken with another FPU option loads again, into the session's configuration; only another CPU model is refused](#2026-12-03-fpu-option-states)
 - [2026-12-03 (fifth) — The Portable and PowerBook 100 pins exchanged by the owner: the four red Portable/PB100 gates of the machine tier pass](#2026-12-03-portable-repin)
 - [2026-12-03 (fourth) — x86-64 leg on 51acb33a: the -Werror build is clean, asset-free and unit tiers green, the 13 SST gates agree with AArch64 vector for vector; sst68030_solo sits 13 vectors above its floor on both hosts](#2026-12-03-x64-leg)
@@ -1483,6 +1485,92 @@ Newest first.
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
 
 ---
+
+<a id="2026-12-03-bus-termination"></a>
+## 2026-12-03 (seventh) — Bus termination reaches the core (queue patch 19, sterm()) and each 68030 board's memory class; every board still answers what it did, and 15 regions are listed where that differs from the hardware
+
+**Core.** Moira asked a host for the port width only (`dsack()`), and
+`burstEnabled()` let every 32-bit port burst. Queue patch 19 ("68030: a
+burst fill needs STERM and CBACK", `6c75354` on `queue-5011f37-term` in
+the PR workspace) adds the delegate `u8 sterm(u32)`: 0 for a port
+terminated by DSACKx, `STERM`, or `STERM | CBACK`. A 68030 miss with IBE
+or DBE set bursts only from a 32-bit port answering both
+(`Cache::burstAcknowledged()`), and a 68030 instruction fill from a 32-bit
+DSACK port is charged one clock more than the two a fill costs. The quotes
+were read again in the locked MC68030UM-1989 before their locators went
+into `tests/core_manuals.lock`: § 6.1.3.2 (p. 316, STERM and CBACK; CBACK
+ignored on DSACKx), § 7.3.7 (p. 371), § 6.1.3.1 (p. 312, single-entry
+fill), § 7.2.8 (p. 344, a DSACKx cycle takes three clocks at least; the
+quote is on p. 345), § 7.2.9 (p. 345), § 7.2.10 (p. 346, STERM, two),
+§ 11.3.1 and § 11.3.3 (pp. 559-560, the tables' two-clock bus cycle),
+§ 7.1.7 (p. 326), § 7.2.1 and Table 7-1 (p. 327). The default answer is
+`STERM | CBACK` on a 32-bit port and 0 otherwise, which is the behaviour
+before the patch; it is asked on a 68030 miss from a 32-bit port only,
+and no state is added (format unchanged, v43). The upstream branch
+`68030-bus-termination` (`70876fb`, with a `MmuExecTests` case and the
+Musashi facade's delegate) has its draft in
+`extern/moira/pr-drafts/68030-bus-termination.md`; nothing was posted.
+
+**Boards.** The answer belongs to the board, as CIIN does: each 68030
+memory class (`MacIIMemory`, `V8Memory`, `RbvMemory`, `IIfxMemory`,
+`SonoraMemory`, `VaspMemory`, `Pb030Memory`, `MscMemory`) states a
+`static constexpr BusPort busPort(uint32_t)` (`src/BusPort.h`: the DSACK
+code and the STERM/CBACK flags, free of Moira's headers) with the hardware
+answer per region, its grade and source in the comment, and a
+`bus-port-pending` marker where the model differs.
+`pom68k::boardBusPort` (`src/MoiraCpu.h`) relays it to the `MoiraCpu`
+`dsack()` and `sterm()` overrides; `Cpu020` and `Cpu030` lost their fixed
+`dsack()`. A class that states nothing (the 68040 boards, whose
+`Moira040Cpu` keeps its own `dsack()`, and the Portable) gets Moira's
+defaults. In this step every board answers exactly what its machine had:
+`MacIIMemory` 32 bits with `STERM | CBACK` (the wrapper's `DSACK_32` and
+the core's default termination), every other class 16 bits, at every
+address. Built, each override is a constant return (`mov w0, #k; ret` for
+`MoiraCpu<Cpu020, MacIIMemory>`, `<Cpu030, V8Memory>`, `<RbvCpu,
+RbvMemory>`), as the fixed `dsack()` was.
+
+**The table.** `tests/bus_port_board.tsv`: one row per board and region
+(49 rows, 36 profiles: the 68030 boards plus the II, II FDHD, LC and Duo
+280/280c, whose wrappers relay the same classes), with bounds, hardware
+width and termination, their grades and sources (`docs/CACHE_BUS_030.md`
+§ 5) and the modelled answer. Where they differ (15 rows): GLUE RAM and
+ROM (32 DSACK) and I/O (8); IIfx RAM and ROM (32 burst); IIci and IIsi RAM
+(32 burst), IIci I/O (8); LC/LC II and Classic II ROM (32 DSACK, width
+[F]); PowerBook 140/170 RAM (32 DSACK) and 145/145B ([F], same reading);
+Duo RAM (32 burst, EVT board) and I/O (8); Duo 280/280c (a 68040: 32 bits,
+the 68040 recalibration item). 60 hardware cells are unknown ([F]). The
+switches, board by board with their etalons, are in `TODO.md`.
+
+**Gates.** New `bus_port_board_test` (asset-none, `cmake/Pom68kCacheMapGates.cmake`):
+each class's answer at both bounds, the middle and every 16 MB of each row
+equals the model columns (1873 probes), every relayed profile has RAM, ROM
+and I/O rows, a row names only profiles of its class; the differing rows
+are printed, not failed. A model cell changed in a copy of the table fails
+it; so does a profile left without its RAM or I/O row.
+`icache020_test` § `checkTermination030`: on a 32-bit port a data or
+instruction miss with DBE/IBE bursts the line for the default answer and
+`STERM | CBACK` and fills one long word for 0, `STERM` and `CBACK` alone;
+a 16-bit port never bursts and is never asked; 8 x NOP + DBF costs 32
+clocks a pass with the cache off (37 for 0 and `CBACK` alone on the 68030,
+32 on the 68020 for every answer), 22 with every fetch a hit, 52 from a
+16-bit port, and `sterm()` is never asked on a hit. Mutants of the core,
+each built and run once, then restored and rebuilt: `burstAcknowledged()`
+ignoring `sterm()` fails 6 checks; no extra clock fails 2.
+**Verified (AArch64).** `moira_queue.py check`: BASE + 19.
+`ctest -L asset-none -LE 'm040|m030|etalon'`: 145/145, among them
+`bus_port_board_test`, `icache020_test`, `ciin_board_test`,
+`glue_cdis_test`, `berr020_test`, `berr030_test`, `moira_state_test`,
+`moira_rules_test`, `moira_queue_test` and the save-state unit gates.
+**Not run** (an x86-64 machine tier was running from `build-x64-proof`, and
+the two trees share the work media): every etalon, and the 14 asset-free
+gates labelled `m030` or `m040`. To replay once it ends: `ctest -L m030`
+(185 gates: the 68030 boots, agents, cimap legs, `lcii_asc_chime`,
+`cclassic_asc_chime`, `lcii_simcity`, `iifx_input`, `duo230_sleep`, the
+interp boots and the PowerBook/MSC board tests) and the 33 relayed-class
+etalons outside that label, `ctest -R
+'^(macii|maciifdhd|iix|iicx|se30|lc|duo280|duo280c)_.*etalon$'`. None
+should move: every answer is the previous one and the core default is
+unchanged; that replay is the proof.
 
 <a id="2026-12-03-fpu-option-states"></a>
 ## 2026-12-03 (sixth) — A save state taken with another FPU option loads again, into the session's configuration; only another CPU model is refused

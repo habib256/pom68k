@@ -1,0 +1,216 @@
+From 6c753543167a8547a8053b85c3bcce22cf43a977 Mon Sep 17 00:00:00 2001
+From: VERHILLE Arnaud <gist974@gmail.com>
+Date: Thu, 3 Dec 2026 15:04:57 +0400
+Subject: [PATCH 19/19] 68030: a burst fill needs STERM and CBACK
+
+A 32-bit port of a 68030 system terminates a bus cycle either
+asynchronously with DSACK0/DSACK1 or synchronously with STERM. Only the
+second kind can burst:
+
+- "To operate in the burst mode, ... the current cycle must be a 32-bit
+  synchronous transfer (STERM must be asserted) ... The device must also
+  assert CBACK (at the same time as STERM)" (MC68030UM 6.1.3.2).
+- "The MC68030 ignores the assertion of CBACK during cycles terminated
+  with DSACKx" (6.1.3.2), and "The MC68030 allows burst filling only from
+  32-bit ports that terminate bus cycles with the synchronous termination
+  signal (STERM) and respond to CBREQ by asserting the cache burst
+  acknowledge signal (CBACK)" (7.3.7).
+
+Moira asks the host for the port width only (dsack()), and
+burstEnabled() lets every 32-bit port burst. A new delegate,
+u8 sterm(u32 addr), returns the STERM and CBACK flags of the addressed
+device. A miss with IBE or DBE set is filled in burst mode only if the
+port is 32 bits wide and the device asserts both. Otherwise, the cache
+loads a single long word.
+
+The answer also sets the cost of an instruction fill. The fill charge of
+two clocks is the bus cycle of the 68030 timing tables ("All bus cycles
+are assumed to take two clock periods", 11.3.3), which is a synchronous
+cycle: STERM allows "a minimum access time transfer in two clock
+periods" (7.2.10), while "the processor can transfer data in a minimum
+of three clock cycles when the cycle is terminated with DSACKx" (7.2.8).
+A DSACK-terminated fill from a 32-bit port is charged one clock more.
+
+The default implementation returns STERM | CBACK for a 32-bit port and 0
+otherwise, so a host that doesn't implement sterm() keeps the current
+behaviour and timing. The CPU calls it on a 68030 cache miss only, never
+on a hit, and never on the 68020 (no STERM input) or the 68040.
+---
+ Moira/Cache/Cache.cpp     | 11 +++++++++--
+ Moira/Cache/Cache.h       | 17 ++++++++++++-----
+ Moira/MoiraDataflow_cpp.h | 14 +++++++++++++-
+ Moira/MoiraInterface.h    | 25 +++++++++++++++++++++++++
+ Moira/MoiraTypes.h        | 18 ++++++++++++++++++
+ 5 files changed, 77 insertions(+), 8 deletions(-)
+
+diff --git a/Moira/Cache/Cache.cpp b/Moira/Cache/Cache.cpp
+index 521b095..48de7b5 100644
+--- a/Moira/Cache/Cache.cpp
++++ b/Moira/Cache/Cache.cpp
+@@ -86,6 +86,13 @@ Cache::externallyInhibited(u32 physical) const
+     return layout == Layout::M68030 && moira.ciin(physical);
+ }
+ 
++bool
++Cache::burstAcknowledged(u32 physical) const
++{
++    // A burst needs a 32-bit port that terminates with STERM and asserts CBACK
++    return portSize(moira.dsack(physical)) == 4 && (moira.sterm(physical) & (STERM | CBACK)) == (STERM | CBACK);
++}
++
+ void
+ Cache::burstFill(u32 logical, u32 physical, bool supervisor)
+ {
+@@ -115,7 +122,7 @@ ICache::refresh()
+ bool
+ ICache::burstEnabled(u32 phys) const
+ {
+-    return getLayout() == Layout::M68030 && (moira.reg.cacr & CACR::IBE) && portSize(moira.dsack(phys)) == 4;
++    return getLayout() == Layout::M68030 && (moira.reg.cacr & CACR::IBE) && burstAcknowledged(phys);
+ }
+ 
+ void
+@@ -215,7 +222,7 @@ DCache::refresh()
+ bool
+ DCache::burstEnabled(u32 phys) const
+ {
+-    return getLayout() == Layout::M68030 && (moira.reg.cacr & CACR::DBE) && portSize(moira.dsack(phys)) == 4;
++    return getLayout() == Layout::M68030 && (moira.reg.cacr & CACR::DBE) && burstAcknowledged(phys);
+ }
+ 
+ void
+diff --git a/Moira/Cache/Cache.h b/Moira/Cache/Cache.h
+index 88aaa35..061b958 100644
+--- a/Moira/Cache/Cache.h
++++ b/Moira/Cache/Cache.h
+@@ -88,10 +88,13 @@ namespace MOIRA_NAMESPACE {
+  * Misses and burst fills
+  *
+  * A miss reads the missing longword. If burst fills are enabled, the cache is
+- * not frozen and the port is 32 bits wide, the remaining longwords of the
+- * line are fetched right behind it (in wrap-around order). A burst fill is
+- * only started if the missed longword is the line's only valid entry. A narrower
+- * port needs two or four smaller transactions per longword and doesn't burst.
++ * not frozen and the device acknowledges the burst, the remaining longwords
++ * of the line are fetched right behind it (in wrap-around order). A burst fill
++ * is only started if the missed longword is the line's only valid entry. A
++ * device acknowledges a burst if it has a 32-bit port, terminates the cycle
++ * with STERM and asserts CBACK (see Moira::sterm). Otherwise, the cache loads
++ * a single longword. A narrower port needs two or four smaller transactions
++ * per longword.
+  *
+  * Data cache
+  *
+@@ -179,7 +182,8 @@ public:
+     virtual void refresh() = 0;
+ 
+     // Indicates whether a miss at a physical address is served by a burst fill.
+-    // This requires the 68030 layout, the burst bit in the CACR and a 32 bit port.
++    // This requires the 68030 layout, the burst bit in the CACR and a device
++    // that acknowledges the burst (see burstAcknowledged).
+     virtual bool burstEnabled(u32 phys) const = 0;
+ 
+     //
+@@ -221,6 +225,9 @@ protected:
+ 
+     // Indicates whether the device at a physical address inhibits caching (CIIN, 68030 only)
+     bool externallyInhibited(u32 physical) const;
++
++    // Indicates whether the device at a physical address acknowledges a burst (STERM and CBACK, 68030 only)
++    bool burstAcknowledged(u32 physical) const;
+     
+     
+     //
+diff --git a/Moira/MoiraDataflow_cpp.h b/Moira/MoiraDataflow_cpp.h
+index 49a9951..ba4f01f 100644
+--- a/Moira/MoiraDataflow_cpp.h
++++ b/Moira/MoiraDataflow_cpp.h
+@@ -985,7 +985,19 @@ Moira::readInstr(u32 addr)
+         // Charge the fill of a longword that misses the cache, plus the narrow-port penalty.
+         // Without cache emulation, every new longword is a miss.
+         if (fill) budget.penalty += 2;
+-        if (busAccess && portSize(dsack(phys)) != 4) budget.penalty += 4;
++        if (busAccess) {
++
++            if (portSize(dsack(phys)) != 4) {
++
++                budget.penalty += 4;
++
++            } else if (fill && (cpuModel == CPUModel::M68EC030 || cpuModel == CPUModel::M68030)) {
++
++                // The fill charge is a two-clock bus cycle (MC68030UM 11.3.3). A cycle terminated
++                // by DSACK takes at least three clocks (7.2.8), one terminated by STERM two (7.2.10).
++                if (!(sterm(phys) & STERM)) budget.penalty += 1;
++            }
++        }
+ 
+         return result;
+ 
+diff --git a/Moira/MoiraInterface.h b/Moira/MoiraInterface.h
+index 1adfb29..5f856e7 100644
+--- a/Moira/MoiraInterface.h
++++ b/Moira/MoiraInterface.h
+@@ -159,6 +159,31 @@ MOIRA_DEFAULT(u8 dsack(u32 addr) const, return DSACK_16;)
+  */
+ MOIRA_DEFAULT(bool ciin(u32 addr) const, return false;)
+ 
++/** @brief Returns the synchronous termination bits for the addressed device (68030)
++ *
++ * A 32-bit port terminates a bus cycle either asynchronously with DSACK0 and
++ * DSACK1 or synchronously with STERM. A device that asserts STERM can also
++ * acknowledge a burst request with CBACK. The result is a combination of the
++ * flags STERM and CBACK:
++ *
++ *   0              The device terminates with DSACK0 and DSACK1
++ *   STERM          The device terminates synchronously, without bursts
++ *   STERM | CBACK  The device terminates synchronously and supports bursts
++ *
++ * A cache miss with the burst bit set in the CACR (IBE or DBE) is filled in
++ * burst mode only if the device asserts both STERM and CBACK. Otherwise, the
++ * cache loads a single long word. A DSACK terminated instruction fetch that
++ * misses the cache takes a clock more than a synchronous one.
++ *
++ * The CPU calls this function on an instruction or data cache miss of a 68030
++ * model, for addresses at which dsack() reports a 32-bit port. It doesn't call
++ * it on a cache hit. The default implementation returns STERM | CBACK for a
++ * 32-bit port, so every 32-bit port supports bursts.
++ *
++ * @param addr  The physical address of the bus cycle
++ */
++MOIRA_DEFAULT(u8 sterm(u32 addr) const, return dsack(addr) == DSACK_32 ? u8(STERM | CBACK) : u8(0);)
++
+ /** @brief Indicates whether the addressed device accepts the write cycle of TAS
+  *
+  * TAS reads a byte, sets bit 7 and writes the byte back in an indivisible
+diff --git a/Moira/MoiraTypes.h b/Moira/MoiraTypes.h
+index bcc362c..a264290 100644
+--- a/Moira/MoiraTypes.h
++++ b/Moira/MoiraTypes.h
+@@ -80,6 +80,24 @@ static constexpr int portSize(u8 dsack)
+ }
+ 
+ 
++//
++// Synchronous termination, as reported by the STERM and CBACK pins (68030)
++//
++
++/** A 32-bit port of a 68030 system can terminate a bus cycle in two ways
++ * (68030 User's Manual, 7.1.7 and 7.2.10):
++ *
++ *     DSACK0/DSACK1  Asynchronous cycle, at least three clocks (see dsack)
++ *     STERM          Synchronous cycle, at least two clocks
++ *
++ * A device that terminates with STERM can also assert CBACK to acknowledge a
++ * burst request. Only then does the 68030 fill a cache line in burst mode.
++ * The CPU ignores CBACK on a cycle terminated by DSACK0/DSACK1.
++ */
++static constexpr u8 STERM = 0b01;   ///< STERM asserted
++static constexpr u8 CBACK = 0b10;   ///< CBACK asserted
++
++
+ //
+ // Enumerations
+ //
+-- 
+2.54.0 (Apple Git-157)
+

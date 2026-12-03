@@ -22,6 +22,7 @@
 // catchUp() has no deadline. It shares only makeJitMemoryHooks().
 
 #pragma once
+#include "BusPort.h"
 #include "MoiraSnapshot.h"
 #include "jit/JitEngine.h"
 #include <concepts>
@@ -81,6 +82,32 @@ constexpr bool boardCiin(moira::u32 phys) {
     }
 }
 
+// The port a board presents to a bus cycle at a physical address: its width
+// (Moira::dsack, asked on every data cycle, cache fill and code fetch of the
+// 020/030 path) and, for a 32-bit port, its termination (Moira::sterm,
+// asked by a 68030 on a cache miss only: queue patch 19). Same ownership as
+// CIIN: the memory class answers with a static constexpr busPort() and its
+// evidence; a class that states nothing gets Moira's own defaults (16 bits;
+// STERM | CBACK on a 32-bit port), which is what the 68040 boards and the
+// Portable had before the relay. A constant answer folds into the override,
+// so the relay costs what the wrappers' fixed dsack() did. Gates:
+// bus_port_board_test holds each board's answer per region against
+// tests/bus_port_board.tsv; icache020_test what the core does with it.
+static_assert(bus::kDsack32 == moira::DSACK_32 && bus::kDsack16 == moira::DSACK_16 &&
+              bus::kDsack8 == moira::DSACK_8 && bus::kSterm == moira::STERM &&
+              bus::kCback == moira::CBACK, "BusPort.h codes are Moira's");
+
+template <class Memory>
+constexpr BusPort boardBusPort(moira::u32 phys) {
+    if constexpr (requires { { Memory::busPort(phys) } -> std::same_as<BusPort>; }) {
+        return Memory::busPort(phys);
+    } else {
+        static_assert(!requires { &Memory::busPort; },
+                      "a board's busPort() is a static constexpr function of the address");
+        return bus::coreDefault(bus::kDsack16);
+    }
+}
+
 template <class Derived, class Memory>
 class MoiraCpu : public MoiraSnapshot {
 public:
@@ -114,6 +141,9 @@ protected:
     // Same virtual call per 68030 miss as the delegate's default: the
     // boards' answers are constant expressions and inline away.
     bool ciin(moira::u32 phys) const override { return boardCiin<Memory>(phys); }
+    // The board's port (boardBusPort). Moira040Cpu keeps its own dsack().
+    moira::u8 dsack(moira::u32 phys) const override { return boardBusPort<Memory>(phys).dsack; }
+    moira::u8 sterm(moira::u32 phys) const override { return boardBusPort<Memory>(phys).sterm; }
 
     // Moira's disassembler falls back to read16() unless this is overridden,
     // which sent every disassembly read through the LIVE bus: device registers

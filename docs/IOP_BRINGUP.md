@@ -106,7 +106,7 @@ would invent a board connection.
 
 68030 @ 40 MHz, VIA1 = R65NC22 at C7M/10 = 783.36 kHz, RTC 343-0042 on VIA
 port B (same wiring as the Mac II), **discrete ASC** (base flavour, version
-`$00` — `IIfxMemory.h:291` `AscV8 asc_{0x00}`; IRQ → OSS input 8), SWIM1,
+`$00` — `IIfxMemory.h:292` `AscV8 asc_{0x00}`; IRQ → OSS input 8), SWIM1,
 SCC 85C30, **no VIA2 — the OSS replaces it**, **no onboard video** — it boots
 on a NuBus card (MAME defaults slot 9 to `mdc824`; POM68K reuses
 `TobyVideo`/`DeclRom` from the Mac II platform).
@@ -133,7 +133,7 @@ DMA mode. But A/UX does"** (`scsidma.cpp:12`) — so the Mac OS boot needs only
 the 5380 register model behind the SCSIDMA control/handshake registers. POM68K
 implements exactly that subset **inline in `IIfxMemory.cpp:234+`**, not as a
 separate `ScsiDma` class; true DMA and the restartable handshake stall are
-deliberately absent (`IIfxMemory.h:308-309`).
+deliberately absent (`IIfxMemory.h:309-310`).
 
 The trap that cost a day (fixed 2026-08-01): **`$00-$03` is both the handshake
 data port and 5380 register 0.** With no DRQ active it must fall through to the
@@ -213,7 +213,7 @@ image to its `$24F1` success trap, since that image tests WAI/STP
 | M1 | `src/R65c02.*` reduced from the author's `M6502` | `r65c02_test` (Klaus's 65C02 extended image → `$24F1`, plus the base 6502 functional image; `tests/assets/`, label `unit`, no machine assets) | CMOS + Rockwell set required; WAI/STP kept (§ 4) |
 | M2 | `src/ApplePic.*` — host window, shared RAM + auto-increment, status/control, timer, 2-channel DMA, int mask/flags, GPIO, bypass | `applepic_test` (uploads a hand-assembled 65C02 program, then proves reset-release, mailboxes both ways, timer one-shot + continuous cadence, DMA loopback, bypass pass-through) | 32 KB RAM, not 2 KB; timer/DMA phase counted in PIC clocks with remainders carried |
 | M3 | `src/IIfxMemory.*` + platform loop: map, OSS, BIU stub, the `$50024000` BERR window, VIA1/RTC/ASC/SWIM1/SCC, ROM overlay | `iifx_post_etalon` | The IOP firmware uploads are byte-identical to the system ROM — verify that before suspecting anything else |
-| M4 | SCSIDMA | the Mac OS subset folded into M3 (`IIfxMemory.cpp:234+`), no separate class; true DMA + the restartable handshake stall stay deferred as A/UX-only, and `IIfxMemory.h:308-309` still calls that remainder "M4" | Mac OS needs only the 5380 + soft handshake; `$00-$03` must fall through to reg 0 with no DRQ |
+| M4 | SCSIDMA | the Mac OS subset folded into M3 (`IIfxMemory.cpp:234+`), no separate class; true DMA + the restartable handshake stall stay deferred as A/UX-only, and `IIfxMemory.h:309-310` still calls that remainder "M4" | Mac OS needs only the 5380 + soft handshake; `$00-$03` must fall through to reg 0 with no DRQ |
 | M5 | ADB through the SWIM PIC GPIO ↔ `AdbBus`/`AdbLine` | `iifx_boot_etalon` (Finder on 7.6, ~26 guest-seconds) | Zero HLE on the wire: ADBReInit → IOP mailbox → real SWIM PIC firmware → GPIO bit-bang → `AdbLine` |
 | M6 | Profile plumbing: `kProfiles` row, `SnapMachine::IIfx = 34`, save states (`ApplePic::visit` carries the 32 KB RAM, R65C02 registers, DMA and timer phase) | `iifx_input_etalon` (cursor + KeyMap, 8-byte window) | MCU↔host *phase* is load-bearing state, not derivable — the Cuda lesson |
 | M7 | Quadra 900/950 = the Eclipse front end on `Q700Memory` | `q900_boot_etalon`, `q950_boot_etalon`; `SnapMachine::Quadra900/950 = 35/36` | § 5b — four Quadra 700 rules that must not apply to the tower |
@@ -289,7 +289,7 @@ interrupt flags/mask → disassemble the IOP RAM at its stuck PC.
   correct. The SCC runs in bypass mode; the SWIM/ADB firmware is the real
   consumer of the IOP model. DMA was not gold-plated and did not need to be.
 - **ASC flavour**: settled — the IIfx carries the **discrete** ASC, version
-  `$00`, like the Mac II (`IIfxMemory.h:291`), not the V8 `$E8` or the
+  `$00`, like the Mac II (`IIfxMemory.h:292`), not the V8 `$E8` or the
   Sonora/IOSB variants.
 - **Timer/DMA phase**: both counted in PIC clocks (input clock /8 for
   instructions, /8 per DMA byte), slaved to `emuCycles` with remainders carried

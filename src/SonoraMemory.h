@@ -18,6 +18,7 @@
 #pragma once
 #include "DeviceSnapshot.h"
 #include "CoreConfig.h"
+#include "BusPort.h"
 #include "DaynaPortBus.h"
 #include "jit/JitGuard.h"
 #include "Via6522.h"
@@ -446,4 +447,13 @@ public:
     //     read; negated by the same reading as the V8 boards. Settled by:
     //     their schematics (or a Developer Note naming the pin).
     static constexpr bool ciin(uint32_t) noexcept { return false; }
+
+    // ── Bus port: width and termination (boardBusPort, MoiraCpu.h) ──
+    // Per-region table: tests/bus_port_board.tsv (bus_port_board_test).
+    // [F] LC III, LC III+, LC 520, LC 550, Color Classic II: RAM, ROM
+    //     $40000000, I/O $50000000 and VRAM $60000000 not read. Settled by:
+    //     their schematics or Developer Notes.
+    // bus-port-pending: hardware unread; modelled 16-bit DSACK at every
+    //     address (Moira's default width).
+    static constexpr pom68k::BusPort busPort(uint32_t) noexcept { return pom68k::bus::kPort16; }
 };

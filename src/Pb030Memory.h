@@ -2,6 +2,7 @@
 // Map/pins: MAME macpwrbk030.cpp; milestone contract: docs/PB030_BRINGUP.md.
 #pragma once
 #include "CoreConfig.h"
+#include "BusPort.h"
 #include "Pb030Pmu.h"
 #include "Via6522.h"
 #include "PseudoVia.h"
@@ -204,4 +205,18 @@ public:
     //     them. Niagra (160, 165, 180) and Pangola (165c, 180c): not read.
     //     Settled by: those boards' schematics.
     static constexpr bool ciin(uint32_t) noexcept { return false; }
+
+    // ── Bus port: width and termination (boardBusPort, MoiraCpu.h) ──
+    // Per-region table: tests/bus_port_board.tsv (bus_port_board_test).
+    // [B] PowerBook 140/170 (Jaws) RAM $00000000-$3FFFFFFF: 32-bit, two wait
+    //     states (DCD3 PDF pp. 505-506), DSACK-terminated: STERM goes to
+    //     TP341 with a pull-up (SCH 050-0410 PDF p. 2).
+    // [F] Jaws ROM, I/O and VRAM ($FEE00000); the PowerBook 145/145B; every
+    //     region of Niagra (160, 165, 180) and Pangola (165c, 180c). Settled
+    //     by: those boards' schematics.
+    // bus-port-pending: modelled 16-bit DSACK at every address (Moira's
+    //     default width); hardware Jaws RAM 32-bit DSACK. The Jaws and
+    //     Niagra/Pangola answers differ once switched, so the answer will
+    //     take the board's model.
+    static constexpr pom68k::BusPort busPort(uint32_t) noexcept { return pom68k::bus::kPort16; }
 };
