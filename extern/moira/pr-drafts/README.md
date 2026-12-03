@@ -11,7 +11,7 @@ exact text.
 | `6888x-fmove-out-mid-instruction.md` | `6888x-fmove-out-mid-instruction` | `ee5b2ea` (pushed: `557ae27`) | 13 |
 | `trace-frame-fault.md` | `trace-frame-fault` | `0182f14` (pushed: `7f776c6`) | 4 (trace half) |
 | `reset-bus-fault.md` | `reset-bus-fault` | `dd3c41e` (pushed: `f448640`) | 4 (reset half) |
-| `68030-rmw-instruction-fetch.md` | `68030-rmw-instruction-fetch` (local, not pushed; on `5011f37`) | `f6ea3b4` | 17 |
+| `68030-rmw-instruction-fetch.md` | `68030-rmw-instruction-fetch` (local; superseded on 2026-12-03 by PR #59, opened by the owner from the fork branch `68030-rmc-instruction-fetch`, `09e11c7`) | `f6ea3b4` | 17 |
 | `68030-cdis.md` | `68030-cdis` (local, not pushed; on `5011f37`) | `9814442` | 18 |
 | `68030-bus-termination.md` | `68030-bus-termination` (local, not pushed; on `5011f37`) | `70876fb` | 19 |
 | `68030-tt-without-translation.md` | `68030-tt-without-translation` (local, not pushed; on `5011f37`) | `a239a79` | 20 |

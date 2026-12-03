@@ -77,7 +77,7 @@ A split row counts once, under the class of its first item.
 
 ## Candidates to report first
 
-PRs #42-#53, #55, #56 and #58 are merged; the queue's 21 patches are local
+PRs #42-#53, #55, #56 and #58 are merged; of the queue's 22 patches, 17 and 22 are proposed (PRs #59 and #60, open on 2026-12-03) and the others are local
 (`extern/moira/patches/queue.tsv`). Small, general, checkable — each still
 to be confirmed in the manual and by a reproducer on his `master` before
 posting:

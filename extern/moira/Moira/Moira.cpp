@@ -265,6 +265,11 @@ Moira::execute()
         // Slow path: Process flags one by one
         //
 
+        // Check if an RTE has resumed an instruction in the middle of its execution (68030).
+        // "Both trace and interrupt exceptions are processed only at instruction boundaries"
+        // (MC68030UM 12.7.1). They have to wait until the resumed instruction has ended.
+        const bool resumes = dataCycle.completed && dataCycle.pc == reg.pc0;
+
         if (flags & (HALTED | TRACE_EXC | TRACING)) {
 
             // Only continue if the CPU is not halted
@@ -274,7 +279,7 @@ Moira::execute()
             }
 
             // Process pending trace exception (if any)
-            if (flags & TRACE_EXC) {
+            if ((flags & TRACE_EXC) && !resumes) {
 
                 // A fault while the trace frame is stacked is an ordinary bus
                 // or address error: a double bus fault needs a fault while a
@@ -295,7 +300,7 @@ Moira::execute()
         }
 
         // Process pending interrupt (if any)
-        if (flags & CHECK_IRQ) {
+        if ((flags & CHECK_IRQ) && !resumes) {
 
             try {
                 if (checkForIrq()) goto done;
@@ -339,6 +344,9 @@ Moira::execute()
         }
 
     done:
+
+        // The resumed instruction has ended. A completion that it has not used is dropped.
+        if (resumes && dataCycle.pc == reg.pc0) dataCycle.completed = false;
 
         // The next instruction starts where the prefetch queue points to
         advancePC0();

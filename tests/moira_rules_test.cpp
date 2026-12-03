@@ -1998,6 +1998,74 @@ void pcRelativeOperandCycle()
     std::printf("  PC-relative operand cycle: ok\n");
 }
 
+// [B] MC68030UM-1989 §12.7.1 ("both trace and interrupt exceptions are
+// processed only at instruction boundaries"), §8.1.9 (an interrupt is taken
+// "at an upcoming instruction boundary"), §8.1.7 (a trace is "deferred until
+// after the execution of the suspended instruction is resumed and the
+// instruction execution completes normally"). When a bus error handler has
+// cleared DF, RTE resumes the faulted instruction in its middle: an interrupt
+// or a trace exception that is pending when RTE ends waits for that
+// instruction to end. Taken in front of it, the exception's stack cycles
+// drop the completion, the data cycle is run a second time and the handler
+// that emulates a device performs the access twice (queue patch 22,
+// upstream PR #60). The manual does not spell out RTE with a pending
+// interrupt: this is the conclusion from the three passages [B], and what
+// WinUAE does ([D] m68k_run_mmu030 runs the retried instruction before
+// do_specialties, Hatari e77819f7).
+void resumedInstructionBoundary030()
+{
+    constexpr uint32_t kIrq = kHandler + 0x100, kData = 0x0000CAFE;
+    struct Case { const char* name; uint16_t opcode; bool write; int level; bool trace; };
+    const Case cases[] = {
+        { "read, level 1",  0x2010, false, 1, false },   // MOVE.L (A0),D0
+        { "read, level 6",  0x2010, false, 6, false },
+        { "read, level 7",  0x2010, false, 7, false },
+        { "write, level 1", 0x2080, true,  1, false },   // MOVE.L D0,(A0)
+        { "write, level 7", 0x2080, true,  7, false },
+        { "read, traced RTE", 0x2010, false, 0, true },
+    };
+    for (const Case& k : cases) {
+        TestCpu c(moira::CPUModel::M68030);
+        p32(c, 2 * 4, kHandler);
+        p16(c, kHandler, 0x4E73);                       // RTE
+        p32(c, 9 * 4, kIrq);                            // trace
+        for (int l = 1; l <= 7; l++) p32(c, (24 + l) * 4, kIrq);
+        for (int i = 0; i < 4; i++) p16(c, kIrq + 2 * i, kNop);
+        stage(c, k.opcode, 0);
+        c.setSR(0x2000);                                // mask 0
+        c.setA(0, kHole); c.setD(0, 0x11112222);
+        c.holeAt = kHole; c.holeSpan = 4;
+        c.holeArmed = true;
+        bool ok = executeContained(c);                  // faults
+        const uint32_t sp = c.getSP();
+        const uint16_t format = g16(c, sp + 6) >> 12, ssw = g16(c, sp + 0x0A);
+        CHECK(ok && c.getPC0() == kHandler && c.holeTrips == 1 && (ssw & 0x0100) &&
+              (format == 0xA || format == 0xB),
+              "%s: /BERR gave PC0=%08X, %u trip(s), format $%X, SSW %04X (want the "
+              "handler, one, $A or $B, DF)", k.name, c.getPC0(), c.holeTrips, format, ssw);
+        p16(c, sp + 0x0A, uint16_t(ssw & ~0x0100));     // software completed it
+        if (format == 0xB) p32(c, sp + 0x2C, kData);    // data input buffer
+        if (k.trace) c.setSR(uint16_t(c.getSR() | 0x8000));
+        else c.setIPL(k.level);
+        ok = executeContained(c);                       // RTE; the pin is sampled
+        ok = ok && executeContained(c);                 // the resumed instruction
+        const bool resumed = ok && c.getPC0() == kCode + 2 && c.holeTrips == 1 &&
+                             (k.write || format != 0xB || c.getD(0) == kData);
+        CHECK(resumed,
+              "%s: after RTE with DF clear the next boundary is PC0=%08X with %u "
+              "/BERR and D0=%08X (want %08X: the resumed instruction ends first, "
+              "one /BERR)", k.name, c.getPC0(), c.holeTrips, c.getD(0), kCode + 2);
+        int n = 0;
+        while (ok && c.getPC0() != kIrq && n++ < 3) ok = executeContained(c);
+        CHECK(ok && c.getPC0() == kIrq && g32(c, c.getSP() + 2) == kCode + 2 &&
+              c.holeTrips == 1,
+              "%s: the deferred exception: PC0=%08X, stacked PC %08X, %u /BERR "
+              "(want %08X, the next instruction %08X, one)", k.name, c.getPC0(),
+              g32(c, c.getSP() + 2), c.holeTrips, kIrq, kCode + 2);
+    }
+    std::printf("  68030 resumed instruction boundary: ok\n");
+}
+
 // [B] MC68040UM-1993 App. B.1, B.3 and B.6: the MC68EC040 replaces the MMU
 // with two access control units. Its four ACRs sit in the TTR slots
 // ($004-$007, IACR0/1 and DACR0/1) with the TTR format; it never searches a
@@ -4393,6 +4461,7 @@ int main(int argc, char** argv)
     ec040AccessControlUnit();
     pcRelativeOperandSpace();
     pcRelativeOperandCycle();
+    resumedInstructionBoundary030();
     cacrStrobesReadZero();
     fbccOddTarget040();
     jsrTargetFetchFault();
