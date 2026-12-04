@@ -2902,11 +2902,17 @@ what it was:
   segment. A bare `ctest -j1` in the tree does not.
 
 `verdict` rules on two or more runs. It answers `STABLE` only when every run
-is finished, all are runs of one commit, one fingerprint, one label and one
-environment, every gate of the roster executed in each (a soft-skipped gate
-proved nothing, a red gate red twice is still red) and no verdict moved;
-each refusal is a `NO` line naming its gates. Time drifts are listed and do
-not refuse. `run_tier_test` holds each of those refusals.
+is finished, all are runs of one tree, one label and one environment, no
+gate failed (a gate red twice is still red), none of the roster is missing
+and no verdict moved; each refusal is a `NO` line naming its gates. "One
+tree" is the content of the build inputs (`content` in `meta.json`, the Git
+tree ids of the inputs as they are on disk): a run on a dirty tree and a run
+on the commit that captured it are runs of one thing, which the commit and
+the fingerprint cannot say. Runs recorded before `content` existed are
+compared by commit and fingerprint. A gate soft-skipped in every run is
+printed `OUT`: it did not move and it proved nothing, so it is named outside
+the verdict and the closing line counts the gates executed. Time drifts are
+listed and do not refuse. `run_tier_test` holds each of those refusals.
 
 **JIT gates are admitted by stage.** `cmake/pom68k_jit_gates.tsv` is the list
 a `POM68K_JIT=ON` configure can register; `cmake/pom68k_jit_admitted.tsv`

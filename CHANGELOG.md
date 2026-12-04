@@ -635,6 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-04 (second) — Stability verdict on Dirk 5011f37 + 22 patches, AArch64: STABLE over two full machine tiers, 375 verdicts equal, 374 gates executed](#2026-12-04-stable)
 - [2026-12-04 — The AArch64 machine tier is green on Dirk 5011f37 + 22 patches: 375 gates, 374 executed, none red (first of the two runs of the stability verdict)](#2026-12-04-machine-tier-22)
 - [2026-12-03 (eleventh) — A tier run records what it was (tree fingerprint, environment, host, baseline) and `run_tier.py verdict` rules STABLE or NOT STABLE; ctest's cost file still averaged the fork's JIT era](#2026-12-03-tier-identity)
 - [2026-12-03 (tenth) — Queue patch 22: on the 68030, interrupts and trace exceptions wait for an instruction that RTE resumes (upstream PR #60)](#2026-12-03-resumed-boundary)
@@ -1494,6 +1495,57 @@ Newest first.
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
 
 ---
+
+<a id="2026-12-04-stable"></a>
+## 2026-12-04 (second) — Stability verdict on Dirk 5011f37 + 22 patches, AArch64: STABLE over two full machine tiers, 375 verdicts equal, 374 gates executed
+
+**The two runs.** `tools/run_tier.py start -L 'm040|m030|etalon' -j3` twice
+on the M4, each in one segment on a quiet host, no host restart in between:
+
+| run | tree | wall | executed | soft-skipped | failed |
+|---|---|---|---|---|---|
+| `20261203-213902-bdddae25` | `bdddae25+ff105e19fa03` (dirty) | 19 624 s | 374 | 1 | 0 |
+| `20261204-030724-0be1889a` | `0be1889a` (that tree, committed) | 19 645 s | 374 | 1 | 0 |
+
+`tools/run_tier.py diff`: 375 gates with the same verdict, 0 changed, none
+in one run only, no time drift (no green gate moved by 25 % and 10 s), median
+time ratio 1.00 over the 325 gates of 5 s and more. `tools/run_tier.py
+verdict`: **STABLE**, 374 of 375 gates executed. `cd_pressed_toc_etalon`
+soft-skipped in both (no pressed disc under `cd/` on this host): it is
+outside the verdict.
+
+**What the verdict covers, and what it does not.** The interpreter on Dirk
+Hoffmann's Moira `5011f37` plus the 22 queue patches, every 68030/68040
+machine gate and every etalon registered on AArch64, twice with the same
+answer and the same times. It is `TODO.md` § Objectif point 5's measure on
+this host. It is not Phase 1's exit: x86-64 has no complete machine tier on
+this tree, the known-divergence lists and pending gates of § Phase 1 are
+open, and two runs do not exclude a rare divergence (the Q630 replay of
+2026-11-13 needed hundreds).
+
+**Two rules `verdict` gained to rule on this pair** (`run_tier_test`, 23
+cases):
+
+- *One tree is its content.* The first run was on the dirty tree, the
+  second on the commit that captured it; compared by commit and fingerprint
+  they were "two trees". `meta.json` now carries `content`, a hash of the
+  Git tree ids of the build inputs as they are on disk, identical for both.
+  These two runs predate the field: their content was stamped afterwards,
+  on the evidence that the inputs hashed to the same trees immediately
+  before and after the commit (`deef9b9480e643c1` by the shell recipe of
+  that moment, `66fad5ddc62a33b8` by `content_id()`), with nothing built or
+  edited in between.
+- *A gate soft-skipped in every run is outside the verdict, by name.* The
+  first version refused `STABLE` on any soft-skip; that made the verdict
+  unreachable on a host that lacks one asset, for a gate that did not move.
+  It is printed `OUT` and the closing line counts the executed gates. A
+  gate skipped in one run only remains a verdict change.
+
+**Upstream, same night.** PR #60's cancelled "macOS (Release)" check could
+not be re-run (admin rights on Dirk's repository); an empty commit
+(`e0b758d`, "Trigger CI") on the fork's branch above `24c21be` restarted the
+twelve checks, all green. #59 and #60 are both mergeable, neither reviewed;
+his `master` is still `5011f37`.
 
 <a id="2026-12-04-machine-tier-22"></a>
 ## 2026-12-04 — The AArch64 machine tier is green on Dirk 5011f37 + 22 patches: 375 gates, 374 executed, none red (first of the two runs of the stability verdict)

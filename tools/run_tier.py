@@ -311,9 +311,15 @@ def stability(runs):
     for r in runs:
         if r["state"] != "finished":
             no(f"{r['name']} is {r['state']}, not finished")
-    for field, what in (("head", "commit"), ("tree", "uncommitted changes"),
-                        ("label", "label"), ("env", "environment"),
-                        ("roster", "roster")):
+    # Content identity where every run recorded it: a dirty tree and the
+    # commit that captured it are one tree under two names.
+    by_content = all(r.get("content") for r in runs)
+    tree_fields = ((("content", "the content of the build inputs"),)
+                   if by_content else
+                   (("head", "commit"), ("tree", "uncommitted changes")))
+    for field, what in tree_fields + (("label", "label"),
+                                      ("env", "environment"),
+                                      ("roster", "roster")):
         if any(r[field] != first[field] for r in runs[1:]):
             no(f"the runs differ in {what}: they are not runs of one thing")
     for r in runs:
@@ -325,13 +331,10 @@ def stability(runs):
                      f"{counts['skipped']} soft-skipped, {counts['failed']} "
                      f"failed, {len(never)} never ran"
                      f"{' — HOST BUSY, times provisional' if r['busy'] else ''}")
-        for status, text in (("failed", "failed"),
-                             ("skipped", "soft-skipped and proved nothing")):
-            names = sorted(g for g, (s, _) in r["table"].items()
-                           if s == status)
-            if names:
-                no(f"{r['name']}: {len(names)} gate(s) {text}: "
-                   + ", ".join(names[:8]) + (" …" if len(names) > 8 else ""))
+        names = sorted(g for g, (s, _) in r["table"].items() if s == "failed")
+        if names:
+            no(f"{r['name']}: {len(names)} gate(s) failed: "
+               + ", ".join(names[:8]) + (" …" if len(names) > 8 else ""))
         if never:
             no(f"{r['name']}: {len(never)} gate(s) of the roster never ran")
     for r in runs[1:]:
@@ -341,6 +344,16 @@ def stability(runs):
         for g, ta, tb in drift:
             lines.append(f"TIME {g}: {ta:.1f} s -> {tb:.1f} s"
                          f"{'' if not (first['busy'] or r['busy']) else ' (a busy host)'}")
+    # A gate soft-skipped in EVERY run did not move, and proved nothing: it
+    # is outside the verdict, by name, never silently inside it. A gate
+    # skipped in one run only is a verdict change, refused above.
+    unproved = sorted(g for g, (s, _) in first["table"].items()
+                      if s == "skipped"
+                      and all(r["table"].get(g, ("",))[0] == "skipped"
+                              for r in runs))
+    for g in unproved:
+        lines.append(f"OUT  {g}: soft-skipped in every run, not covered by "
+                     f"the verdict")
     return ok, lines
 
 
@@ -563,6 +576,40 @@ def tree_id():
     return h.hexdigest()[:12]
 
 
+def content_id():
+    """Hash of the build inputs AS THEY ARE, committed or not, or ''.
+
+    The commit and the fingerprint name a tree; this names its content. A
+    run on a dirty tree and a run on the commit that captured that tree are
+    runs of one thing (2026-12-04: bdddae25+ff105e19fa03 and 0be1889a), and
+    only the content says so. Git tree ids of each input through a scratch
+    index; the real index is not touched.
+    """
+    inputs = [p for p in BUILD_INPUTS if os.path.exists(os.path.join(ROOT, p))]
+    index = os.path.join(ROOT, ".git", f"run-tier-index.{os.getpid()}")
+    env = dict(os.environ, GIT_INDEX_FILE=index)
+
+    def g(*args):
+        return subprocess.run(["git", "-C", ROOT, *args], env=env,
+                              capture_output=True, text=True, check=False)
+    try:
+        if g("read-tree", "HEAD").returncode or \
+                g("add", "-A", "--", *inputs).returncode:
+            return ""
+        tree = g("write-tree").stdout.strip()
+        ids = [g("rev-parse", f"{tree}:{p}").stdout.strip() for p in inputs]
+    except OSError:
+        return ""
+    finally:
+        try:
+            os.remove(index)
+        except OSError:
+            pass
+    if not tree or not all(ids):
+        return ""
+    return hashlib.sha256("\n".join(ids).encode()).hexdigest()[:16]
+
+
 def tree_tag(meta):
     if meta.get("tree"):
         return f"{meta.get('head')}+{meta['tree']}"
@@ -740,6 +787,7 @@ def worker(run):
         meta["head"] = git("rev-parse", "--short=8", "HEAD")
         meta["dirty"] = bool(git("status", "--porcelain", "-uno"))
         meta["tree"] = tree_id()
+        meta["content"] = content_id()
         write_json(meta_path, meta)
 
     cost_path = os.path.join(run, "cost.json")
@@ -853,7 +901,7 @@ def cmd_start(args):
         "build": not args.no_build, "build_jobs": args.build_jobs,
         "build_dir": build_dir, "start": time.time(),
         "head": head, "dirty": bool(git("status", "--porcelain", "-uno")),
-        "tree": tree_id(), "env": env,
+        "tree": tree_id(), "content": content_id(), "env": env,
         "host": os.uname().machine,
         "allow_concurrent": args.allow_concurrent})
     detach(run)
@@ -1095,16 +1143,21 @@ def cmd_verdict(args):
         runs.append({
             "name": os.path.basename(run), "state": run_state(run),
             "head": meta.get("head"), "tree": meta.get("tree", ""),
+            "content": meta.get("content", ""),
             "label": (meta.get("label"), meta.get("regex")),
             "env": meta.get("env") or {}, "roster": meta.get("roster") or [],
             "table": gate_table(run, meta.get("build_dir", build_dir)),
             "busy": bool(run_busy(run))})
     ok, lines = stability(runs)
     print("\n".join(lines))
+    last = runs[-1]
+    executed = sum(1 for s, _ in last["table"].values() if s == "executed")
     print(f"\n{'STABLE' if ok else 'NOT STABLE'}: {len(runs)} run(s) of "
-          f"-L '{runs[0]['label'][0]}' at "
-          f"{runs[0]['head']}{'+' + runs[0]['tree'] if runs[0]['tree'] else ''}"
-          f"{', env ' + env_tag(runs[0]['env']) if runs[0]['env'] else ''}")
+          f"-L '{last['label'][0]}' at "
+          f"{last['head']}{'+' + last['tree'] if last['tree'] else ''}"
+          f"{' (content ' + last['content'] + ')' if last['content'] else ''}"
+          f"{', env ' + env_tag(last['env']) if last['env'] else ''}; "
+          f"{executed} of {len(last['roster'])} gates executed")
     return 0 if ok else 1
 
 

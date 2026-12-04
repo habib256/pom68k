@@ -61,8 +61,7 @@ Tout le reste (jalons produit, vitesse hors CPU, NeoST, dépôt) est après les
 deux phases, hors du chemin principal.
 
 **Reprendre ici (état au 2026-12-04, sur le M4).**
-`main` = Moira de Dirk `5011f37` + 22 correctifs (le 22e commité le
-2026-12-04, non poussé). Tous locaux sauf le 17
+`main` = Moira de Dirk `5011f37` + 22 correctifs (poussé le 2026-12-04). Tous locaux sauf le 17
 (PR #59) et le 22 (PR #60) ; son `master` n'a pas bougé depuis le
 2026-11-30 (vérifié le 2026-12-03 à 20 h 40). Faits le
 2026-12-03 (`CHANGELOG.md`, entrées de ce jour) : sauvegardes par son
@@ -72,16 +71,11 @@ Finder, /CDIS sur les cartes GLUE (correctif 18), délégué STERM/CBACK
 (étape neutre), registres TT du 68030 (correctifs 20 et 21). La branche
 `main_old` est supprimée (`0139930a` la remplace partout). Dans l'ordre :
 
-1. **Second palier machines AArch64 sur le même arbre, puis
-   `tools/run_tier.py verdict`.** Le premier est vert et enregistré
-   (exécution `20261203-213902-bdddae25`, 375 gates, 374 exécutés ;
-   `CHANGELOG.md` 2026-12-04) et son arbre est commité tel quel. Le second,
-   sur ce commit : `tools/run_tier.py status` dit où il en est ; `DEAD` ou
-   `STOPPED` : `resume` rejoue ce qui manque. Fini : `verdict` sur les deux
-   exécutions — `STABLE` est la mesure du point 5 ; un verdict qui bouge
-   entre les deux est l'instabilité à expliquer. À décider par le
-   propriétaire : exclure `build/` et `hdv/work/` de Time Machine
-   (`tools/run_tier.py host` les nomme).
+1. **Le palier machines x86-64.** Sur AArch64 les deux paliers complets
+   sont verts et le verdict est `STABLE` (375 verdicts égaux, 374 exécutés ;
+   `CHANGELOG.md` 2026-12-04, second). À décider par le propriétaire :
+   exclure `build/` et `hdv/work/` de Time Machine (`tools/run_tier.py
+   host` les nomme).
    Sur x86-64 le palier machines
    n'a tourné qu'en partie (308 exécutés et verts sur 309 terminés,
    interrompu, `STATUS.md`) et `build-x64-proof` date de `ce01d584`.
@@ -105,16 +99,14 @@ Finder, /CDIS sur les cartes GLUE (correctif 18), délégué STERM/CBACK
    une image HFS 1,44 Mo) ; les copier dans `disks35/` de cet hôte pour
    qu'ils s'y exécutent.
 2. **Suivre les deux PR ouvertes chez Dirk le 2026-12-03** (aucune revue
-   au 2026-12-03 au soir). **#59** (`68030-rmc-instruction-fetch`,
+   au 2026-12-04). **#59** (`68030-rmc-instruction-fetch`,
    `09e11c7`) propose le correctif 17 : 12 contrôles verts, fusionnable.
-   **#60** (`68030-resumed-instruction-boundary`, `24c21be` : interruptions
+   **#60** (`68030-resumed-instruction-boundary`, `24c21be` plus un commit
+   vide `e0b758d` qui a relancé ses contrôles, 12 verts le 2026-12-04 : interruptions
    et trace attendent la fin d'une instruction reprise par RTE) est le
    correctif 22 de la file depuis le 2026-12-03 (`CHANGELOG.md`, dixième).
-   Son contrôle « macOS (Release) » a été annulé sans exécuteur attribué
-   (aucune étape lancée), ce n'est pas un échec de test ; à relancer chez
-   lui ou par un nouveau push. À la fusion de l'une ou l'autre, rebaser la
-   file et retirer le correctif couvert. La preuve machine du correctif
-   22 est le palier du point 1.
+   À la fusion de l'une ou l'autre, rebaser la file et retirer le
+   correctif couvert.
 3. La façade Musashi de Dirk (`MOIRA_VIRTUAL_API=false`) ne définit pas le
    délégué du correctif 5 : ses cibles `callbacksmoira` et `sim` ne lient
    plus avec la file. À régler si le correctif 5 part en PR.
@@ -122,9 +114,10 @@ Finder, /CDIS sur les cartes GLUE (correctif 18), délégué STERM/CBACK
    68000 : le cœur la fait à l'adresse de l'opérande avant les registres,
    SingleStepTests et MAME après le dernier ; le manuel ne fixe que le
    nombre. À trancher par une capture de bus sur 68000.
-5. **Verdict de stabilité** du cœur de Dirk ; s'il est stable, faire
-   approuver par le propriétaire `scratchpad/2026-11-25/JIT_PLAN.md`
-   (questions Q1-Q8) avant tout code JIT (§ Phase 2).
+5. **Faire approuver par le propriétaire
+   `scratchpad/2026-11-25/JIT_PLAN.md`** (questions Q1-Q8) avant tout code
+   JIT (§ Phase 2) : le verdict de stabilité AArch64 est rendu (`STABLE`,
+   point 1) ; celui de x86-64 attend son palier.
 6. En parallèle, sans bloquer : le seul point encore ouvert de la note de
    passation `scratchpad/2026-11-25/HANDOVER.md` est la limite FCL [F]
    (§ Phase 1 › Boucle amont, « Mesurer sur un vrai 68030 ») ; les autres

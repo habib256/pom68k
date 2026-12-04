@@ -190,7 +190,8 @@ class HostTest(unittest.TestCase):
 
 def run(name, table, **over):
     r = {"name": name, "state": "finished", "head": "abc", "tree": "",
-         "label": ("m040", None), "env": {}, "roster": sorted(table),
+         "content": "", "label": ("m040", None), "env": {},
+         "roster": sorted(table),
          "table": table, "busy": False}
     r.update(over)
     return r
@@ -222,7 +223,9 @@ class StabilityTest(unittest.TestCase):
         cases = {
             "verdict moved": run("r2", {"a": ("failed", 1.0), "b": g["b"]}),
             "same red twice is still red": None,
-            "soft-skip": run("r2", {"a": ("skipped", None), "b": g["b"]}),
+            "skipped in one run": run("r2", {"a": ("skipped", None),
+                                             "b": g["b"]}),
+            "other content": run("r2", g, content="bbb"),
             "never ran": run("r2", {"a": g["a"]}, roster=["a", "b"]),
             "unfinished": run("r2", g, state="stopped"),
             "other commit": run("r2", g, head="def"),
@@ -231,13 +234,31 @@ class StabilityTest(unittest.TestCase):
             "other engine": run("r2", g, env={"POM68K_CPU_ENGINE": "jit"}),
         }
         for what, second in cases.items():
-            first = run("r1", g)
+            first = run("r1", g, content="aaa" if what == "other content"
+                        else "")
             if second is None:
                 red = {"a": ("failed", 1.0), "b": g["b"]}
                 first, second = run("r1", red), run("r2", red)
             ok, text = self.verdict(first, second)
             self.assertFalse(ok, what)
             self.assertIn("NO ", text, what)
+
+    def test_a_gate_skipped_in_every_run_is_named_outside_the_verdict(self):
+        t = {"a": ("executed", 1.0), "cd": ("skipped", None)}
+        ok, text = self.verdict(run("r1", t), run("r2", t))
+        self.assertTrue(ok, text)
+        self.assertIn("OUT  cd", text)
+
+    def test_a_commit_of_the_tested_tree_is_the_same_tree(self):
+        g = self.GREEN
+        ok, text = self.verdict(
+            run("r1", g, head="abc", tree="f00", content="c0ffee"),
+            run("r2", g, head="def", tree="", content="c0ffee"))
+        self.assertTrue(ok, text)
+        # Without a recorded content the names decide, and they differ.
+        ok, _ = self.verdict(run("r1", g, head="abc", tree="f00"),
+                             run("r2", g, head="def", tree=""))
+        self.assertFalse(ok)
 
     def test_a_busy_host_marks_the_times_not_the_verdict(self):
         ok, text = self.verdict(run("r1", self.GREEN, busy=True),
