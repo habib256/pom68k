@@ -1,7 +1,7 @@
-From 52b4af72f51a164bcf4831f6f342dfd11f03b64e Mon Sep 17 00:00:00 2001
+From f817a7ee992e8cf7fc19ae356ce72d5871e316dc Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Tue, 24 Nov 2026 07:53:08 +0400
-Subject: [PATCH 10/17] Restore 68000 address error frame timing in DEFAULT
+Subject: [PATCH 10/21] Restore 68000 address error frame timing in DEFAULT
  mode
 
 In the default configuration, the idle before the group-0 frame of a 68000

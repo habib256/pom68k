@@ -1,7 +1,7 @@
-From f65e09f470e4b33071bd9e645089910983ec3e3c Mon Sep 17 00:00:00 2001
+From 62185eedf0b2fc8a257270ea32c4d875b9500a1b Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Mon, 30 Nov 2026 07:08:54 +0400
-Subject: [PATCH 02/17] 68020: RTE takes a completed data cycle from the frame
+Subject: [PATCH 02/21] 68020: RTE takes a completed data cycle from the frame
  too
 
 Since PR #56 (bd510e0), RTE takes a completed data cycle from the bus

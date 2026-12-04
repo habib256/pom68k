@@ -1,7 +1,7 @@
-From 10ff3b248ff5ab948f251aa13ebfbe5c1c2c8735 Mon Sep 17 00:00:00 2001
+From 5b8f4ad6c3571a998f2384166df059752f19e998 Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Fri, 27 Nov 2026 14:58:33 +0400
-Subject: [PATCH 16/17] 68020: report a locked read-modify-write fault with RM
+Subject: [PATCH 16/21] 68020: report a locked read-modify-write fault with RM
  too
 
 Since PR #56 (bd510e0), CAS, CAS2 and TAS mark their operand cycles; a

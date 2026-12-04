@@ -1,7 +1,7 @@
-From 6b7c63796ad366c7844ad6e85913462ca5ae8e55 Mon Sep 17 00:00:00 2001
+From 07226d1a33d501cbfbca78333cf889113a763511 Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Wed, 25 Nov 2026 18:00:00 +0400
-Subject: [PATCH 13/17] 68881/68882: an FMOVE to memory or to a data register
+Subject: [PATCH 13/21] 68881/68882: an FMOVE to memory or to a data register
  takes a mid-instruction exception
 
 MC68881/MC68882UM 6.1: "FPCP instruction exceptions that arise from the

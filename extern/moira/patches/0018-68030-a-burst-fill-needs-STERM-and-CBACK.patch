@@ -1,7 +1,7 @@
-From 6c753543167a8547a8053b85c3bcce22cf43a977 Mon Sep 17 00:00:00 2001
+From c1262bdbf5628c194a8ff7c9ecd15bacafba2e20 Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Thu, 3 Dec 2026 15:04:57 +0400
-Subject: [PATCH 19/19] 68030: a burst fill needs STERM and CBACK
+Subject: [PATCH 18/21] 68030: a burst fill needs STERM and CBACK
 
 A 32-bit port of a 68030 system terminates a bus cycle either
 asynchronously with DSACK0/DSACK1 or synchronously with STERM. Only the

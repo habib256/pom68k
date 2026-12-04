@@ -1,7 +1,7 @@
-From f08759a2c8942a5e63c5ac4b904c41a508b740d5 Mon Sep 17 00:00:00 2001
+From ab4b99dd090fbb64cdbd563981ebfbe249f8e785 Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Thu, 3 Dec 2026 00:09:28 +0400
-Subject: [PATCH 18/18] 68020/68030: the CDIS input disables the caches
+Subject: [PATCH 17/21] 68020/68030: the CDIS input disables the caches
 
 The 68030 has a cache disable input. Its assertion "disables the caches,
 regardless of the state of the enable bits in CACR" (MC68030UM 6.1), and

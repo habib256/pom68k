@@ -1,7 +1,7 @@
-From 69438f426465d95a4eec9d44e97bcccd1b6a54a7 Mon Sep 17 00:00:00 2001
+From d9ee4052ed43db0163e99dc2e128f68e61d52507 Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Thu, 26 Nov 2026 07:46:20 +0400
-Subject: [PATCH 15/17] MMU: a misaligned access that crosses a page translates
+Subject: [PATCH 15/21] MMU: a misaligned access that crosses a page translates
  its second page
 
 readBus() and writeBus() translated the first byte of an access only and
@@ -193,10 +193,10 @@ index 4bc176f..3c41550 100644
  
          if constexpr (F & POLL) POLL_IPL;
 diff --git a/Moira/MoiraExecMMU_cpp.h b/Moira/MoiraExecMMU_cpp.h
-index f92ea5e..a2b7d77 100644
+index 8ca3aa7..387a001 100644
 --- a/Moira/MoiraExecMMU_cpp.h
 +++ b/Moira/MoiraExecMMU_cpp.h
-@@ -199,6 +199,55 @@ Moira::translate(u32 addr, u8 fc, bool *ci)
+@@ -203,6 +203,55 @@ Moira::translate(u32 addr, u8 fc, bool *ci)
      }
  }
  

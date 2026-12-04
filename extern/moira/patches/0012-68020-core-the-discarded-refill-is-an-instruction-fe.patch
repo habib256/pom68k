@@ -1,7 +1,7 @@
-From e3b4bf3c795214bb63a41d58cc05b7a63fe833e8 Mon Sep 17 00:00:00 2001
+From 742cb34539acfd87d560d7a53ab87a67fbbf60a9 Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Tue, 24 Nov 2026 16:10:16 +0400
-Subject: [PATCH 12/17] 68020 core: the discarded refill is an instruction
+Subject: [PATCH 12/21] 68020 core: the discarded refill is an instruction
  fetch without a cache too
 
 readStatusRefill() sent the discarded program word through readInstr() only

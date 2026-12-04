@@ -6,6 +6,7 @@ what it runs again, and what two runs are said to disagree on."""
 import importlib.util
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 
 sys.dont_write_bytecode = True
@@ -125,6 +126,13 @@ class IdentityTest(unittest.TestCase):
 
 class CostTest(unittest.TestCase):
     COST = "a_etalon 42 100.0\nb_etalon 3 10.0\nnever 0 0\n---\nc_test\n"
+
+    def test_the_architecture_is_the_tree_s_not_the_host_s(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(tier.target_arch(d, "arm64"), "arm64")
+            (Path(d) / "CMakeCache.txt").write_text(
+                "CMAKE_OSX_ARCHITECTURES:STRING=x86_64\n")
+            self.assertEqual(tier.target_arch(d, "arm64"), "x86_64")
 
     def test_cost_file(self):
         self.assertEqual(tier.parse_cost(self.COST),

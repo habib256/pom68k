@@ -61,52 +61,44 @@ Tout le reste (jalons produit, vitesse hors CPU, NeoST, dépôt) est après les
 deux phases, hors du chemin principal.
 
 **Reprendre ici (état au 2026-12-04, sur le M4).**
-`main` = Moira de Dirk `5011f37` + 22 correctifs (poussé le 2026-12-04). Tous locaux sauf le 17
-(PR #59) et le 22 (PR #60) ; son `master` n'a pas bougé depuis le
-2026-11-30 (vérifié le 2026-12-03 à 20 h 40). Faits le
+`main` = Moira de Dirk `f6ff67f` + 21 correctifs. Tous locaux sauf le 21
+(PR #60) ; son `master` est à `f6ff67f` depuis le 2026-12-04 (fusion de la
+PR #59, l'ancien correctif 17 ; les 18 à 22 sont devenus 17 à 21). Faits le
 2026-12-03 (`CHANGELOG.md`, entrées de ce jour) : sauvegardes par son
 `Moira::serialize()` (format v43), CIIN par carte et carte MMU mesurée au
-Finder, /CDIS sur les cartes GLUE (correctif 18), délégué STERM/CBACK
-(correctif 19) avec la réponse de bus par adresse dans chaque `*Memory`
-(étape neutre), registres TT du 68030 (correctifs 20 et 21). La branche
-`main_old` est supprimée (`0139930a` la remplace partout). Dans l'ordre :
+Finder, /CDIS sur les cartes GLUE (correctif 17), délégué STERM/CBACK
+(correctif 18) avec la réponse de bus par adresse dans chaque `*Memory`
+(étape neutre), registres TT du 68030 (correctifs 19 et 20). La branche
+`main_old` est supprimée (`0139930a` la remplace partout). Les deux
+architectures ont leur verdict `STABLE` sur `67f8bdcd` (375 verdicts égaux,
+374 exécutés ; `CHANGELOG.md` 2026-12-04). Règle du propriétaire
+(2026-12-04) : plus de palier lancé pour le seul verdict, chaque étape joue
+son palier complet et se compare au précédent par `run_tier.py diff`
+(`DEV.md` § 6). Dans l'ordre :
 
-1. **Le palier machines x86-64.** Sur AArch64 les deux paliers complets
-   sont verts et le verdict est `STABLE` (375 verdicts égaux, 374 exécutés ;
-   `CHANGELOG.md` 2026-12-04, second). À décider par le propriétaire :
-   exclure `build/` et `hdv/work/` de Time Machine (`tools/run_tier.py
-   host` les nomme).
-   Sur x86-64 le palier machines
-   n'a tourné qu'en partie (308 exécutés et verts sur 309 terminés,
-   interrompu, `STATUS.md`) et `build-x64-proof` date de `ce01d584`.
-   Reste : (a) sur x86-64, le
-   palier machines `m040|m030|etalon` et les 14 gates `asset-none` étiquetés `m030`/`m040`
-   (le build `-Werror`, `asset-none` et `unit|jit` hors ces étiquettes et
-   les 13 gates SST sont verts sur `51acb33a`, `CHANGELOG.md` 2026-12-03,
-   quatrième ; les quatre planchers de `sst68030_solo` relevés le
-   2026-12-03 à 189, 219, 265, 275, le commit qui apporte le gain n'est pas
-   identifié) ; (b) la mesure de vitesse AArch64 sur hôte au repos — celle du
-   2026-11-29 est provisoire (`HOST BUSY`) ; (c) l'empreinte de
-   `jit_bench` (Quadra 605) diffère entre les hôtes — comparer le SHA-256
-   de `hdv/MacOS-8.1-boot.vhd` sur x86-64 avec `b0553e21…` (M4)
-   (`CHANGELOG.md` 2026-11-29, second). Recette du palier :
+1. **Mesures en attente.** (a) À décider par le propriétaire : exclure
+   `build/` et `hdv/work/` de Time Machine (`tools/run_tier.py host` les
+   nomme). (b) La mesure de vitesse AArch64 sur hôte au repos — celle du
+   2026-11-29 est provisoire (`HOST BUSY`). (c) L'empreinte de `jit_bench`
+   (Quadra 605) diffère entre les hôtes — comparer le SHA-256 de
+   `hdv/MacOS-8.1-boot.vhd` sur l'hôte x86-64 réel avec `b0553e21…` (M4)
+   (`CHANGELOG.md` 2026-11-29, second). (d) Les quatre planchers de
+   `sst68030_solo` relevés le 2026-12-03 à 189, 219, 265, 275 : le commit
+   qui apporte le gain n'est pas identifié. Recette d'un palier :
    `cmake --build build --parallel 4`, `asset-none`, `moira_queue.py
    check`, `tools/run_tier.py start -L 'm040|m030|etalon' -j3`, puis
-   `tools/run_tier.py record` (`DEV.md` § 6). Sur x86-64, 313 gates s'exécutent sur 321 : les 8
-   etalons de disquette (`*_moof_*`, `lcii_floppy144_etalon`,
-   `maciifdhd_floppy_boot_etalon`) sautent faute de leurs images
-   (`Disk605.moof`, `Oids v1.4.moof`, `System 6.0.8 - System Startup.img`,
-   une image HFS 1,44 Mo) ; les copier dans `disks35/` de cet hôte pour
-   qu'ils s'y exécutent.
-2. **Suivre les deux PR ouvertes chez Dirk le 2026-12-03** (aucune revue
-   au 2026-12-04). **#59** (`68030-rmc-instruction-fetch`,
-   `09e11c7`) propose le correctif 17 : 12 contrôles verts, fusionnable.
-   **#60** (`68030-resumed-instruction-boundary`, `24c21be` plus un commit
-   vide `e0b758d` qui a relancé ses contrôles, 12 verts le 2026-12-04 : interruptions
-   et trace attendent la fin d'une instruction reprise par RTE) est le
-   correctif 22 de la file depuis le 2026-12-03 (`CHANGELOG.md`, dixième).
-   À la fusion de l'une ou l'autre, rebaser la file et retirer le
-   correctif couvert.
+   `tools/run_tier.py record` (`DEV.md` § 6) ; sous Rosetta,
+   `--build-dir build-x64-proof` et `--no-build`.
+2. **PR #60 chez Dirk** (`68030-resumed-instruction-boundary`, `24c21be` :
+   interruptions et trace attendent la fin d'une instruction reprise par
+   RTE ; correctif 21 de la file). Le 2026-12-04 il a demandé une solution
+   plus propre, sans contrôle de plus dans `execute()`. Un prototype existe
+   (branche locale `pr60-v2` du clone `moira-pr`, `3a02826` : RTE exécute
+   lui-même l'instruction reprise, `execute()` revient à celui de son
+   `master`), à construire et passer à ses tests, puis texte exact à faire
+   approuver par le propriétaire avant tout envoi. S'il est retenu, le
+   correctif 21 et `moira_rules_test` `resumedInstructionBoundary030`
+   suivent (RTE et l'instruction reprise font un seul `execute()`).
 3. La façade Musashi de Dirk (`MOIRA_VIRTUAL_API=false`) ne définit pas le
    délégué du correctif 5 : ses cibles `callbacksmoira` et `sim` ne lient
    plus avec la file. À régler si le correctif 5 part en PR.
@@ -114,10 +106,18 @@ Finder, /CDIS sur les cartes GLUE (correctif 18), délégué STERM/CBACK
    68000 : le cœur la fait à l'adresse de l'opérande avant les registres,
    SingleStepTests et MAME après le dernier ; le manuel ne fixe que le
    nombre. À trancher par une capture de bus sur 68000.
-5. **Faire approuver par le propriétaire
-   `scratchpad/2026-11-25/JIT_PLAN.md`** (questions Q1-Q8) avant tout code
-   JIT (§ Phase 2) : le verdict de stabilité AArch64 est rendu (`STABLE`,
-   point 1) ; celui de x86-64 attend son palier.
+5. **JIT : étapes S0 puis S1** (§ Phase 2), accordées par le propriétaire
+   le 2026-12-04 avec ses réponses aux questions du plan
+   `scratchpad/2026-11-25/JIT_PLAN.md` : Q1 le 68030 reste d'abord sur
+   l'interpréteur (JIT natif 030 décidé plus tard sur mesures) ; Q2 toutes
+   les accroches du cœur vivent dans notre file, rien n'est demandé à Dirk
+   pour le JIT ; Q3 le 68040 d'abord (la fenêtre 68000 passe à la couche
+   Mac) ; Q4 les sauvegardes restent indépendantes du moteur (format v43
+   inchangé, aucun état JIT sérialisé) ; Q5 AArch64 premier backend natif,
+   x86-64 second ; Q6 S1 est un échafaudage de justesse, `POM68K_JIT`
+   reste OFF par défaut ; Q7 pas de fenêtre de données ni de thunk d'accès
+   exact au début (repli sur l'instruction entière) ; Q8 sans objet.
+   S'arrêter avant tout changement de `extern/moira` pour le JIT.
 6. En parallèle, sans bloquer : le seul point encore ouvert de la note de
    passation `scratchpad/2026-11-25/HANDOVER.md` est la limite FCL [F]
    (§ Phase 1 › Boucle amont, « Mesurer sur un vrai 68030 ») ; les autres
@@ -198,8 +198,10 @@ défaut CPU, dans cet ordre :
   de faute 68040, rebasée à sa demande) le 2026-11-28, #55 (`92abcb4`,
   adresse de faute 68030 logique), #56 (`bd510e0`, RTE et cycle de données
   complété, RM) et #58 (`22ab31b`, cycles RMW vus comme écritures par la
-  MMU) le 2026-11-30. La file est rebasée sur `5011f37` et compte 17
-  correctifs, tous locaux ; l'état de chacun se suit dans
+  MMU) le 2026-11-30, #59 (`09e11c7`, les
+  fetches d'instruction du 68030 ne sont pas des cycles RMW pour la MMU) le
+  2026-12-04. La file est rebasée sur `f6ff67f` et compte 21 correctifs,
+  tous locaux sauf le 21 (PR #60) ; l'état de chacun se suit dans
   `extern/moira/patches/queue.tsv`.
 - [ ] **Trois branches à soumettre**, après accord du propriétaire sur le texte
   exact : `6888x-fmove-out-mid-instruction` (`557ae27`, correctif 13),
@@ -898,7 +900,8 @@ POM68K_CPU_ENGINE=jit`, comparé par `diff` au palier interprété du même
 arbre (verdict par gate, rapport de temps médian).
 Reste pour l'étape S1 : sortir de `all` les binaires des gates retenus.
 
-Un plan par étapes (S0-S8), à approuver avant tout code, est dans
+Le plan par étapes (S0-S8 ; décisions Q1-Q8 du propriétaire le
+2026-12-04, § Reprendre ici, point 5) est dans
 `scratchpad/2026-11-25/JIT_PLAN.md` : inventaire de la couture du fork
 classée (disponible chez Dirk / couche Mac / point d'accroche du cœur), le
 contrat de frontière d'instruction de Dirk qui invalide l'IR et les

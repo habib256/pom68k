@@ -1,7 +1,7 @@
-From d93a6076bbba88b0209d637769a6baec3af52c40 Mon Sep 17 00:00:00 2001
+From 246fe5faf07a0b0e194cd371610be7f08c2fdb5e Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Tue, 24 Nov 2026 01:21:44 +0400
-Subject: [PATCH 09/17] 68020/68030: report the size of the faulted cycle of a
+Subject: [PATCH 09/21] 68020/68030: report the size of the faulted cycle of a
  split long word
 
 When the second word of a long word access faults, the special status word

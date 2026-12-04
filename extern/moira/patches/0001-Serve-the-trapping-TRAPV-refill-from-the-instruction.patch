@@ -1,7 +1,7 @@
-From ee2864f6d385e647a6787308d568827c8e6b19f3 Mon Sep 17 00:00:00 2001
+From 879e6b6c9347df5a34a32626ba634e899e194d19 Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Tue, 24 Nov 2026 13:52:56 +0400
-Subject: [PATCH 01/17] Serve the trapping TRAPV refill from the instruction
+Subject: [PATCH 01/21] Serve the trapping TRAPV refill from the instruction
  cache
 
 On the 68020 core, a trapping TRAPV reads the program word at PC + 2 and

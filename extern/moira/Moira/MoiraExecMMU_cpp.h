@@ -167,12 +167,12 @@ Moira::translate(u32 addr, u8 fc, bool *ci)
         // a transparent translation register is enabled)
         if (!mmu.isActive()) return addr;
 
-        // RMC is asserted for the operand cycles of CAS, CAS2, and TAS only. The
-        // instruction words fetched while such an instruction executes (extension
-        // words, the final prefetch) are ordinary reads (MC68030UM 7.1.1, 7.3.3).
+        // Only the operand cycles are read-modify-write cycles. CAS, CAS2, and TAS
+        // access data space, so everything in program space is a prefetch.
         bool prog = (fc & 3) == 2;
+        bool rmw = rmwCycle && !prog;
 
-        std::optional<u32> physical = mmu.translate(addr, fc, write, ci, rmwCycle && !prog);
+        std::optional<u32> physical = mmu.translate(addr, fc, write, ci, rmw);
     
         if (!physical) {
 
@@ -194,7 +194,7 @@ Moira::translate(u32 addr, u8 fc, bool *ci)
 
                 frame.ssw = (prog ? SSW030::FB | SSW030::RB : SSW030::DF) | size | (fc & 7);
                 if (!write) frame.ssw |= SSW030::RW;
-                if (rmwCycle && !prog) frame.ssw |= SSW030::RM;
+                if (rmw) frame.ssw |= SSW030::RM;
             }
 
             throw BusError(frame, false);

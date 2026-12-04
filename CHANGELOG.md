@@ -635,6 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-04 (third) — x86-64 stability verdict STABLE on 67f8bdcd; Dirk merged #59 and the queue is f6ff67f + 21; no tier is launched for the verdict alone; the owner's rulings on the JIT plan](#2026-12-04-x64-stable-f6ff67f)
 - [2026-12-04 (second) — Stability verdict on Dirk 5011f37 + 22 patches, AArch64: STABLE over two full machine tiers, 375 verdicts equal, 374 gates executed](#2026-12-04-stable)
 - [2026-12-04 — The AArch64 machine tier is green on Dirk 5011f37 + 22 patches: 375 gates, 374 executed, none red (first of the two runs of the stability verdict)](#2026-12-04-machine-tier-22)
 - [2026-12-03 (eleventh) — A tier run records what it was (tree fingerprint, environment, host, baseline) and `run_tier.py verdict` rules STABLE or NOT STABLE; ctest's cost file still averaged the fork's JIT era](#2026-12-03-tier-identity)
@@ -1495,6 +1496,76 @@ Newest first.
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
 
 ---
+
+<a id="2026-12-04-x64-stable-f6ff67f"></a>
+## 2026-12-04 (third) — x86-64 stability verdict STABLE on 67f8bdcd; Dirk merged #59 and the queue is f6ff67f + 21; no tier is launched for the verdict alone; the owner's rulings on the JIT plan
+
+**The x86-64 verdict.** `tools/run_tier.py --build-dir build-x64-proof start
+--no-build -L 'm040|m030|etalon' -j3` twice on the M4 under Rosetta
+(RelWithDebInfo, LTO off), the tree built first with `cmake --build
+build-x64-proof --parallel 4 -- -k` (only the GUI target fails to link there:
+no x86_64 GLFW on this host).
+
+| run | tree | wall | executed | soft-skipped | failed |
+|---|---|---|---|---|---|
+| `20261204-112419-67f8bdcd` | `67f8bdcd` | 22 114 s | 374 | 1 | 0 |
+| `20261204-173442-67f8bdcd` | `67f8bdcd` | 22 146 s | 374 | 1 | 0 |
+
+`diff`: 375 gates with the same verdict, 0 changed, none in one run only, no
+time drift, median time ratio 1.00 over the 332 gates of 5 s and more.
+`verdict`: `STABLE` (content `7865e7f7c16fe736`), `cd_pressed_toc_etalon`
+soft-skipped in both and outside the verdict (no pressed disc on this host).
+The first run was started on a busy host (`HOST BUSY`: its times are
+provisional, its verdicts are not). With the AArch64 verdict of this
+morning ([second](#2026-12-04-stable)) both architectures are stable on the
+same tree. This is the Rosetta leg; the real x86-64 host has not replayed
+it.
+
+**No tier for the verdict alone (owner's ruling).** The second run of an
+unchanged tree cost six hours on each architecture and gave 375 equal
+verdicts both times. From now on a step of the work runs its one full tier
+and `run_tier.py diff` compares it with the previous tier of that
+architecture; `verdict` stays for runs that already exist (`DEV.md` § 6).
+
+**The harness named the host, not the tree.** `status` printed `on arm64`
+for the Rosetta tree: `meta.json` recorded `os.uname().machine`.
+`run_tier.py` now reads `CMAKE_OSX_ARCHITECTURES` from the tree's
+`CMakeCache.txt` (`target_arch`, as `status_md.py` already did), at `start`
+and when it prints a run recorded before; `run_tier_test` holds it.
+
+**Dirk merged #59.** His `master` is `f6ff67f` (merge of `09e11c7`,
+2026-12-04 14:41 UTC): the 68030's instruction fetches are no
+read-modify-write cycles for the MMU, patch 17 of the queue. The queue was
+rebased from `5011f37` + 22 to `f6ff67f` + 21; patches 18-22 became 17-21
+and every reference in the tests and the notes follows. His commit writes
+the condition as a local `rmw` that also serves the RM bit, so of the
+composed `Moira/` only `MoiraExecMMU_cpp.h` changed, with the same
+behaviour. Proof on AArch64: `moira_queue.py check` (`Moira/ == BASE + 21
+patches`), `asset-none` 160/160, `unit|cpu-vectors` 184/184, the 13 SST
+gates, and `se30`, `iici`, `lcii`, `q605` and `duo230_boot_etalon`. The
+machine tier of this tree is the one the next step (JIT S1) runs.
+
+**#60 is not accepted as written.** Dirk, the same day: "For this one, we
+should try to find a cleaner solution. I'd like to avoid cluttering the
+`execute` function with yet more checks, even if it's not on the hot path."
+Patch 21 stays in the queue unchanged. A prototype that leaves his
+`execute()` alone exists and is not built yet (local branch `pr60-v2`,
+`3a02826`: `RTE` runs the resumed instruction itself, so RTE and that
+instruction are one `execute()`); nothing is posted before the owner has
+read the exact text.
+
+**The JIT plan's questions, answered by the owner** (plan in
+`scratchpad/2026-11-25/JIT_PLAN.md`): Q1 the 68030 stays on the interpreter
+first, a native 030 JIT is decided later on measurements; Q2 every hook the
+engine needs in the core lives in our queue, nothing is asked of Dirk for
+the JIT; Q3 the 68040 first, the 68000 fetch window moves to the Macintosh
+layer; Q4 save states stay engine-independent (format v43 unchanged, no JIT
+state serialized); Q5 AArch64 is the first native backend, x86-64 the
+second; Q6 stage S1 is a correctness scaffold, `POM68K_JIT` stays OFF by
+default; Q7 no data window and no exact access thunk at first, an
+instruction that needs one falls back whole to the interpreter; Q8 moot.
+Granted scope: S0 then S1, stopping before any change of `extern/moira` for
+the JIT.
 
 <a id="2026-12-04-stable"></a>
 ## 2026-12-04 (second) — Stability verdict on Dirk 5011f37 + 22 patches, AArch64: STABLE over two full machine tiers, 375 verdicts equal, 374 gates executed

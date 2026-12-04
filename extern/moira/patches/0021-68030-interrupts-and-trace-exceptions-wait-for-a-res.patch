@@ -1,8 +1,8 @@
-From 58a0b026b2a9818b1c70c9af695b47a30d797fd4 Mon Sep 17 00:00:00 2001
+From 9f7318df9155ddda300379150c855fd5a715f19c Mon Sep 17 00:00:00 2001
 From: habib256 <1260156+habib256@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 18:24:56 +0400
-Subject: [PATCH 22/22] 68030: interrupts and trace exceptions wait for a resumed
- instruction
+Subject: [PATCH 21/21] 68030: interrupts and trace exceptions wait for a
+ resumed instruction
 
 If a bus error handler has completed a faulted data cycle, RTE resumes the
 instruction in the middle of its execution. Moira restarts the instruction

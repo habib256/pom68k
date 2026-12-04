@@ -26,11 +26,11 @@
 // caches, [B] MC68030UM-1989 § 5.7.1, § 6.1, § 6.1.2.1), the core half of
 // the board answers ciin_board_test holds (docs/CACHE_BUS_030.md), the
 // CI bit of the 68030 transparent translation registers (checkTransparentCi030,
-// queue patches 20 and 21, [B] MC68030UM-1989 § 9.7.2, § 9.7.3, § 9.3), the
-// /CDIS input of the 68020 and the 68030 (checkCdis, queue patch 18,
+// queue patches 19 and 20, [B] MC68030UM-1989 § 9.7.2, § 9.7.3, § 9.3), the
+// /CDIS input of the 68020 and the 68030 (checkCdis, queue patch 17,
 // [B] MC68020UM-1992 § 3.10, § 4.3; MC68030UM-1989 § 5.11.1, § 6.1), the
 // core half of glue_cdis_test, and the 68030's bus termination
-// (checkTermination030, queue patch 19, [B] MC68030UM-1989 § 6.1.3.2,
+// (checkTermination030, queue patch 18, [B] MC68030UM-1989 § 6.1.3.2,
 // § 7.2.8, § 7.2.10, § 7.3.7), the core half of bus_port_board_test.
 
 #include "MoiraCompat.h"
@@ -89,7 +89,7 @@ public:
     // CDIS (checkCdis): a program byte write to kCdisSwitch drives the pin
     // (non-zero asserts it), as a board's port bit would.
     static constexpr u32 kCdisSwitch = 0x3FFF4;
-    // STERM/CBACK (checkTermination030, queue patch 19): sterm() answers
+    // STERM/CBACK (checkTermination030, queue patch 18): sterm() answers
     // `stermAnswer` at every address (-1: Moira's default, the answer
     // POM68K's boards give today), and records each address it is asked for.
     int stermAnswer = -1;
@@ -707,7 +707,7 @@ void checkCiin030()
 }
 
 // ── 68030: the CI bit of a transparent translation register ─────────────
-// Queue patches 20 and 21. The TT registers map supervisor data ($00xxxxxx,
+// Queue patches 19 and 20. The TT registers map supervisor data ($00xxxxxx,
 // FC 5, reads and writes) unchanged; their CI bit is the only thing they
 // change, so the data cache is what shows them: two MOVE.L of $20000 make
 // one bus read (fill, then a hit) when the access is cachable, two when it
@@ -759,7 +759,7 @@ TtRun runTt(u32 tc, u32 tt0, u32 tt1)
 
 void checkTransparentCi030()
 {
-    // ── TC.E clear: a matching TT register still inhibits (patch 20) ─────
+    // ── TC.E clear: a matching TT register still inhibits (patch 19) ─────
     struct Case { u32 tc, tt0, tt1; int reads; const char *what; };
     const Case cases[] = {
         { 0, 0, 0,                  1, "TC.E clear, no TT (control)" },
@@ -771,7 +771,7 @@ void checkTransparentCi030()
     // pointer leads to invalid descriptors).
         { kTcOn & ~0x80000000u, kTtUser | kTtCi, 0, 1,
           "TC.E clear, TT0 enabled for user data only (supervisor data passes untranslated)" },
-    // ── Both registers match: the CI bits are ORed (patch 21) ────────────
+    // ── Both registers match: the CI bits are ORed (patch 20) ────────────
     // TT0 covers every function code (the program's fetches too, so the
     // tables are never walked with E set), TT1 supervisor data only.
         { kTcOn, kTtAll, kTtData | kTtCi,  2, "TC.E set, TT0 without CI, TT1 with CI" },
@@ -788,7 +788,7 @@ void checkTransparentCi030()
 }
 
 // ── 68030: bus termination, STERM and CBACK (Moira::sterm) ─────────────
-// Queue patch 19. The host answers sterm() for a 32-bit port: 0 (DSACKx),
+// Queue patch 18. The host answers sterm() for a 32-bit port: 0 (DSACKx),
 // STERM, or STERM | CBACK; the boards' answers per region are
 // bus_port_board_test's (tests/bus_port_board.tsv). MMU off, no CIIN.
 //   [B] MC68030UM-1989 § 6.1.3.2 (PDF p. 316): "the current cycle must be a
@@ -1002,7 +1002,7 @@ void checkSaveState(Model model)
 }
 
 // ── /CDIS: the cache disable input (68020 i-cache, 68030 both caches) ──
-// Queue patch 18 (Moira::setCDIS). MMU off, no CIIN; the program drives the
+// Queue patch 17 (Moira::setCDIS). MMU off, no CIIN; the program drives the
 // pin through kCdisSwitch, or the host asserts it before the run.
 //   [B] MC68030UM-1989 § 6.1 (PDF p. 305): "The assertion of CDIS disables
 //       the caches, regardless of the state of the enable bits in CACR";

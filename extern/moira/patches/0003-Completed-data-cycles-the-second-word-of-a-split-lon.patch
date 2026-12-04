@@ -1,7 +1,7 @@
-From 2962233c5e0771d4e6fdef1a8a96b3fc5c95a6cf Mon Sep 17 00:00:00 2001
+From 1a08956ea3f59ee2f162d36a9e6fb33e728e2227 Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Mon, 30 Nov 2026 06:47:10 +0400
-Subject: [PATCH 03/17] Completed data cycles: the second word of a split long
+Subject: [PATCH 03/21] Completed data cycles: the second word of a split long
  word
 
 A long word access on a port narrower than 32 bits is two word cycles.

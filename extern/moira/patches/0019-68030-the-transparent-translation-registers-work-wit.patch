@@ -1,7 +1,7 @@
-From a5524e0ea2b73d59f425f39d0cf5f686442c00d2 Mon Sep 17 00:00:00 2001
+From 686edaf28feb739b2fcef0ea60741fc0758ad4b3 Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Thu, 3 Dec 2026 02:01:07 +0400
-Subject: [PATCH 20/21] 68030: the transparent translation registers work
+Subject: [PATCH 19/21] 68030: the transparent translation registers work
  without the E bit
 
 "The TTx registers operate independently of the E bit in the TC register
@@ -87,7 +87,7 @@ index 47a3ed2..56f759e 100644
      void setTC(u32 value);
      /// Sets transparent translation register 0
 diff --git a/Moira/MoiraExecMMU_cpp.h b/Moira/MoiraExecMMU_cpp.h
-index 7b37bbb..0578a94 100644
+index 387a001..c202ed3 100644
 --- a/Moira/MoiraExecMMU_cpp.h
 +++ b/Moira/MoiraExecMMU_cpp.h
 @@ -163,8 +163,9 @@ Moira::translate(u32 addr, u8 fc, bool *ci)
@@ -100,8 +100,8 @@ index 7b37bbb..0578a94 100644
 +        // a transparent translation register is enabled)
 +        if (!mmu.isActive()) return addr;
  
-         // RMC is asserted for the operand cycles of CAS, CAS2, and TAS only. The
-         // instruction words fetched while such an instruction executes (extension
+         // Only the operand cycles are read-modify-write cycles. CAS, CAS2, and TAS
+         // access data space, so everything in program space is a prefetch.
 -- 
 2.54.0 (Apple Git-157)
 

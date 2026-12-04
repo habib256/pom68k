@@ -4,7 +4,7 @@
 // ── Each board's bus port per region, against tests/bus_port_board.tsv ──
 // Moira asks the host for the port width of every bus cycle (dsack()) and,
 // on a 68030 cache miss from a 32-bit port, for its termination (sterm(),
-// queue patch 19): DSACKx, STERM, or STERM with the burst acknowledge CBACK.
+// queue patch 18): DSACKx, STERM, or STERM with the burst acknowledge CBACK.
 // Each board's memory class answers both with a static constexpr busPort(),
 // relayed by pom68k::boardBusPort (the MoiraCpu::dsack/sterm overrides);
 // docs/CACHE_BUS_030.md § 5 holds the evidence.

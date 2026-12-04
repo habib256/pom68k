@@ -2914,6 +2914,14 @@ printed `OUT`: it did not move and it proved nothing, so it is named outside
 the verdict and the closing line counts the gates executed. Time drifts are
 listed and do not refuse. `run_tier_test` holds each of those refusals.
 
+No tier is launched for the verdict alone (owner's ruling, 2026-12-04). A
+second pass over one tree costs a whole tier per architecture and can find
+only a gate whose result moves with no change of code; both architectures
+gave 375 equal verdicts when it was done once (`CHANGELOG.md` 2026-12-04).
+Each step of the work runs its one full tier, and `diff` against the previous
+tier of that architecture names a gate that moved. `verdict` remains the tool
+for runs that already exist.
+
 **JIT gates are admitted by stage.** `cmake/pom68k_jit_gates.tsv` is the list
 a `POM68K_JIT=ON` configure can register; `cmake/pom68k_jit_admitted.tsv`
 names the ones a stage of the rebuild has made green (gate, stage,

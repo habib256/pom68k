@@ -2007,7 +2007,7 @@ void pcRelativeOperandCycle()
 // or a trace exception that is pending when RTE ends waits for that
 // instruction to end. Taken in front of it, the exception's stack cycles
 // drop the completion, the data cycle is run a second time and the handler
-// that emulates a device performs the access twice (queue patch 22,
+// that emulates a device performs the access twice (queue patch 21,
 // upstream PR #60). The manual does not spell out RTE with a pending
 // interrupt: this is the conclusion from the three passages [B], and what
 // WinUAE does ([D] m68k_run_mmu030 runs the retried instruction before
@@ -3559,7 +3559,7 @@ void rmwFetchesWriteProtectedCode030()
     //     RMC asserted as a write operation for protection checking". The
     //     extension words and the final prefetch of TAS and CAS are ordinary
     //     reads, so a write-protected code page takes no bus error and is not
-    //     marked modified (queue patch 17; Dirk's 22ab31b took them as
+    //     marked modified (upstream 09e11c7, PR #59; 22ab31b took them as
     //     writes). The operand page is writable here.
     constexpr uint32_t kTc = 0x80000000u | 0xCu << 20 | 0xAu << 12 | 0xAu << 8;
     constexpr uint32_t kTable = 0x60000, kPages = kTable + 0x1000;

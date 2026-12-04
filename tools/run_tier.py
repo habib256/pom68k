@@ -902,11 +902,26 @@ def cmd_start(args):
         "build_dir": build_dir, "start": time.time(),
         "head": head, "dirty": bool(git("status", "--porcelain", "-uno")),
         "tree": tree_id(), "content": content_id(), "env": env,
-        "host": os.uname().machine,
+        "host": target_arch(build_dir),
         "allow_concurrent": args.allow_concurrent})
     detach(run)
     print(f"started {run}\n  follow with: tools/run_tier.py status")
     return 0
+
+
+def target_arch(build_dir, fallback=None):
+    """The architecture the tree's binaries run as. A Rosetta tree on Apple
+    Silicon is x86_64 while os.uname() says arm64: CMakeCache.txt decides."""
+    try:
+        with open(os.path.join(build_dir or "", "CMakeCache.txt"),
+                  encoding="utf-8", errors="replace") as f:
+            m = re.search(r"^CMAKE_OSX_ARCHITECTURES:[^=]*=([^;\r\n]+)$",
+                          f.read(), re.M)
+        if m:
+            return m.group(1).strip()
+    except OSError:
+        pass
+    return fallback or os.uname().machine
 
 
 def cmd_resume(args):
@@ -1016,7 +1031,7 @@ def cmd_status(args):
     base = run_baseline(run, build_dir)
     print(f"{run}\n  state     {state.upper()}"
           f"{'  (no end record, no live process: `resume` continues it)' if state == 'dead' else ''}")
-    print(f"  tree      {tree_tag(meta)} on {meta.get('host')}, "
+    print(f"  tree      {tree_tag(meta)} on {target_arch(meta.get('build_dir'), meta.get('host'))}, "
           f"-L '{meta.get('label')}' -j{meta.get('jobs')}, "
           f"{len(segs)} segment(s)")
     if meta.get("env"):
