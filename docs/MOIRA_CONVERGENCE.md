@@ -104,8 +104,10 @@ and its 040 cache model left the layer on 2026-11-25, and the debugger's
 side-effect-free inspection (112) is now served by his `MMU::peek()`. His
 API has no fetch/data window; its `serialize()` (with the caches since
 `aa884b1`) is POM68K's CPU payload since 2026-12-03; a CACR-change delegate does exist (`didChangeCACR`,
-`MoiraInterface.h`). The remaining hooks are what to ask him for, once the
-correctness rows are settled (`TODO.md` § Phase 2 and its staged plan).
+`MoiraInterface.h`). The hooks the JIT still needs in the core are sorted in
+`extern/moira/POM68K_VENDOR.md` § The JIT seam on Dirk's core; by the
+owner's ruling of 2026-12-04 they are patches of our queue, none is asked of
+him for the JIT (`TODO.md` § Phase 2).
 
 ## All rows
 

@@ -195,6 +195,50 @@ cleared them for the corpus left the queue, and the 3 736 corpus vectors
 it held are listed in `tests/sst68000.known` (`CHANGELOG` 2026-11-24
 (second)).
 
+## The JIT seam on Dirk's core (stage S0, 2026-12-05)
+
+The fork's core carried the engine's seam itself (§ JIT seam below, ~66
+`pomJit*` members). Dirk's core carries none. This table sorts what
+`src/jit/` asked of the fork's core against his interface, with the owner's
+rulings of 2026-12-04 (`CHANGELOG.md` 2026-12-04, third): every hook the
+engine needs in the core is a patch of our queue, none is asked of him for
+the JIT (Q2); the 68040 comes first and the 68030 stays on the interpreter
+until measurements decide (Q1, Q3); no data window and no exact access
+thunk at first (Q7); no JIT state in a save state (Q4). Classes: **his** —
+his interface gives it as is; **layer** — written above the core from his
+public and protected members (`src/jit/JitCpuSeam.h` from stage S1,
+`src/MoiraCompat.h`, the CPU wrappers); **queue** — needs a line in
+`Moira/`, a queue patch of the stage named; **out** — not rebuilt.
+
+| What the engine asked of the fork | Class | On Dirk's core |
+|---|---|---|
+| One exact instruction (`pomJitExecOne`) | his | `execute()`: one instruction or one exception with his whole boundary contract. It processes an exception inside and does not report it; a transfer of control is read off the program counter |
+| Fast-path test (`pomJitIdle`) | layer | `flags` with `State::MMU` and `State::SAVE_REGS` masked: both are steady states of a running Macintosh (MMU on; set at reset on the models that restart) |
+| Registers, clock, prefetch queue | his | `getPC()` is `reg.pc - 2`, the instruction's own address at a boundary (the fork had `pc0 == pc`); `queue.ird` is the opcode about to run |
+| Cycle sync (`pomJitSync`), clock bias | layer | the wrappers override `sync()`; `clock` is protected |
+| Layout of the CPU object for generated code (`pomJitLayout`) | layer | offsets taken from a live object, stage S4; his `budget` and `prev_pc0` are new fields, the fork-only ones drop |
+| Per-instruction timing probe (`PomJitTiming`) | out | his 68020-core timing is a state machine (`syncCyclePenalty`, `budget.penalty`), not a per-opcode constant: a block keeps the clock delta of each instruction until stage S4 re-derives the cost model |
+| Translation generation (`pomJitMmuGen`, map moved, ATC eviction) | layer, then queue | S1: bumped after an instruction that can move a mapping (MOVEC to a control register, the 68030 MMU group, the 68040 PFLUSH/PTEST), and by the Mac layer's own map moves. Not seen: a descriptor rewritten under a live ATC entry without PFLUSH [F]. Settled by an epoch counter in the MMU, a queue patch of stage S2b |
+| Code probe (`pomJitProbeCode`) | layer | S1: `MMU::peek()`, which reads no history bit and writes no descriptor. It walks the tables on an ATC miss, which the fork forbade for a window that served fetches (a translation the ATC does not hold); in S1 the window serves none. S2b needs the ATC-only form |
+| Fetch window (`pomJitWindow`, arm, covers, fetch) | layer, then queue | S1: a view the engine peeks to trace and to pin a block; his `readInstr` still translates and reads the bus for every word. A window that serves fetches is a patch to `readInstr`, stage S2b (68040). On the 68020 and the 68030 his instruction cache owns every fetch and holds data: no window can bypass it |
+| 68000 fetch window and bus stall | layer | a RAM/ROM fast path in the compact wrapper's `read16`, stage S2a |
+| Data TLB (`pomJitDtlbR/W`), data probe | out at first | Q7: the probe refuses, an instruction that needs data stays whole on the interpreter. The tables keep their shape for the native backends |
+| Faulting access thunks (`pomJitReadData`, `WriteData`, `ReadProg`, `Jsr040`) | out at first | Q7: whole-instruction fallback |
+| ATC history touch on a window hit | queue | his `atcTouch` is private; needed only when a window serves a fetch, stage S2b |
+| CACR invalidation | his | the delegate `didChangeCACR` |
+| 68040 cache model (`pomCache040*`, ATC replay, copy-on-write) | out | his core emulates no 68040 cache; a model above it is an open decision (`TODO.md`) |
+| Post-PMOVE fetch pipe (`pomMmuPipeLive`) | out | his core has no pipe carry |
+| Code guard and self-modifying-code hooks | layer | already in `src/MoiraCpu.h` and the memory maps |
+| Save states (`pomFlushAtcs`, `pomVisitState`) | layer | already in `src/MoiraCompat.h`; the engine flushes and disarms on restore |
+
+Five places where his boundary contract differs from what the fork's IR,
+cost model and emitters encode, each to be re-derived at the stage that
+needs it (none in S1, where his `execute()` runs every instruction): the
+program counter convention above; the `ird`/`irc` prefetch queue on the
+68020 core, without the fork's mode-5 loop heads; the fault model (restart
+from a register snapshot plus the completed data cycle, not the 030/040
+continuation latches); the stateful timing above; and the `flags` word.
+
 ## Fork history
 
 The rest of this file is the record of the fork POM68K kept from 2026-07 to

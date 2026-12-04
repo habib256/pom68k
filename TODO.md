@@ -93,12 +93,14 @@ son palier complet et se compare au précédent par `run_tier.py diff`
    interruptions et trace attendent la fin d'une instruction reprise par
    RTE ; correctif 21 de la file). Le 2026-12-04 il a demandé une solution
    plus propre, sans contrôle de plus dans `execute()`. Un prototype existe
-   (branche locale `pr60-v2` du clone `moira-pr`, `3a02826` : RTE exécute
-   lui-même l'instruction reprise, `execute()` revient à celui de son
-   `master`), à construire et passer à ses tests, puis texte exact à faire
-   approuver par le propriétaire avant tout envoi. S'il est retenu, le
-   correctif 21 et `moira_rules_test` `resumedInstructionBoundary030`
-   suivent (RTE et l'instruction reprise font un seul `execute()`).
+   (branche locale `pr60-v2` du clone `moira-pr`, `766961d` sur `f6ff67f` :
+   RTE exécute lui-même l'instruction reprise, `execute()` est celui de son
+   `master`). Ses tests passent (`ctest -LE dasm`, `Unit` en Release et en
+   Debug) après adaptation de cinq compteurs de pas dans trois de ses cas
+   (RTE et l'instruction reprise font un seul `execute()`). Reste : texte
+   exact à faire approuver par le propriétaire avant tout envoi. S'il est
+   retenu, le correctif 21 et `moira_rules_test`
+   `resumedInstructionBoundary030` suivent.
 3. La façade Musashi de Dirk (`MOIRA_VIRTUAL_API=false`) ne définit pas le
    délégué du correctif 5 : ses cibles `callbacksmoira` et `sim` ne lient
    plus avec la file. À régler si le correctif 5 part en PR.
@@ -106,7 +108,9 @@ son palier complet et se compare au précédent par `run_tier.py diff`
    68000 : le cœur la fait à l'adresse de l'opérande avant les registres,
    SingleStepTests et MAME après le dernier ; le manuel ne fixe que le
    nombre. À trancher par une capture de bus sur 68000.
-5. **JIT : étapes S0 puis S1** (§ Phase 2), accordées par le propriétaire
+5. **JIT : étape S1** (§ Phase 2 ; S0, l'inventaire de la couture, est
+   fait : `extern/moira/POM68K_VENDOR.md` § The JIT seam on Dirk's core).
+   S0 et S1 sont accordées par le propriétaire
    le 2026-12-04 avec ses réponses aux questions du plan
    `scratchpad/2026-11-25/JIT_PLAN.md` : Q1 le 68030 reste d'abord sur
    l'interpréteur (JIT natif 030 décidé plus tard sur mesures) ; Q2 toutes
