@@ -8,6 +8,8 @@
 
 #include "Cpu68k.h"
 #include "MacMemory.h"
+
+#include <vector>
 #include "DemoRom.h"
 #include <cstdio>
 #include <cstdlib>
@@ -59,6 +61,48 @@ int main() {
 
     // Clock advanced ≈ requested cycles (cycle-exact core, not wall-clock).
     CHECK(cpu.getClock() >= 1000000, "CPU clock advanced by requested cycles");
+
+    // ── The direct ROM word read (MacMemory::read16) ───────────────────
+    // Every word address around and inside the ROM window, odd ones
+    // included, on every compact model: the direct read returns what the
+    // decoder returns. Overlay up on all of them, and down on the SE, whose
+    // overlay a low-RAM write clears.
+    {
+        using Model = MacMemory::Model;
+        std::vector<uint8_t> image(512 * 1024);
+        for (size_t i = 0; i < image.size(); i++)
+            image[i] = uint8_t(i * 2654435761u >> 13);
+        long compared = 0, differing = 0;
+        for (Model model : { Model::Plus, Model::SE, Model::SEFDHD,
+                             Model::Classic, Model::Mac128, Model::Mac512,
+                             Model::Mac512e }) {
+            MacMemory m(pom68k::defaultCoreConfig(), model);
+            m.installRom(image.data(), m.romSize());
+            m.reset();
+            for (int pass = 0; pass < 2; pass++) {
+                if (pass == 1) {
+                    if (model != Model::SE) break;
+                    m.write8(0x000100, 0);          // drops the SE's overlay
+                    if (m.overlay()) { differing++; break; }
+                }
+                for (uint32_t a = 0x3FFFF0; a < 0x580010; a++) {
+                    m.setRomDirect(true);
+                    const uint16_t direct = m.read16(a);
+                    m.setRomDirect(false);
+                    const uint16_t decoded = m.read16(a);
+                    compared++;
+                    if (direct != decoded) {
+                        if (!differing++)
+                            std::fprintf(stderr, "  model %d $%06X: direct "
+                                         "%04X decoded %04X\n", int(model),
+                                         a, direct, decoded);
+                    }
+                }
+            }
+        }
+        std::printf("  direct ROM read: %ld words compared\n", compared);
+        CHECK(differing == 0, "the direct ROM word read equals the decoder");
+    }
 
     std::printf("cpu_smoke: all checks passed\n");
     return 0;

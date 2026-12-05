@@ -35,12 +35,12 @@ void ensureBootDriverType(std::vector<uint8_t>& img) {
 
 template <class Report>
 bench::Result runPlus(const std::vector<uint8_t>& rom,
-                      const std::string& disk, int frames, bool window,
+                      const std::string& disk, int frames, bool romDirect,
                       Report&& report) {
     MacMemory mem(pom68k::defaultCoreConfig());
     mem.loadRom(rom);
-    jit::ResolvedConfig jitConfig = testjit::resolveFromEnvironment();
-    jitConfig.fetchWindow = window;
+    mem.setRomDirect(romDirect);
+    const jit::ResolvedConfig jitConfig = testjit::resolveFromEnvironment();
     Cpu68k cpu(mem, jitConfig);
     mem.setCpu(&cpu);
     cpu.hardReset();
@@ -80,20 +80,22 @@ int main() {
                                             : "interleaved A/B",
                     bench::compareRepeats(), frames, bench::buildStamp());
         // The JIT does not execute this family (CHANGELOG 2026-11-21
-        // (eighth)); what is left to weigh is the interpreter's fetch window.
-        return bench::compare("plus", "bare", "window", [&](int arm) {
-            const bool window = bench::nullExperiment() ? false : arm != 0;
+        // (eighth)); what is left to weigh is the direct ROM word read of
+        // MacMemory::read16 against the address decoder.
+        return bench::compare("plus", "decoded", "direct", [&](int arm) {
+            const bool direct = bench::nullExperiment() ? false : arm != 0;
             const bench::Result r = runPlus(
-                rom, diskPath, frames, window,
+                rom, diskPath, frames, direct,
                 [](auto&, auto&, const auto&) {});
             return bench::Sample{r.secs, r.fp};
         });
     }
 
-    const bool window = testjit::resolveFromEnvironment().fetchWindow;
-    runPlus(rom, diskPath, frames, window,
+    // POM68K_JIT_FETCH=0 keeps its meaning here: every fetch on the bus.
+    const bool direct = testjit::resolveFromEnvironment().fetchWindow;
+    runPlus(rom, diskPath, frames, direct,
             [&](MacMemory& mem, Cpu68k& cpu, const bench::Result& r) {
-        bench::report("plus", window ? "plus_window" : "plus_bare",
+        bench::report("plus", direct ? "plus_direct" : "plus_decoded",
                       "68000", cpu, r, mem.cpuHz());
         std::printf("  SCSI=%ld  pc=$%08X  %s\n", mem.scsi().commands,
                     cpu.getPC(), cpu.isHalted() ? "HALTED" : "running");

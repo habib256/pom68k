@@ -1,35 +1,27 @@
 // POM68K — Macintosh 68k emulator
 // VERHILLE Arnaud — Copyright (C) 2026 — GPLv3 (see LICENSE)
 //
-// The 68000 fetch-window gate, cycle-exact. The JIT does not execute a
-// 68000 (jit::Engine::executionAvailable: `threaded` measured 6.8 % slower
-// than the interpreter on the Plus, CHANGELOG 2026-11-21 (eighth)), but the
-// INTERPRETER keeps the engine's fetch window there, because it is worth
-// 6.2 %: opcode words come from a host pointer instead of two read8()
-// dispatches through the Mac Plus address decode.
+// The 68000 fetch gate, cycle-exact. The JIT does not execute a 68000
+// (jit::Engine::executionAvailable: `threaded` measured 6.8 % slower than
+// the interpreter on the Plus, CHANGELOG 2026-11-21 (eighth)). What the
+// family keeps of the fetch window is its Mac-layer form (stage S2a,
+// CHANGELOG 2026-12-05): MacMemory::read16 serves a word that lies wholly in
+// the ROM window from the ROM image instead of two dispatches through the
+// address decode. Nothing in the core changes: every fetch is still Dirk
+// Hoffmann's read<PROG>, with his SYNCs, his IPL poll and this wrapper's
+// contention charge (Cpu68k::read16 -> applyContention).
 //
-// On Core::C68000 that is not free of cycle accounting. SYNC is real,
-// MOIRA_PRECISE_TIMING is on, and this is the only family in POM68K whose
-// timing claim is cycle-exact (`sst68000`, 1 000 058 vectors WITH cycles).
-// `Moira::pomJitFetch000` has to re-charge by hand everything
-// `read<C,PROG,Word,F>` would have charged: two SYNC(2)s, POLL_IPL, and the
-// machine's own video/RAM bus contention, which `Cpu68k::applyContention`
-// levies from inside read16() and which a windowed fetch would otherwise
-// silently stop paying.
-//
-// So the assertion that matters here is `clock`, compared at EVERY
-// instruction boundary, between an interpreter on the bare bus
-// (fetchWindow = false) and the shipping interpreter with its window. A
-// drifting fetch cycle on this machine does not surface as a wrong pixel;
-// it surfaces as a sound tempo, a VIA pulse width, or an IWM latch hold —
-// days later, on a different gate.
-//
-// Until 2026-11-21 the two sides were "interpreter" and "JIT", which had
-// stopped testing this: the interpreter had owned the window since the
-// interpreter-window work, so both sides fetched through it.
+// The fork's window replaced the bus read inside the core and had to
+// re-charge those cycles by hand (`pomJitFetch000`); this gate was written
+// against that risk and keeps its assertion: `clock`, compared at EVERY
+// instruction boundary, between a machine whose ROM words take the decoder
+// (setRomDirect(false)) and the shipping machine. A drifting fetch cycle on
+// this family does not surface as a wrong pixel; it surfaces as a sound
+// tempo, a VIA pulse width, or an IWM latch hold, days later, on a
+// different gate.
 //
 // Two Mac Plus machines are built from the same ROM and the same (read-only)
-// floppy, one with the window and one without, and stepped together from
+// floppy, one with the direct read and one without, and stepped together from
 // power-up.
 // MacMemory/Cpu68k read neither the wall clock nor any host entropy, and
 // SonyDrive defaults to write-back OFF, so two instances in one process are
@@ -133,13 +125,13 @@ bool same(const Devices& x, const Devices& y) {
 
 void printDeviceDiff(const Devices& r, const Devices& j) {
     auto u32 = [](const char* n, long a, long b) {
-        if (a != b) std::printf("  %-16s bare=%ld window=%ld\n", n, a, b);
+        if (a != b) std::printf("  %-16s bare=%ld direct=%ld\n", n, a, b);
     };
     auto hex = [](const char* n, unsigned a, unsigned b) {
-        if (a != b) std::printf("  %-16s bare=$%02X window=$%02X\n", n, a, b);
+        if (a != b) std::printf("  %-16s bare=$%02X direct=$%02X\n", n, a, b);
     };
     auto flag = [](const char* n, bool a, bool b) {
-        if (a != b) std::printf("  %-16s bare=%d window=%d\n", n, a, b);
+        if (a != b) std::printf("  %-16s bare=%d direct=%d\n", n, a, b);
     };
     hex("VIA IFR", r.viaIfr, j.viaIfr);
     hex("VIA IER", r.viaIer, j.viaIer);
@@ -171,20 +163,11 @@ int main(int argc, char** argv) {
 
     static const jit::ResolvedConfig jitConfig =
         testjit::resolveFromEnvironment();
-    static const jit::ResolvedConfig bareConfig = [] {
-        jit::ResolvedConfig c = jitConfig;
-        c.fetchWindow = false;                  // the bus, every fetch
-        return c;
-    }();
-    if (!jitConfig.fetchWindow) {
-        std::printf("[jit_lockstep_68000] FAIL: POM68K_JIT_FETCH=0 leaves "
-                    "nothing to compare\n");
-        return 1;
-    }
-    // memJit/cpuJit keep their names: the windowed side.
+    // memJit/cpuJit keep their names: the shipping side, direct ROM words.
     static MacMemory memRef(pom68k::defaultCoreConfig());
     static MacMemory memJit(pom68k::defaultCoreConfig());
-    static Cpu68k cpuRef(memRef, bareConfig), cpuJit(memJit, jitConfig);
+    static Cpu68k cpuRef(memRef, jitConfig), cpuJit(memJit, jitConfig);
+    memRef.setRomDirect(false);                 // the decoder, every word
     memRef.setCpu(&cpuRef);
     memJit.setCpu(&cpuJit);
     if (!memRef.loadRom(rom) || !memJit.loadRom(rom)) {
@@ -194,7 +177,7 @@ int main(int argc, char** argv) {
 
     // The ROM alone reaches the RAM test and stops at the "insert disk"
     // blinking icon, where almost every access is a VIA or IWM register and
-    // the window is armed over ROM only. Attach the boot floppy when it is
+    // nearly every fetch is a ROM word. Attach the boot floppy when it is
     // there — READ-ONLY by default (SonyDrive::writeBack_ is false), so both
     // machines see identical media — and the comparison then covers the
     // System loading, the GCR read path and the Finder with it.
@@ -209,7 +192,7 @@ int main(int argc, char** argv) {
     cpuJit.hardReset();
 
     std::printf("[jit_lockstep_68000] rom=%s disk=%s steps=%ld "
-                "(bare bus vs fetch window)\n",
+                "(decoded ROM words vs direct)\n",
                 romPath.c_str(),
                 diskPath.empty() ? "(none — ROM only)" : diskPath.c_str(),
                 steps);
@@ -244,8 +227,8 @@ int main(int argc, char** argv) {
     //
     // That is not a hypothetical: the first version of this gate did
     // exactly that and looked *convincing* while doing it — 2.5 M
-    // checkpoints, 666 M guest cycles, 83 M instructions fetched through
-    // the window, all green. Every one of those fetches came from ROM
+    // checkpoints, 666 M guest cycles, 83 M instructions fetched, all
+    // green. Every one of those fetches came from ROM
     // (instrumented and counted: RAM fetches = 0), because the guest never
     // got as far as running code out of RAM. It would have proved nothing
     // about the contention charge, which only applies to RAM.
@@ -255,10 +238,11 @@ int main(int argc, char** argv) {
     // and comparing inside each stretch.
     long i = 0;
     bool done = false, diverged = false;
-    // Checkpoints at which the windowed side's PC was covered by its window,
-    // and how many of those were in RAM — the only place the contention
-    // charge applies (Cpu68k::applyContention returns at once for ROM).
-    long covered = 0, coveredRam = 0;
+    // Checkpoints at which the program counter was in the ROM window (the
+    // words the direct read serves) and in RAM (the only place the
+    // contention charge applies: Cpu68k::applyContention returns at once
+    // for ROM).
+    long inRom = 0, inRam = 0;
 
     auto compare = [&]() {
         const State r = capture(cpuRef);
@@ -270,33 +254,33 @@ int main(int argc, char** argv) {
 
         std::printf("[jit_lockstep_68000] DIVERGED after %ld steps\n", i);
         if (r.clock != j.clock)
-            std::printf("  *** CLOCK DIVERGENCE — this is the failure mode "
-                        "pomJitFetch000 exists to prevent ***\n");
-        std::printf("  last boundaries (window): ");
+            std::printf("  *** CLOCK DIVERGENCE: the failure mode this "
+                        "gate exists for ***\n");
+        std::printf("  last boundaries (direct): ");
         for (int k = 0; k < kTrail; k++) {
             const Step& t = trail[(trailAt + k) % kTrail];
             if (t.pc) std::printf("$%08X@%lld ", t.pc, (long long)t.clock);
         }
         std::printf("\n");
-        std::printf("  pc    bare=%08X  window=%08X\n", r.pc, j.pc);
-        std::printf("  sr    bare=%04X      window=%04X\n", r.sr, j.sr);
-        std::printf("  clock bare=%lld      window=%lld  (delta %+lld)\n",
+        std::printf("  pc    bare=%08X  direct=%08X\n", r.pc, j.pc);
+        std::printf("  sr    bare=%04X      direct=%04X\n", r.sr, j.sr);
+        std::printf("  clock bare=%lld      direct=%lld  (delta %+lld)\n",
                     (long long)r.clock, (long long)j.clock,
                     (long long)(j.clock - r.clock));
         for (int k = 0; k < 8; k++)
             if (r.d[k] != j.d[k])
-                std::printf("  D%d    bare=%08X  window=%08X\n", k, r.d[k], j.d[k]);
+                std::printf("  D%d    bare=%08X  direct=%08X\n", k, r.d[k], j.d[k]);
         for (int k = 0; k < 8; k++)
             if (r.a[k] != j.a[k])
-                std::printf("  A%d    bare=%08X  window=%08X\n", k, r.a[k], j.a[k]);
-        if (r.usp != j.usp) std::printf("  USP   bare=%08X  window=%08X\n", r.usp, j.usp);
-        if (r.isp != j.isp) std::printf("  ISP   bare=%08X  window=%08X\n", r.isp, j.isp);
+                std::printf("  A%d    bare=%08X  direct=%08X\n", k, r.a[k], j.a[k]);
+        if (r.usp != j.usp) std::printf("  USP   bare=%08X  direct=%08X\n", r.usp, j.usp);
+        if (r.isp != j.isp) std::printf("  ISP   bare=%08X  direct=%08X\n", r.isp, j.isp);
         if (!same(dr, dj)) {
             std::printf("  device state:\n");
             printDeviceDiff(dr, dj);
         }
         if (bad != 0xFFFFFFFF)
-            std::printf("  RAM differs at $%08X: bare=%02X window=%02X\n",
+            std::printf("  RAM differs at $%08X: bare=%02X direct=%02X\n",
                         bad, memRef.peek8(bad), memJit.peek8(bad));
         diverged = true;
         return false;
@@ -315,11 +299,9 @@ int main(int argc, char** argv) {
             cpuRef.runCycles(room > 0 ? room : 1);
             cpuJit.runCycles(room > 0 ? room : 1);
             if (!compare()) return;
-            if (cpuJit.pomJitCovers(cpuJit.getPC())) {
-                covered++;
-                if ((cpuJit.getPC() & 0xFFFFFF) < 0x400000 && !memJit.overlay())
-                    coveredRam++;
-            }
+            const uint32_t pc = cpuJit.getPC() & 0xFFFFFF;
+            if (pc >= 0x400000 && pc < 0x400000 + memJit.romSize()) inRom++;
+            else if (pc < 0x400000 && !memJit.overlay()) inRam++;
             i++;
         }
     };
@@ -339,11 +321,6 @@ int main(int argc, char** argv) {
     }
     if (diverged) return 1;
 
-    // A green gate that exercised nothing is worse than a red one. The
-    // engine must have retired real instructions THROUGH THE WINDOW, or the
-    // comparison above proved only that the interpreter equals itself —
-    // which is exactly what the compacts' first wiring did, reporting the
-    // engine ON while retiring zero instructions (POM68K_JIT.md § 3.1).
     const Devices fin = captureDevices(memRef);
     std::printf("[jit_lockstep_68000] OK — %ld steps identical "
                 "(clock included), %lld cycles / %ld frames of guest time\n",
@@ -351,25 +328,23 @@ int main(int argc, char** argv) {
     std::printf("  reached: overlay=%s IWM polls=%ld track=%d\n",
                 fin.overlay ? "UP (still in early boot!)" : "down",
                 fin.iwmReads, fin.track);
-    std::printf("  window covered the pc at %ld checkpoints, %ld of them "
-                "in RAM\n", covered, coveredRam);
+    std::printf("  pc in the ROM window at %ld checkpoints, in RAM at %ld\n",
+                inRom, inRam);
     // A green gate that exercised nothing is worse than a red one: the
-    // windowed side must have fetched through the window, and from RAM.
-    if (covered == 0) {
-        std::printf("[jit_lockstep_68000] FAIL: the window never covered the "
-                    "pc — pomJitFetch000 was never executed, so this gate "
-                    "proved nothing about it\n");
+    // direct read must have served fetches, and code must have run from RAM.
+    if (inRom == 0) {
+        std::printf("[jit_lockstep_68000] FAIL: the pc was never in the ROM "
+                    "window, so the direct read was never under test\n");
         return 1;
     }
-    if (!diskPath.empty() && coveredRam == 0) {
-        std::printf("[jit_lockstep_68000] FAIL: the window never covered "
-                    "code in RAM — the contention charge was never under "
-                    "test\n");
+    if (!diskPath.empty() && inRam == 0) {
+        std::printf("[jit_lockstep_68000] FAIL: no code ran from RAM, so the "
+                    "contention charge was never under test\n");
         return 1;
     }
     // The reach assertion, and the reason it is here. The contention charge
-    // pomJitFetch000 hands back only applies to RAM (Cpu68k::applyContention
-    // returns immediately for ROM and I/O), so a run that never executes
+    // only applies to RAM (Cpu68k::applyContention returns immediately for
+    // ROM and I/O), so a run that never executes
     // guest code out of RAM cannot possibly catch a missing one — however
     // many hundreds of millions of cycles it reports. The overlay dropping
     // is what puts RAM under the program counter, and a floppy poll is what

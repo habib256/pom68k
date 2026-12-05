@@ -145,8 +145,20 @@ public:
             const uint32_t mask = ramSize_ - 1;
             return uint16_t(ram_[addr & mask] << 8 | ram_[(addr + 1) & mask]);
         }
+        // A word wholly inside the ROM window: the bytes the decoder would
+        // return (the ROM decode reads no device and moves no state), without
+        // its two switch dispatches. On a compact nearly every instruction
+        // word is one of these: the Toolbox runs from ROM.
+        if (addr - 0x400000 < romDirect_) {
+            const uint32_t mask = romSize_ - 1;
+            return uint16_t(rom_[addr & mask] << 8 | rom_[(addr + 1) & mask]);
+        }
         return read16Decoded(addr);
     }
+    // Gate and bench seam: with the direct ROM read off, a ROM word takes
+    // the decoder as every other address outside low RAM does
+    // (cpu_smoke § direct ROM read, jit_lockstep_68000_test, jit_bench_plus).
+    void setRomDirect(bool on) { romDirect_ = on ? romWindowEnd() - 0x400001 : 0; }
     uint8_t  read8Decoded(uint32_t addr);
     uint16_t read16Decoded(uint32_t addr);
     // The write twin of the inline reads: low RAM with the overlay down,
@@ -414,6 +426,9 @@ private:
     uint32_t romWindowEnd() const { return model_ == Model::Mac512e ? 0x500000 : 0x400000 + romSize_; }
     Model model_ = Model::Plus;
     uint32_t romSize_ = kRomSize;
+    // Words at $400000 + [0, romDirect_) lie wholly in the ROM window; 0
+    // switches the direct read off (setRomDirect).
+    uint32_t romDirect_ = 0;
     uint32_t ramSize_ = kRamSize;
     // Scan-line phase of the sound/PWM word fetch (tick()), and what each
     // line of the current frame fetched for the speaker. The latches are

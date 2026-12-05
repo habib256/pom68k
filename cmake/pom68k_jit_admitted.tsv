@@ -20,8 +20,12 @@
 #
 # Stage S1 (2026-12-05): the engine and `threaded` on jit::CpuSeam, every
 # instruction run by Dirk Hoffmann's execute(). Held: the gates of the 68040
-# cache model (S8), of the 68000 fetch window (S2a), of the code generators
-# (S4) and of the 68030 restart phases (S6).
+# cache model (S8), of the code generators (S4) and of the 68030 restart
+# phases (S6).
+#
+# Stage S2a (2026-12-05): the 68000 keeps no window in the core. What is left
+# of it is MacMemory::read16's direct ROM word, which ships in every build;
+# jit_lockstep_68000_test compares it with the decoder, clock included.
 cpu_vectors030_jit_test	S1	CHANGELOG.md#2026-12-05-jit-s1
 cpu_vectors040_jit_test	S1	CHANGELOG.md#2026-12-05-jit-s1
 jit_backend_test	S1	CHANGELOG.md#2026-12-05-jit-s1
@@ -104,3 +108,4 @@ jit_sst68040_fline	S1	CHANGELOG.md#2026-12-05-jit-s1
 jit_sst68040_fpu	S1	CHANGELOG.md#2026-12-05-jit-s1
 jit_sst68040_fpu2	S1	CHANGELOG.md#2026-12-05-jit-s1
 jit_sst68040_fpuh	S1	CHANGELOG.md#2026-12-05-jit-s1
+jit_lockstep_68000_test	S2a	CHANGELOG.md#2026-12-05-jit-s2a

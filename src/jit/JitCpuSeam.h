@@ -184,7 +184,9 @@ public:
 
     // ── What his core does not have ─────────────────────────────────────
     // No architectural 68040 cache model, no interpreter-side fetch window,
-    // no post-PMOVE fetch pipe, no per-instruction timing probe.
+    // no post-PMOVE fetch pipe, no per-instruction timing probe. (The
+    // 68000's bus-stall hook left with stage S2a: its fetches never leave
+    // the bus, so the wrapper's read16 charges them.)
     bool pomJitCache040Consumer = false;
     bool pomCache040Active() const { return false; }
     bool pomCache040CodeMatches(u32, u32) const { return true; }
@@ -192,7 +194,6 @@ public:
     bool pomMmuPipeLive() const { return false; }
     using PomCodeSpanFn = const u8* (*)(void* ctx, u32 physPage, u32& len);
     void pomSetInterpWindow(bool, PomCodeSpanFn, void*) {}
-    template <class... A> void pomJitSetBusStall(A&&...) {}
 
     // The recorder's cycle split. Invalid: the block keeps the whole clock
     // delta of each instruction as its base cost, the conservative form the

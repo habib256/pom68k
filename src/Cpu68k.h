@@ -22,20 +22,19 @@ public:
 
     void hardReset();                       // memory overlay + CPU reset
 
-    // ── The interpreter's fetch window (src/jit/POM68K_JIT.md) ─────────
+    // ── No engine, and the fetch stays on the bus (POM68K_JIT.md § 2.2) ─
     // The JIT does not execute a 68000: `threaded` ran the Plus 6.8 % slower
     // than the interpreter, so jit::Engine::executionAvailable() is false
     // here and setEngine(1) leaves the interpreter running (CHANGELOG
-    // 2026-11-21 (eighth)). The engine object stays for one service: it
-    // arms the interpreter's fetch window, worth 6.2 % on the same bench —
-    // MacMemory::read16 is two read8() switch dispatches per opcode word.
+    // 2026-11-21 (eighth)).
     //
     // On Core::C68000 SYNC is real and MOIRA_PRECISE_TIMING is what the
-    // whole Mac Plus timing claim rests on, so Moira::pomJitFetch000
-    // replaces the BUS READ only and charges the same cycles — including
-    // this wrapper's video/RAM contention, routed back in through
-    // pomJitSetBusStall (below). Gate: jit_lockstep_68000_test, the bare
-    // bus against the window, clock compared at every boundary.
+    // whole Mac Plus timing claim rests on, so every instruction word is a
+    // bus cycle of Dirk Hoffmann's core through read16() below, with its
+    // contention charge. What is left of the fork's fetch window is the
+    // Mac-layer half (stage S2a): MacMemory::read16 serves a ROM word
+    // without the address decode. Gate: jit_lockstep_68000_test, decoded
+    // ROM words against direct ones, clock compared at every boundary.
     jit::Engine& jit() { return jit_; }
     const jit::Engine& jit() const { return jit_; }
     int  engine() const { return jit_.enabled() ? 1 : 0; }
@@ -96,12 +95,6 @@ private:
 
     void applyContention(moira::u32 addr) const;
     static moira::i64 vpaTarget(moira::i64 clock);   // /VPA completion (see .cpp)
-    // The contention charge as Moira's fetch window can call it: a windowed
-    // fetch performs no read16(), so the wait states it carries have to be
-    // handed back explicitly (Moira.h § pomJitFetch000). Static so the hook
-    // stays a plain function pointer in the fetch path — a virtual there is
-    // the ~11 % the i-cache overlay was folded inline to avoid.
-    static void jitBusStall(void* self, moira::u32 addr);
     // Peripherals are fed at the board's next event, not at every bus
     // access (MacMemory::cyclesToNextEvent). flushTicks() brings them to
     // `clock` now and re-arms; every access outside RAM and ROM is

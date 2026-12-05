@@ -34,6 +34,7 @@ static uint32_t ramSizeFor(MacMemory::Model m) {
 MacMemory::MacMemory(const pom68k::CoreConfig& coreConfig, Model model)
     : ram_(ramSizeFor(model), 0), rom_(romSizeFor(model), 0xFF), model_(model),
       romSize_(romSizeFor(model)), ramSize_(ramSizeFor(model)) {
+    setRomDirect(true);
     lle_ = coreConfig.firmware.registry;
     seViaTrace_ = coreConfig.peripherals.seViaTrace;
     secondInternalFitted_ = coreConfig.storage.secondInternalFloppy;
@@ -55,6 +56,7 @@ void MacMemory::setModel(Model m) {
     model_ = m;
     romSize_ = romSizeFor(m);
     rom_.assign(romSize_, 0xFF);
+    setRomDirect(romDirect_ != 0);       // the window follows the ROM size
     // RAM is re-sized, so its BUFFER moved: any window a JIT guard handed
     // out points into a freed array (JitGuard.h § invalidate). main() calls
     // this before the CPU is wired, but a gate need not.

@@ -635,6 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-05 (second) — JIT stage S2a: the 68000's ROM fetch is a direct read in the Macintosh layer, 12.9 % on the Plus bench, nothing added to the core; `jit_lockstep_68000_test` admitted (83 of 106)](#2026-12-05-jit-s2a)
 - [2026-12-05 — JIT stage S1: the engine and `threaded` run above Dirk's core with nothing added to it; 82 of 106 JIT gates admitted; machine tier green under `POM68K_CPU_ENGINE=jit`](#2026-12-05-jit-s1)
 - [2026-12-04 (third) — x86-64 stability verdict STABLE on 67f8bdcd; Dirk merged #59 and the queue is f6ff67f + 21; no tier is launched for the verdict alone; the owner's rulings on the JIT plan](#2026-12-04-x64-stable-f6ff67f)
 - [2026-12-04 (second) — Stability verdict on Dirk 5011f37 + 22 patches, AArch64: STABLE over two full machine tiers, 375 verdicts equal, 374 gates executed](#2026-12-04-stable)
@@ -1497,6 +1498,51 @@ Newest first.
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
 
 ---
+
+<a id="2026-12-05-jit-s2a"></a>
+## 2026-12-05 (second) — JIT stage S2a: the 68000's ROM fetch is a direct read in the Macintosh layer, 12.9 % on the Plus bench, nothing added to the core; `jit_lockstep_68000_test` admitted (83 of 106)
+
+**What S2a is.** The fork gave the 68000 an interpreter-side fetch window in
+its core. Dirk's 68000 has no MMU and no fetch seam, and it needs none: the
+cost was in our own bus decode. `MacMemory::read16` now answers a word wholly
+inside the ROM window ($400000 up to `romWindowEnd()`) from the ROM image,
+right after the RAM fast path, before the device decode
+(`src/MacMemory.h`). That is a memory-map fast path, not an engine: it ships
+in every build, `POM68K_JIT` on or off, and `extern/moira` is untouched (the
+queue is still `f6ff67f` + 21). The stall hook the fork's window needed
+(`pomJitSetBusStall`, `jitBusStall`) is gone from `Cpu68k` and from
+`jit::CpuSeam`.
+
+`setRomDirect(bool)` is the gate and bench seam; it is on from construction
+and `setModel` recomputes the span. The span stops one byte short of the
+window's end, so a word that straddles it takes the decoded path.
+
+**Proof.**
+
+- `cpu_smoke` compares the direct and the decoded `read16` for every word
+  address from $3FFFF0 to $58000F on the seven compact models, the SE also
+  with the overlay down: 12 583 168 words, asset-free. Mutation: a span one
+  byte too long is caught at $41FFFF (direct 5400, decoded 5442).
+- `jit_lockstep_68000_test`, retargeted: a Plus with the direct read against
+  a Plus with `setRomDirect(false)`, 2 500 000 instructions identical in
+  registers, status and clock; 2 089 260 of them fetched from ROM, 410 740
+  from RAM. Admitted as `S2a` in `cmake/pom68k_jit_admitted.tsv` (83 of 106).
+- Machine tier `20261205-081729-bd891465` (AArch64, `-L 'm040|m030|etalon'
+  -j3`, tree `bd891465+edd463a602b7`): 375 gates, 374 executed, none red, one
+  soft-skip (`cd_pressed_toc_etalon`, no pressed disc on this host).
+  `run_tier.py diff` against `20261204-030724-0be1889a`: 375 verdicts equal,
+  no time drift. The run is flagged HOST BUSY at its start (load 2.52 against
+  a bar of 2.5), which bears on durations, not on verdicts.
+
+**Measure.** `jit_bench_plus` (RelWithDebInfo, LTO off, 6000 frames, 7
+repeats ABBA, load below the bar): decoded 1.33 s, direct 1.16 s, **−12.9 %**,
+floor 1.1 % (the null experiment measured 0.9 %), fingerprint
+`089082b7a7514a71` equal in both arms.
+
+**Not done.** The Portable and the PowerBook 100 decode their ROM elsewhere
+(`PortableMemory`); the same read is to be measured there before it is
+written. Stage S2b (the 68040's `readInstr` window and the MMU epoch) is a
+queue patch and is next.
 
 <a id="2026-12-05-jit-s1"></a>
 ## 2026-12-05 — JIT stage S1: the engine and `threaded` run above Dirk's core with nothing added to it; 82 of 106 JIT gates admitted; machine tier green under `POM68K_CPU_ENGINE=jit`

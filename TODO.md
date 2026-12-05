@@ -108,7 +108,7 @@ son palier complet et se compare au précédent par `run_tier.py diff`
    68000 : le cœur la fait à l'adresse de l'opérande avant les registres,
    SingleStepTests et MAME après le dernier ; le manuel ne fixe que le
    nombre. À trancher par une capture de bus sur 68000.
-5. **JIT : étape S1** (§ Phase 2 ; S0, l'inventaire de la couture, est
+5. **JIT : étape S2b** (§ Phase 2 ; S1 et S2a sont faites ; S0, l'inventaire de la couture, est
    fait : `extern/moira/POM68K_VENDOR.md` § The JIT seam on Dirk's core).
    S0 et S1 sont accordées par le propriétaire
    le 2026-12-04 avec ses réponses aux questions du plan
@@ -121,7 +121,8 @@ son palier complet et se compare au précédent par `run_tier.py diff`
    x86-64 second ; Q6 S1 est un échafaudage de justesse, `POM68K_JIT`
    reste OFF par défaut ; Q7 pas de fenêtre de données ni de thunk d'accès
    exact au début (repli sur l'instruction entière) ; Q8 sans objet.
-   S'arrêter avant tout changement de `extern/moira` pour le JIT.
+   S2 est accordée le 2026-12-05 ; le correctif `readInstr` de S2b est
+   montré au propriétaire avant d'entrer dans `extern/moira`.
 6. En parallèle, sans bloquer : le seul point encore ouvert de la note de
    passation `scratchpad/2026-11-25/HANDOVER.md` est la limite FCL [F]
    (§ Phase 1 › Boucle amont, « Mesurer sur un vrai 68030 ») ; les autres
@@ -915,9 +916,18 @@ phases de redémarrage 68030 (`jit_restart_write_030_test` : S6) ; leurs
 binaires non portés sont hors de `all` (`pom68k_jit_unported_targets`).
 Dans un arbre `POM68K_JIT=ON`, `docs_test` échoue par construction
 (`STATUS.md` et les workflows décrivent l'arbre par défaut, JIT coupé).
-Suite : S2 (fenêtres), qui commence par un correctif de la file dans
-`readInstr` et demande donc l'accord du propriétaire (arrêt convenu avant
-tout changement de `extern/moira` pour le JIT).
+**Étape S2a (2026-12-05), 68000.** Accord du propriétaire pour S2 le
+2026-12-05. Le 68000 n'a pas de fenêtre dans le cœur : chaque mot
+d'instruction reste un cycle de bus de Dirk, chargé par `Cpu68k::read16`.
+Ce qui reste de la fenêtre est dans la carte mémoire, dans tous les
+builds : `MacMemory::read16` sert un mot entièrement dans la fenêtre ROM
+depuis l'image ROM (−12,9 % sur `jit_bench_plus`, plancher 1,1 %).
+`jit_lockstep_68000_test` est admis (83/106) ; l'accroche inerte
+`pomJitSetBusStall` est supprimée. Non fait : la même lecture directe sur
+le Portable et le PB100 (`PortableMemory`), à mesurer d'abord.
+Suite : S2b (68040), fenêtre dans `readInstr` et époque MMU, par un
+correctif de la file ; le correctif est montré au propriétaire avant
+d'entrer dans `extern/moira`.
 
 Le plan par étapes (S0-S8 ; décisions Q1-Q8 du propriétaire le
 2026-12-04, § Reprendre ici, point 5) est dans

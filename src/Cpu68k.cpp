@@ -13,12 +13,6 @@ Cpu68k::Cpu68k(MacMemory& mem, const jit::ResolvedConfig& jitConfig)
     : mem_(mem), jit_(*this, pom68k::makeJitMemoryHooks(mem),
            jit::kGuest68000, jitConfig) {
     setModel(moira::CPUModel::M68000);
-    // Hand the window this machine's bus model. Without it a windowed fetch
-    // would skip the video/RAM contention read16() carries, and the Mac
-    // Plus would run the JIT on a different clock than the interpreter —
-    // which on the one cycle-exact family in the tree is not a speed-up,
-    // it is a different machine.
-    pomJitSetBusStall(&Cpu68k::jitBusStall, this);
 }
 
 void Cpu68k::hardReset() {
@@ -101,10 +95,6 @@ void Cpu68k::applyContention(moira::u32 addr) const {
         self->clock += d;
         self->catchUp();
     }
-}
-
-void Cpu68k::jitBusStall(void* self, moira::u32 addr) {
-    static_cast<const Cpu68k*>(self)->applyContention(addr);
 }
 
 // A device access sees the board at the access cycle and may move any of

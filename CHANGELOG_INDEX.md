@@ -1,6 +1,6 @@
 # CHANGELOG — index by subsystem
 
-**Generated** by `tools/changelog_index.py` from the 923 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
+**Generated** by `tools/changelog_index.py` from the 924 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
 
 `CHANGELOG.md` carries two indexes of its own — [by date](CHANGELOG.md#index-by-date), newest first, and [by topic](CHANGELOG.md#index-by-topic), phrased as the question a reader arrives with. This third one answers a different question: *everything that ever happened to one subsystem*.
 
@@ -8,7 +8,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 
 | Subsystem | Entries |
 |---|---:|
-| [JIT — the second execution engine](#jit--the-second-execution-engine) | 122 |
+| [JIT — the second execution engine](#jit--the-second-execution-engine) | 123 |
 | [CPU cores, MMU, FPU and the WinUAE oracle](#cpu-cores-mmu-fpu-and-the-winuae-oracle) | 187 |
 | [MCU firmware LLE — Egret, Cuda, PIC, PG&E](#mcu-firmware-lle--egret-cuda-pic-pge) | 38 |
 | [Storage — SCSI, IWM, SWIM, media](#storage--scsi-iwm-swim-media) | 106 |
@@ -148,6 +148,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 - **2026-12-03 (ninth)** — [The machine tier died of a host restart after three gates, silently; tiers now run through `tools/run_tier.py`, and JIT gates are admitted by stage](CHANGELOG.md#2026-12-03-tier-runner)
 - **2026-12-04 (third)** — [x86-64 stability verdict STABLE on 67f8bdcd; Dirk merged #59 and the queue is f6ff67f + 21; no tier is launched for the verdict alone; the owner's rulings on the JIT plan](CHANGELOG.md#2026-12-04-x64-stable-f6ff67f)
 - **2026-12-05** — [JIT stage S1: the engine and `threaded` run above Dirk's core with nothing added to it; 82 of 106 JIT gates admitted; machine tier green under `POM68K_CPU_ENGINE=jit`](CHANGELOG.md#2026-12-05-jit-s1)
+- **2026-12-05 (second)** — [JIT stage S2a: the 68000's ROM fetch is a direct read in the Macintosh layer, 12.9 % on the Plus bench, nothing added to the core; `jit_lockstep_68000_test` admitted (83 of 106)](CHANGELOG.md#2026-12-05-jit-s2a)
 
 ## CPU cores, MMU, FPU and the WinUAE oracle
 

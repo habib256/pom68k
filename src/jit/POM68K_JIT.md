@@ -16,6 +16,16 @@
 > `cmake/pom68k_jit_admitted.tsv`; what the engine asked of the fork's core
 > and where each item lives now is in `extern/moira/POM68K_VENDOR.md`
 > § The JIT seam on Dirk's core.
+>
+> **Stage S2a (2026-12-05), the 68000.** §§ 2.2 and 3.1 describe a window
+> inside the core (`pomJitFetch000`, `pomJitSetBusStall`). Neither exists on
+> `main`: a 68000 instruction word is a bus cycle of his core, charged by
+> `Cpu68k::read16`, and what remains of the window is in the memory map,
+> in every build: `MacMemory::read16` returns a word that lies wholly in
+> the ROM window from the ROM image, without the address decode
+> (`CHANGELOG.md` 2026-12-05 (second) for the measurement). Gates:
+> `cpu_smoke` (every word address on every compact model, against the
+> decoder) and `jit_lockstep_68000_test` (clock at every boundary).
 
 A **second execution engine**, living beside the Moira interpreter and never
 in front of it. It is the default on the fully proved 68040 family **and,
