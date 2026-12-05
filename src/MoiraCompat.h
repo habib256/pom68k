@@ -18,14 +18,15 @@
 //   - Host bus errors: the fork's extBusError*() entry points, all
 //     [[noreturn]], throw moira::BusError with the address of the last bus
 //     access; his core completes the frame.
-//   - The JIT seam (pomJit*): INERT here. This build has no JIT
-//     (POM68K_JIT=OFF); his core runs its own 020/030 caches and does not
-//     emulate the 68040 caches.
+//   - The JIT seam (pomJit*): in jit::CpuSeam (src/jit/JitCpuSeam.h), the
+//     base of this class, written from his interface alone. His core runs
+//     its own 020/030 caches and does not emulate the 68040 caches.
 //   - pomVisitState: the save-state payload, his serialize() fed from
 //     POM68K's archive, plus the configuration his stream does not see.
 
 #pragma once
 #include "Moira.h"
+#include "jit/JitCpuSeam.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -35,7 +36,7 @@
 // The fork's FPU choice, independent of the CPU model.
 enum class MoiraFpu { NONE, M68881, M68882, M68040 };
 
-class MoiraCompat : public moira::Moira {
+class MoiraCompat : public jit::CpuSeam {
 public:
     // ── Models ──────────────────────────────────────────────────────────
     // The LC040 can use the optional soft 68882 while retaining its CPU
@@ -196,13 +197,6 @@ public:
     // puts a wrong fault address in the frame (the LC II ROM's I/O probe
     // handler at $40A06CCC reads its high byte).
     mutable moira::u32 pomBusAddr = 0;
-
-    // ── Inert fork hooks (see the header comment) ───────────────────────
-    void pomJitDisarm() {}
-    void pomJitMapMoved() {}
-    void pomJitDtlbFlush() {}
-    template <class... A> void pomJitSetBusStall(A&&...) {}
-    bool pomJitCache040Consumer = false;
 
     // The address map moved under the CPU: empty the ATCs.
     void pomFlushAtcs() {

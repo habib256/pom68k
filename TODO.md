@@ -902,7 +902,22 @@ lignes qu'elle ajoute à cette liste, les gates non admis restent retenus.
 Le palier d'une étape se joue par `tools/run_tier.py start --env
 POM68K_CPU_ENGINE=jit`, comparé par `diff` au palier interprété du même
 arbre (verdict par gate, rapport de temps médian).
-Reste pour l'étape S1 : sortir de `all` les binaires des gates retenus.
+**Étape S1 (2026-12-05).** Un build `-DPOM68K_JIT=ON` a le moteur et le
+backend `threaded` sur `jit::CpuSeam` (`src/jit/JitCpuSeam.h`), sans rien
+ajouter au cœur de Dirk : chaque instruction passe par son `execute()`.
+82 gates sur 106 sont admis (`cmake/pom68k_jit_admitted.tsv`). Retenus :
+le modèle de cache 68040 (six `jit_program_fuzz_040_*` lancés avec
+`--dcache`, les cinq `jit_copyback_*` : S8), la fenêtre 68000
+(`jit_lockstep_68000_test` : S2a), les générateurs de code
+(`jit_asset_free_lockstep_test`, `jit_backend_parity_test`,
+`jit_store_guard_a64_test`, les gates `*_x64_*`/`*_a64_*` : S4) et les
+phases de redémarrage 68030 (`jit_restart_write_030_test` : S6) ; leurs
+binaires non portés sont hors de `all` (`pom68k_jit_unported_targets`).
+Dans un arbre `POM68K_JIT=ON`, `docs_test` échoue par construction
+(`STATUS.md` et les workflows décrivent l'arbre par défaut, JIT coupé).
+Suite : S2 (fenêtres), qui commence par un correctif de la file dans
+`readInstr` et demande donc l'accord du propriétaire (arrêt convenu avant
+tout changement de `extern/moira` pour le JIT).
 
 Le plan par étapes (S0-S8 ; décisions Q1-Q8 du propriétaire le
 2026-12-04, § Reprendre ici, point 5) est dans

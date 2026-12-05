@@ -106,10 +106,6 @@ bool same(const State& x, const State& y) {
     return std::memcmp(&x, &y, sizeof(State)) == 0;
 }
 
-bool same(const Cpu030::ICacheStats& x, const Cpu030::ICacheStats& y) {
-    return x.fetches == y.fetches && x.hits == y.hits && x.misses == y.misses;
-}
-
 // Registers are not the whole architectural state, and a JIT bug in a STORE
 // only shows up in a register much later — when something reads the byte
 // back. The 68k system globals live in the first 2 KB and are written
@@ -222,24 +218,20 @@ bool same(const Cpu030::PeriphTracePoint& a,
            a.deadline == b.deadline && a.remainder == b.remainder &&
            a.target == b.target && a.phase == b.phase &&
            a.delivered == b.delivered && a.nextEvent == b.nextEvent &&
-           a.deviceHash == b.deviceHash && a.icFetches == b.icFetches &&
-           a.icHits == b.icHits && a.icMisses == b.icMisses;
+           a.deviceHash == b.deviceHash;
 }
 
 void printPeriphPoint(const char* who, const Cpu030::PeriphTracePoint& p) {
     static const char* kSrc[] = { "sync", "stall", "chunk" };
     std::printf("  %-6s phase=%d pc=%08X clock=%lld machine=%lld target=%lld"
                 " delivered=%d deadline=%lld"
-                " remainder=%lld next=%d src=%s/%d old=%lld devices=%016llX"
-                " ic=%lld/%lld/%lld\n",
+                " remainder=%lld next=%d src=%s/%d old=%lld devices=%016llX\n",
                 who, p.phase, p.pc, (long long)p.clock, (long long)p.machine,
                 (long long)p.target, p.delivered,
                 (long long)p.deadline, (long long)p.remainder, p.nextEvent,
                 kSrc[p.src >= 0 && p.src <= 2 ? p.src : 0], p.syncCycles,
                 (long long)p.oldDeadline,
-                (unsigned long long)p.deviceHash,
-                (long long)p.icFetches, (long long)p.icHits,
-                (long long)p.icMisses);
+                (unsigned long long)p.deviceHash);
 }
 
 // POM68K_JIT_LOCKSTEP_PERIPH_DUMP=prefix — the whole captured step, both
@@ -256,16 +248,14 @@ void dumpPeriphTrace(const char* prefix, const char* arm,
         const auto& p = t[k];
         std::fprintf(f, "[%zu] phase=%d pc=%08X clock=%lld machine=%lld"
                      " delivered=%d deadline=%lld remainder=%lld next=%d"
-                     " src=%s/%d old=%lld devices=%016llX ic=%lld/%lld/%lld\n",
+                     " src=%s/%d old=%lld devices=%016llX\n",
                      k, p.phase, p.pc, (long long)p.clock,
                      (long long)p.machine, p.delivered,
                      (long long)p.deadline, (long long)p.remainder,
                      p.nextEvent,
                      kSrc[p.src >= 0 && p.src <= 2 ? p.src : 0],
                      p.syncCycles, (long long)p.oldDeadline,
-                     (unsigned long long)p.deviceHash,
-                     (long long)p.icFetches, (long long)p.icHits,
-                     (long long)p.icMisses);
+                     (unsigned long long)p.deviceHash);
     }
     std::fclose(f);
     std::printf("[jit_lockstep_030] periph trace dumped to %s (%zu points)\n",
@@ -538,42 +528,16 @@ int main(int argc, char** argv) {
         // data TLB serves it as plain host bytes, so it is a store target
         // generated code reaches without passing the memory map.
         const uint32_t badVram = vramDiff(memRef, memJit);
-        const Cpu030::ICacheStats icr = cpuRef.icacheStats();
-        const Cpu030::ICacheStats icj = cpuJit.icacheStats();
-        // POM68K_JIT_LOCKSTEP_ICTRACE=1 — an INSTRUMENT, not a relaxation:
-        // print the counter delta at every boundary where it changes and
-        // keep running, so a rare per-event skew (the 2026-08-29 ±2, two
-        // events inside one compare window) gets a STEP NUMBER for the
-        // dispatch ring instead of one aggregate at first detection. The
-        // default gate behaviour is untouched.
-        static const bool icTrace = std::getenv("POM68K_JIT_LOCKSTEP_ICTRACE");
-        if (icTrace) {
-            static long long lastFd = 0, lastHd = 0, lastMd = 0;
-            const long long fd = (long long)icj.fetches - (long long)icr.fetches;
-            const long long hd = (long long)icj.hits - (long long)icr.hits;
-            const long long md = (long long)icj.misses - (long long)icr.misses;
-            if (fd != lastFd || hd != lastHd || md != lastMd) {
-                std::printf("[ictrace] step %ld clk=%lld  d(fetches)=%+lld"
-                            " d(hits)=%+lld d(misses)=%+lld  jit pc=$%08X\n",
-                            i, (long long)cpuJit.getClock(), fd, hd, md,
-                            cpuJit.getPC());
-                lastFd = fd; lastHd = hd; lastMd = md;
-            }
-            if (same(r, j)) continue;   // state still compared, counters traced
-        }
-        // The counters alone can agree while the CACHE CONTENT has already
-        // parted (same totals, different lines): the state skew then shows
-        // up thousands of steps later as a timing drift with equal counters
-        // — which is exactly how the 2026-08-19 retained-cache divergence
-        // presented. Compare the tags and valid bits too, so the FIRST
-        // silent skew is the one the gate names.
-        const bool icStateSame =
-            std::memcmp(cpuRef.icacheState().tag, cpuJit.icacheState().tag,
-                        sizeof(cpuRef.icacheState().tag)) == 0 &&
-            std::memcmp(cpuRef.icacheState().valid, cpuJit.icacheState().valid,
-                        sizeof(cpuRef.icacheState().valid)) == 0;
+        // The whole core, not the registers alone: his checksum() covers
+        // everything his serialize() passes — the prefetch queue, the cycle
+        // budget, the interrupt state, the restart record and the completed
+        // data cycle, both caches with their lines and the fetch latch, the
+        // ATC with its history bits, the FPU. A cache or an ATC that parts
+        // shows here at the boundary where it parts, not thousands of steps
+        // later as a clock drift.
+        const bool coreSame = cpuRef.checksum() == cpuJit.checksum();
         if (same(r, j) && bad == 0xFFFFFFFF && badVram == 0xFFFFFFFF &&
-            same(icr, icj) && icStateSame)
+            coreSame)
             continue;
 
         // Once another observable has tripped, walking the complete LC II
@@ -582,30 +546,12 @@ int main(int argc, char** argv) {
         if (bad == 0xFFFFFFFF)
             bad = ramDiff(memRef, memJit, 0x00A00000);
 
-        if (!icStateSame) {
-            std::printf("[jit_lockstep_030] 68030 i-cache CONTENT diverged\n");
-            for (int l = 0; l < 16; l++) {
-                if (cpuRef.icacheState().tag[l] != cpuJit.icacheState().tag[l] ||
-                    cpuRef.icacheState().valid[l] != cpuJit.icacheState().valid[l])
-                    std::printf("  line %2d: interp tag=%08X valid=%X · "
-                                "jit tag=%08X valid=%X\n", l,
-                                cpuRef.icacheState().tag[l],
-                                cpuRef.icacheState().valid[l],
-                                cpuJit.icacheState().tag[l],
-                                cpuJit.icacheState().valid[l]);
-            }
-        }
-        if (!same(icr, icj)) {
-            std::printf("[jit_lockstep_030] 68030 i-cache accounting diverged\n");
-            std::printf("  fetches interp=%lld jit=%lld\n",
-                        (long long)icr.fetches, (long long)icj.fetches);
-            std::printf("  hits    interp=%lld jit=%lld\n",
-                        (long long)icr.hits, (long long)icj.hits);
-            std::printf("  misses  interp=%lld jit=%lld\n",
-                        (long long)icr.misses, (long long)icj.misses);
-            std::printf("  (a code generator that emits 030 blocks must charge\n"
-                        "   the overlay itself — docs/JIT_BRINGUP.md § B)\n");
-        }
+        if (!coreSame)
+            std::printf("[jit_lockstep_030] core state diverged (checksum "
+                        "interp=%016llX jit=%016llX): caches, ATC, queue, "
+                        "budget or FPU\n",
+                        (unsigned long long)cpuRef.checksum(),
+                        (unsigned long long)cpuJit.checksum());
         if (bad != 0xFFFFFFFF)
             std::printf("[jit_lockstep_030] RAM differs at $%08X: interp=%02X jit=%02X\n",
                         bad, memRef.peek8(bad), memJit.peek8(bad));
@@ -667,7 +613,6 @@ int main(int argc, char** argv) {
 
     // A green gate that exercised nothing is worse than a red one.
     const jit::Stats::Snapshot s = cpuJit.jit().stats().snapshot();
-    const Cpu030::ICacheStats ic = cpuJit.icacheStats();
     std::printf("[jit_lockstep_030] OK — %ld steps identical\n", steps);
     std::printf("  jit instrs %llu · interp fallback %llu · blocks %llu compiled"
                 " / %llu replayed · window %llu armed (%llu refused)"
@@ -691,22 +636,6 @@ int main(int argc, char** argv) {
                 (unsigned long long)s.armFails[int(jit::ArmFail::PcAtEnd)],
                 (unsigned long long)s.armFails[int(jit::ArmFail::Uncovered)],
                 (unsigned long long)s.armFails[int(jit::ArmFail::Pipe)]);
-    std::printf("  icache %lld fetches / %lld hits / %lld misses (identical on both)\n",
-                (long long)ic.fetches, (long long)ic.hits, (long long)ic.misses);
-    // The interpreter data window (POM68K_DATA_WINDOW, Moira.h § pomJitData).
-    // Both CPUs are reported because both consult it — the reference one is
-    // the pure interpreter, and it is the arm that says whether a knob-on run
-    // exercised the path at all. Until 2026-09-04 the window was unreachable
-    // on the 68030, so a knob-on run was indistinguishable from a knob-off
-    // one (docs/JIT_BRINGUP.md § C.2); zero hits with the knob on means this
-    // gate proved nothing about it.
-    std::printf("  data window: interp %llu hits / %llu refusals · jit %llu"
-                " hits / %llu refusals%s\n",
-                (unsigned long long)cpuRef.pomJitData030Hits,
-                (unsigned long long)cpuRef.pomJitData030Refusals,
-                (unsigned long long)cpuJit.pomJitData030Hits,
-                (unsigned long long)cpuJit.pomJitData030Refusals,
-                cpuRef.pomJitDtlbFillFn ? "" : "  [POM68K_DATA_WINDOW off]");
     if (s.instrs == 0) {
         std::printf("[jit_lockstep_030] FAIL: the JIT never retired an instruction "
                     "— this gate proved nothing\n");
@@ -739,12 +668,13 @@ int main(int argc, char** argv) {
                     (unsigned long long)s.armFails[int(jit::ArmFail::Uncovered)]);
         return 1;
     }
-    // The i-cache comparison is only worth something if the cache was ON.
-    // The LC II's System enables it via CACR early in the boot; a run that
-    // never got there compared zero against zero.
-    if (ic.fetches == 0) {
-        std::printf("[jit_lockstep_030] FAIL: the 68030 i-cache overlay never "
-                    "counted a fetch — the i-cache half proved nothing\n");
+    // The cache half of the core comparison is only worth something if
+    // the instruction cache was ON. The LC II's System enables it via CACR
+    // (EI, bit 0) early in the boot; a run that never got there compared two
+    // empty caches.
+    if (!(cpuJit.getCACR() & 1)) {
+        std::printf("[jit_lockstep_030] FAIL: the 68030 instruction cache was "
+                    "never enabled — the cache half proved nothing\n");
         return 1;
     }
     if (cpuJit.jit().config().blockCache && s.blocksRun == 0) {

@@ -16,7 +16,7 @@
 
 #include "JitEngine.h"
 
-#include "Moira.h"
+#include "JitCpuSeam.h"
 
 #include <algorithm>
 

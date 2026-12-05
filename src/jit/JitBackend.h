@@ -29,6 +29,7 @@
 #include <cstdint>
 
 namespace moira { class Moira; }
+namespace jit { class CpuSeam; }
 
 namespace jit {
 
@@ -185,7 +186,7 @@ using RuntimeAddressObserver = void (*)(void* self, uint32_t reason,
 
 // Everything a running block is allowed to touch.
 struct Context {
-    moira::Moira* cpu = nullptr;
+    CpuSeam* cpu = nullptr;
     Stats*        stats = nullptr;
     const ResolvedConfig* config = nullptr; // immutable per-Engine policy
     int64_t       clockTarget = 0;   // stop before running past this

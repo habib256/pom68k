@@ -5,7 +5,7 @@
 
 #include "JitCost.h"
 #include "JitEngine.h"
-#include "Moira.h"
+#include "JitCpuSeam.h"
 
 #include <bit>
 #include <cstdio>

@@ -1,0 +1,210 @@
+// POM68K — Macintosh 68k emulator
+// VERHILLE Arnaud — Copyright (C) 2026 — MIT (see LICENSE-MIT)
+//
+// ── The CPU side of the JIT, above Dirk Hoffmann's Moira ──
+// The fork's core carried the engine's seam itself (~66 `pomJit*` members in
+// its Moira.h). Dirk's core carries none, and stage S1 of the rebuild
+// (TODO.md § Phase 2) adds none to it: this class is everything the engine
+// may ask of the CPU, written from his public and protected interface alone.
+// jit::Engine, the block recorder and the `threaded` backend talk to a
+// CpuSeam; MoiraCompat derives from it, so every CPU wrapper and every test
+// CPU is one.
+//
+// What S1 is, and what it is not:
+//   * EXECUTION is his. pomJitStep() is Moira::execute(): one instruction
+//     or one exception with his whole boundary contract (prefetch queue,
+//     trace, interrupts, restart record, cycle budget). The engine decides
+//     only how many of them to run and when to look again, so it is the
+//     interpreter by construction and the lockstep gates prove it.
+//   * The CODE WINDOW is a view, not a fetch path. In the fork an armed
+//     window served the interpreter's instruction fetches from a host
+//     pointer. Here nothing in his core reads it: his readInstr still
+//     translates and reads the bus for every word. The engine uses the
+//     window to PEEK the words it is about to trace (opcode class, branch
+//     length, the block's embedded copy) and to pin a recorded block to a
+//     (logical page, physical page, length) triple. A stale window can
+//     therefore misclassify a trace, never change what is executed.
+//   * No data window, no access thunk (owner's ruling Q7, 2026-12-04):
+//     pomJitProbeData refuses, so an engine that asks gets "not plain
+//     memory" and the instruction stays whole on the interpreter.
+//   * No 68040 cache model (his core has none) and no interpreter-side
+//     window: the constants below say so in the engine's own vocabulary.
+//
+// [F] Translation changes are seen at the instruction that makes them
+// (mayMoveMap, below) and at the Mac layer's own map moves (pomJitMapMoved).
+// A guest that rewrites a live page descriptor and relies on the ATC entry
+// being replaced, without PFLUSH, is not seen. Settled by: the MMU epoch
+// in the core, a queue patch of stage S2b (ruling Q2).
+
+#pragma once
+#include "Moira.h"
+
+#include <cstdint>
+
+namespace jit {
+
+class CpuSeam : public moira::Moira {
+public:
+    using u8 = moira::u8;
+    using u16 = moira::u16;
+    using u32 = moira::u32;
+    using i64 = moira::i64;
+
+    // ── Instruction boundary ────────────────────────────────────────────
+    // His `flags` word is zero on the fast path only. State::MMU stays set
+    // while a translation is on and State::SAVE_REGS from reset on the
+    // models that restart: both are steady states of a running Macintosh,
+    // not business for the interpreter alone. Everything else (a pending
+    // interrupt, trace, STOP, HALT, logging, break-, watch- and
+    // catchpoints) is.
+    bool pomJitIdle() const {
+        return (flags & ~(moira::State::MMU | moira::State::SAVE_REGS)) == 0;
+    }
+    bool pomJitSuper() const { return bool(reg.sr.s); }
+
+    // One instruction, or one exception, exactly as his executeUntil()
+    // would have run it. The opcode about to run is the head of his
+    // prefetch queue: when it is one that can move a logical-to-physical
+    // mapping, everything derived from the old mapping dies here, at the
+    // source, as the fork's core did in its register writers. An interrupt
+    // taken in its place costs one spurious invalidation.
+    void pomJitStep() {
+        const u16 opcode = queue.ird;
+        execute();
+        if (mayMoveMap(opcode)) [[unlikely]] pomJitMapMoved();
+    }
+    // The fork's entry returned false when the instruction took an
+    // exception. His execute() processes it inside and does not report it:
+    // the recorder reads a transfer of control off the program counter
+    // instead (Engine::record, EndReason::Discontinuity), and `threaded`
+    // compares the program counter before every instruction.
+    bool pomJitExecOne() { pomJitStep(); return true; }
+
+    // MOVEC to a control register (TC, the root pointers and the TT
+    // registers are among them), the 68030's PMOVE/PFLUSH/PLOAD/PTEST and
+    // the 68040's PFLUSH/PTEST. A superset on purpose: a false positive is
+    // one re-proved window.
+    static bool mayMoveMap(u16 opcode) {
+        return opcode == 0x4E7B ||                 // MOVEC Rn,Rc
+               (opcode & 0xFFC0) == 0xF000 ||      // 68030 MMU group
+               (opcode & 0xFF00) == 0xF500;        // 68040 PFLUSH, PTEST
+    }
+
+    // ── Code window ─────────────────────────────────────────────────────
+    struct PomJitWindow {
+        const u8* host = nullptr;   // host bytes for logical address `base`
+        u32  base = 0;
+        u32  phys = 0;              // physical address of `base`
+        u32  len  = 0;              // >= 4 whenever armed
+        u32  gen  = 0;              // pomJitMmuGen at validation time
+        bool armed = false;
+        bool super = false;         // sr.s the translation was proved for
+    };
+    PomJitWindow pomJitWindow;
+
+    // Bumped by every event that can change a logical-to-physical mapping
+    // or the host bytes behind a physical page.
+    u32 pomJitMmuGen = 0;
+    void pomJitMapMoved() { pomJitMmuGen++; pomJitDtlbFlush(); }
+
+    void pomJitArm(const u8* host, u32 base, u32 phys, u32 len, bool super) {
+        pomJitWindow.host  = host;
+        pomJitWindow.base  = base;
+        pomJitWindow.phys  = phys;
+        pomJitWindow.len   = len;
+        pomJitWindow.gen   = pomJitMmuGen;
+        pomJitWindow.super = super;
+        pomJitWindow.armed = host != nullptr && len >= 4;
+    }
+    void pomJitDisarm() { pomJitWindow.armed = false; pomJitWindow.host = nullptr; }
+
+    // Two words from `addr` lie inside the proved page, under the mapping
+    // and the privilege it was proved for.
+    bool pomJitCovers(u32 addr) const {
+        const PomJitWindow& w = pomJitWindow;
+        return w.armed && w.gen == pomJitMmuGen && w.super == bool(reg.sr.s) &&
+               u32(addr - w.base) <= w.len - 4;
+    }
+    // The caller must have established pomJitCovers(addr).
+    u16 pomJitPeek(u32 addr) const {
+        const u8* p = pomJitWindow.host + (addr - pomJitWindow.base);
+        return u16(p[0] << 8 | p[1]);
+    }
+
+    // Where a CODE address translates to, with no side effect: his
+    // MMU::peek() answers from a transparent translation register, then
+    // from the ATC without touching its history bits, then from a table
+    // walk that reads descriptors with read16Dasm() and writes no U or M
+    // bit back. That is the translation his next fetch of this address
+    // would obtain, table search included.
+    bool pomJitProbeCode(u32 logical, bool super, u32& phys, u32& pageBase,
+                         u32& pageLen) const {
+        const auto translated = mmu.peek(logical, super ? 6 : 2, false);
+        if (!translated) return false;
+        // The span one translation holds for. Identity (no MMU, MMU off, a
+        // TT match) holds for far more than a page; a page is all the
+        // engine asks for.
+        u32 mask = 0xFFF;
+        if (mmu.getModel() == moira::MMUModel::M68040 && mmu.mmu040.isEnabled())
+            mask = mmu.mmu040.pageMask();
+        else if (mmu.getModel() == moira::MMUModel::M68030 && mmu.mmu030.isEnabled())
+            mask = mmu.mmu030.pageMask();
+        phys = *translated;
+        pageBase = logical & ~mask;
+        pageLen = mask + 1;
+        return true;
+    }
+
+    // ── Data side: declared, refused (ruling Q7) ────────────────────────
+    // The tables keep the fork's shape because the engine's fill door and
+    // the native code generators are written against it; in S1 nothing
+    // reads them and nothing can fill them.
+    struct PomJitDtlbEntry {
+        u32 tag = 0xFFFFFFFF;
+        u8* host = nullptr;
+        u16 codeMask = 0;
+        bool atc040 = false;
+    };
+    struct PomJitDtlb {
+        static constexpr u32 kEntries = 256;
+        static constexpr u32 kEmpty = 0xFFFFFFFF;
+        static constexpr u32 kSliceShift = 8;   // jit::CodeGuard::kShift
+        PomJitDtlbEntry e[kEntries];
+        void clear() { for (auto& entry : e) entry = {}; }
+    };
+    PomJitDtlb pomJitDtlbR, pomJitDtlbW;
+    uint8_t* (*pomJitDtlbFillFn)(void*, u32, int) = nullptr;
+    void* pomJitDtlbFillCtx = nullptr;
+    void pomJitDtlbFlush() { pomJitDtlbR.clear(); pomJitDtlbW.clear(); }
+    static u32 pomJitDataTag(u32 addr, bool super) {
+        return (addr >> 12) | (super ? 0x80000000u : 0);
+    }
+    bool pomJitProbeData(u32, bool, bool, u32&, u32&, u32&) const { return false; }
+    bool pomJitAtcBacked040(u32, bool, bool) const { return false; }
+
+    // ── What his core does not have ─────────────────────────────────────
+    // No architectural 68040 cache model, no interpreter-side fetch window,
+    // no post-PMOVE fetch pipe, no per-instruction timing probe.
+    bool pomJitCache040Consumer = false;
+    bool pomCache040Active() const { return false; }
+    bool pomCache040CodeMatches(u32, u32) const { return true; }
+    bool pomCacheOwnsFetch() const { return false; }
+    bool pomMmuPipeLive() const { return false; }
+    using PomCodeSpanFn = const u8* (*)(void* ctx, u32 physPage, u32& len);
+    void pomSetInterpWindow(bool, PomCodeSpanFn, void*) {}
+    template <class... A> void pomJitSetBusStall(A&&...) {}
+
+    // The recorder's cycle split. Invalid: the block keeps the whole clock
+    // delta of each instruction as its base cost, the conservative form the
+    // IR already has (Engine::record, `timingExact`).
+    struct PomJitTiming {
+        i64 baseCycles = 0, icacheCycles = 0, postExceptionCycles = 0;
+        i64 iplPolls = 0, dataAccesses = 0, fetchWords = 0;
+        u32 iplPollPositions = 0, fetchWords040 = 0;
+        bool valid = false;
+    };
+    void pomJitBeginTiming() {}
+    PomJitTiming pomJitEndTiming() const { return {}; }
+};
+
+}  // namespace jit

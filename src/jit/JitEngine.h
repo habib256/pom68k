@@ -37,7 +37,7 @@
 #include <unordered_map>
 #include <utility>
 
-namespace moira { class Moira; }
+namespace jit { class CpuSeam; }
 
 namespace jit {
 
@@ -84,7 +84,7 @@ public:
     // the model in this constructor reported "68000/68010" for the 68030
     // LC II and quietly cost the Quadra its x86-64 backend. A required
     // parameter makes a new wrapper that forgets it a COMPILE error instead.
-    Engine(moira::Moira& cpu, const MemoryHooks& mem, uint32_t guestFamily,
+    Engine(CpuSeam& cpu, const MemoryHooks& mem, uint32_t guestFamily,
            const ResolvedConfig& config);
     ~Engine();
     Engine(const Engine&) = delete;
@@ -396,7 +396,7 @@ private:
     }
     uint64_t dispatchBlockKey(uint32_t pc, bool super);
 
-    moira::Moira& cpu_;
+    CpuSeam& cpu_;
     MemoryHooks   mem_;
     uint32_t      guestFamily_ = 0; // fixes model-specific IR memory semantics
     ResolvedConfig config_;         // immutable injected snapshot per Engine

@@ -264,3 +264,4 @@ overwrites it, including a one-gate `ctest -R`.
 | Dec 04 03:07 +04 | aarch64 | default | 375 | 374 | 1 | 0 | second full AArch64 machine tier on the committed tree (Dirk 5011f37 + 22 patches), same content as the Dec 03 21:39 run; run_tier.py verdict over the two: STABLE, 375 verdicts equal, median time ratio 1.00; -L 'm040\|m030\|etalon' -j3 at 0be1889a, 19645 s wall |
 | Dec 04 11:24 +04 | x86_64 | default | 375 | 374 | 1 | 0 | -L 'm040\|m030\|etalon' -j3 at 67f8bdcd, 22114 s wall, HOST BUSY (times provisional) |
 | Dec 04 17:34 +04 | x86_64 | default | 375 | 374 | 1 | 0 | -L 'm040\|m030\|etalon' -j3 at 67f8bdcd, 22146 s wall |
+| Dec 05 01:07 +04 | aarch64 | default | 405 | 404 | 1 | 0 | JIT stage S1 (POM68K_JIT=ON, threaded only, POM68K_CPU_ENGINE=jit): 82 admitted JIT gates beside the machine tier; -L 'm040\|m030\|etalon' -j3 at 2e31e0c7+f204668b27da, 18452 s wall, env POM68K_CPU_ENGINE=jit, HOST BUSY (times provisional) |

@@ -635,6 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-05 — JIT stage S1: the engine and `threaded` run above Dirk's core with nothing added to it; 82 of 106 JIT gates admitted; machine tier green under `POM68K_CPU_ENGINE=jit`](#2026-12-05-jit-s1)
 - [2026-12-04 (third) — x86-64 stability verdict STABLE on 67f8bdcd; Dirk merged #59 and the queue is f6ff67f + 21; no tier is launched for the verdict alone; the owner's rulings on the JIT plan](#2026-12-04-x64-stable-f6ff67f)
 - [2026-12-04 (second) — Stability verdict on Dirk 5011f37 + 22 patches, AArch64: STABLE over two full machine tiers, 375 verdicts equal, 374 gates executed](#2026-12-04-stable)
 - [2026-12-04 — The AArch64 machine tier is green on Dirk 5011f37 + 22 patches: 375 gates, 374 executed, none red (first of the two runs of the stability verdict)](#2026-12-04-machine-tier-22)
@@ -1496,6 +1497,85 @@ Newest first.
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
 
 ---
+
+<a id="2026-12-05-jit-s1"></a>
+## 2026-12-05 — JIT stage S1: the engine and `threaded` run above Dirk's core with nothing added to it; 82 of 106 JIT gates admitted; machine tier green under `POM68K_CPU_ENGINE=jit`
+
+**What S1 is.** A `-DPOM68K_JIT=ON` build has `jit::Engine`, the block
+recorder and the `threaded` backend again, written against one class,
+`jit::CpuSeam : moira::Moira` (`src/jit/JitCpuSeam.h`), from which
+`MoiraCompat` now derives. The class uses his public and protected interface
+only; `extern/moira` is untouched and the queue is still `f6ff67f` + 21. It
+is a correctness scaffold (owner's ruling Q6): `POM68K_JIT` stays `OFF` by
+default and nothing here is a speed claim.
+
+- **Execution is his.** `pomJitStep()` is `Moira::execute()`: one
+  instruction or one exception with his whole boundary contract. The engine
+  decides how many to run and when to look again, so it is the interpreter by
+  construction; the lockstep gates prove it.
+- **The code window is a view, not a fetch path.** His `readInstr` still
+  translates and reads the bus for every word. The engine peeks the words it
+  is about to trace and pins a block to a (logical page, physical page,
+  length) triple proved with `MMU::peek()`. A stale window can misclassify a
+  trace, never change what is executed.
+- **Translation changes** are seen at the instruction that makes them
+  (`mayMoveMap`: MOVEC Rn,Rc, the 68030 MMU group, the 68040 PFLUSH/PTEST)
+  and at the Mac layer's map moves. [F] A guest that rewrites a live page
+  descriptor without PFLUSH is not seen; settled by the MMU epoch in the
+  core, a queue patch of stage S2b.
+- **No data window, no access thunk** (ruling Q7): `pomJitProbeData` refuses.
+- **Native backends are refused at configure** until stage S4
+  (`cmake/Pom68kJitStage.cmake`): `auto` resolves to `threaded`, an explicit
+  `x64`/`a64` is a `FATAL_ERROR`.
+
+**Admission.** `cmake/pom68k_jit_admitted.tsv` gains 82 rows tagged `S1`.
+Held, 24 rows: the 68040 cache model (six `jit_program_fuzz_040_*` gates
+whose commands carry `--dcache`, the five `jit_copyback_*`: S8), the 68000
+window (`jit_lockstep_68000_test`: S2a), the code generators
+(`jit_asset_free_lockstep_test`, `jit_backend_parity_test`,
+`jit_store_guard_a64_test`, the `*_x64_*`/`*_a64_*` gates: S4) and the 68030
+restart phases (`jit_restart_write_030_test`: S6). Five test binaries that do
+not compile without the generators are out of `all`
+(`pom68k_jit_unported_targets`). The held `--dcache` gates were left held
+rather than edited to drop the flag: a gate's command is what it claims.
+
+**One harness defect found on the way.** `jit_program_fuzz_lc040_test`
+diverged on FP0 (interpreter against JIT, `$7FFF0000…`). Cause: with
+`--savestate` the harness seeded and compared FP registers on a model with no
+FPU, and a 68LC040's FP registers are not carried by a save state. The seed
+and the comparison are now conditional on `getFPUModel() != NONE`
+(`tests/jit_program_fuzz.cpp`). Not a CPU or engine fault.
+
+**Evidence.** Tree `2e31e0c7` + this change, AArch64 (M4), RelWithDebInfo.
+
+| run | tree | env | wall | executed | soft-skipped | failed |
+|---|---|---|---|---|---|---|
+| `build-jit/tier-runs/20261205-010704-2e31e0c7` | `POM68K_JIT=ON`, `POM68K_JIT_GATES=admitted` | `POM68K_CPU_ENGINE=jit` | 18 452 s | 404 | 1 | 0 |
+
+`-L 'm040|m030|etalon' -j3`, 405 gates; the soft skip is
+`cd_pressed_toc_etalon` (no pressed disc on this host). The host was busy
+throughout (1-min load 6 against a bar of 2.5): the times are provisional,
+the verdicts are not. `run_tier.py diff` against the interpreter tier of the
+previous day (`build/tier-runs/20261204-030724-0be1889a`, Dirk `5011f37` +
+22): 375 gates with the same verdict, 0 changed, 30 only in this run (the 15
+board locksteps and 15 `jit_*_boot_etalon`), median time ×0.90 over 323
+gates. This tier is also the first full machine tier on the queue rebased on
+`f6ff67f` (2026-12-04 (third)), so it covers that rebase on AArch64.
+
+Outside that label, `ctest --test-dir build-jit -L jit -LE
+'m040|m030|etalon' -j3`: 68 selected, 54 passed, 13 held (Disabled),
+`docs_test` red. That red is by construction in a `POM68K_JIT=ON` tree
+(`STATUS.md` and the workflow metrics describe the default tree, JIT off) and
+is green in `build`. In the default tree, `asset-none|unit|cpu-vectors`:
+187/187.
+
+**A trap with `run_tier.py record`.** Recording from `build-jit` regenerated
+the AArch64 registry section of `STATUS.md` from the JIT tree (676 gates
+registered instead of 594). `python3 tools/status_md.py --build-dir build`
+afterwards restores the default tree's section and keeps the recorded row.
+
+**Next.** S2 (windows) starts with a queue patch in `readInstr`, hence a
+change to `extern/moira`: it waits for the owner's agreement.
 
 <a id="2026-12-04-x64-stable-f6ff67f"></a>
 ## 2026-12-04 (third) — x86-64 stability verdict STABLE on 67f8bdcd; Dirk merged #59 and the queue is f6ff67f + 21; no tier is launched for the verdict alone; the owner's rulings on the JIT plan

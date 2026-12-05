@@ -63,6 +63,10 @@ std::vector<uint8_t> readFile(const std::string& path) {
 }
 
 struct State {
+    // The whole core as his serialize() passes it (Moira::checksum): caches,
+    // ATCs with their history bits, prefetch queue, cycle budget, restart
+    // record, FPU. The named fields below keep a divergence its name.
+    uint64_t core;
     uint32_t d[8], a[8], pc, usp, isp, msp, vbr, cacr, tc040;
     uint16_t sr;
     int64_t clock;
@@ -78,7 +82,8 @@ State capture(const moira::Moira& cpu) {
     s.msp = cpu.getMSP();
     s.vbr = cpu.getVBR();
     s.cacr = cpu.getCACR();
-    s.tc040 = cpu.getTC040();
+    s.tc040 = cpu.mmu.mmu040.tc;
+    s.core = cpu.checksum();
     s.sr = cpu.getSR();
     s.clock = cpu.getClock();
     s.halted = cpu.isHalted();
@@ -105,6 +110,7 @@ std::string describe(const State& r, const State& j) {
     if (r.cacr != j.cacr) return one("CACR", r.cacr, j.cacr);
     if (r.tc040 != j.tc040) return one("TC", r.tc040, j.tc040);
     if (r.halted != j.halted) return one("halted", r.halted, j.halted);
+    if (r.core != j.core) return one("core checksum", r.core, j.core);
     return {};
 }
 

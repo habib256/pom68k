@@ -83,6 +83,38 @@ message(STATUS "POM68K JIT gates: ${pom68k_jit_admitted_n} admitted of "
                "${pom68k_jit_union_n}, ${pom68k_jit_held_n} held on this "
                "configure (POM68K_JIT=${POM68K_JIT}, "
                "POM68K_JIT_GATES=${POM68K_JIT_GATES})")
+# Stage S1: the engine and `threaded` run on jit::CpuSeam, and these five
+# harnesses are still written against the fork's core (its register layout
+# for the code generators, its 68040 cache model, its 68030 i-cache
+# overlay). They do not compile, so they leave `all`; their gates cannot be
+# admitted, and under POM68K_JIT_GATES=all they stay DISABLED instead of
+# failing on a missing binary. A harness leaves this list in the commit
+# that ports it.
+set(pom68k_jit_unported_targets
+    jit_asset_free_lockstep_test      # S4: pomJitLayout, the native doors
+    jit_backend_parity_test           # S4: compiles both code generators
+    jit_copyback_write_040_test       # S8: the 68040 cache model
+    jit_store_guard_a64_test          # S4: the a64 generator
+    jit_restart_write_030_test)       # S6: the 68030 restart phases
+foreach(target IN LISTS pom68k_jit_unported_targets)
+    if(TARGET ${target})
+        set_target_properties(${target} PROPERTIES EXCLUDE_FROM_ALL TRUE)
+    endif()
+    foreach(t IN LISTS pom68k_jit_union)
+        if(t MATCHES "^${target}" OR
+           (target STREQUAL "jit_copyback_write_040_test" AND
+            t MATCHES "^jit_copyback_"))
+            if(t IN_LIST pom68k_jit_admitted)
+                message(FATAL_ERROR
+                    "cmake/pom68k_jit_admitted.tsv admits '${t}', whose "
+                    "harness ${target} is not ported to jit::CpuSeam")
+            endif()
+            if(TEST ${t})
+                set_tests_properties(${t} PROPERTIES DISABLED TRUE)
+            endif()
+        endif()
+    endforeach()
+endforeach()
 # A tier list or a convenience target names only what is registered.
 function(pom68k_drop_held var)
     set(kept ${${var}})

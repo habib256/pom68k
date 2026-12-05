@@ -1,5 +1,22 @@
 # POM68K JIT — design, invariants, journal
 
+> **State on `main` (2026-12-05, stage S1).** Everything below this box
+> describes the engine as it ran on the fork's core (`0139930a`), and is the
+> design it is being rebuilt to. On `main` the engine is compiled out by
+> default (`POM68K_JIT=OFF`) and rebuilt on Dirk Hoffmann's core by stages
+> (`TODO.md` § Phase 2). Stage S1 is a correctness scaffold: a
+> `-DPOM68K_JIT=ON` build has the engine and the `threaded` backend only,
+> on `jit::CpuSeam` (`src/jit/JitCpuSeam.h`), which is written from his
+> public and protected interface and adds nothing to his core. Every
+> instruction is run by his `execute()`; the code window is a view the
+> engine peeks, not a fetch path; there is no data window, no access thunk,
+> no 68040 cache model, and no code generator (an explicit
+> `POM68K_JIT_BACKENDS=x64|a64` is refused at configure time until stage
+> S4). No speed is claimed. The gates S1 admits are listed in
+> `cmake/pom68k_jit_admitted.tsv`; what the engine asked of the fork's core
+> and where each item lives now is in `extern/moira/POM68K_VENDOR.md`
+> § The JIT seam on Dirk's core.
+
 A **second execution engine**, living beside the Moira interpreter and never
 in front of it. It is the default on the fully proved 68040 family **and,
 since 2026-08-18, on the 68030 one** (`auto` selects the native AArch64 or

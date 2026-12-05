@@ -3,7 +3,7 @@
 
 #include "JitBackendThreaded.h"
 
-#include "Moira.h"
+#include "../JitCpuSeam.h"
 
 namespace jit {
 
@@ -55,7 +55,7 @@ public:
     void flushAll() override {}
 
     RunResult run(Compiled* c, Context& ctx) override {
-        moira::Moira& cpu = *ctx.cpu;
+        CpuSeam& cpu = *ctx.cpu;
         const BlockIr& ir = *c->ir;
         RunResult r;
 

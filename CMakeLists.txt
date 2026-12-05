@@ -410,12 +410,7 @@ else()
     endif()
     set(POM68K_JIT_HOST "portable only")
 endif()
-if(NOT POM68K_JIT)
-    set(POM68K_JIT_SOURCES src/jit/JitEngineStub.cpp)
-    set(POM68K_JIT_DEFS POM68K_NO_JIT)
-    set(POM68K_JIT_NATIVE_BACKEND "")
-    set(POM68K_JIT_HOST "none (POM68K_JIT=OFF)")
-endif()
+include(cmake/Pom68kJitStage.cmake)   # POM68K_JIT=OFF; S1: `threaded` only
 message(STATUS "POM68K JIT: threaded backend + ${POM68K_JIT_HOST}")
 
 # ─── Core library (headless — shared by GUI, tests, future oracles) ──────

@@ -4,7 +4,7 @@
 #include "JitEngine.h"
 #include "JitCost.h"
 
-#include "Moira.h"
+#include "JitCpuSeam.h"
 
 #include <algorithm>
 #include <chrono>
@@ -60,7 +60,7 @@ void formatEa(char* out, size_t size, int mode, int reg) {
 }
 }  // namespace
 
-Engine::Engine(moira::Moira& cpu, const MemoryHooks& mem, uint32_t guestFamily,
+Engine::Engine(CpuSeam& cpu, const MemoryHooks& mem, uint32_t guestFamily,
                const ResolvedConfig& config)
     : cpu_(cpu), mem_(mem), guestFamily_(guestFamily),
       config_(config) {
@@ -1235,12 +1235,12 @@ uint8_t* Engine::fillDtlb(uint32_t addr, int write) {
     if (cpu_.pomCache040Active()) {
         dtlbWhy_[kWhyCache040]++;
         dtlbLastReason_ = RuntimeNonPlain;
-        moira::Moira::PomJitDtlb& tlb = write ? cpu_.pomJitDtlbW
+        CpuSeam::PomJitDtlb& tlb = write ? cpu_.pomJitDtlbW
                                               : cpu_.pomJitDtlbR;
         const uint32_t page = addr >> 12;
-        moira::Moira::PomJitDtlbEntry& e =
-            tlb.e[page & (moira::Moira::PomJitDtlb::kEntries - 1)];
-        e.tag = moira::Moira::pomJitDataTag(addr, cpu_.pomJitSuper());
+        CpuSeam::PomJitDtlbEntry& e =
+            tlb.e[page & (CpuSeam::PomJitDtlb::kEntries - 1)];
+        e.tag = CpuSeam::pomJitDataTag(addr, cpu_.pomJitSuper());
         e.host = nullptr;
         e.codeMask = 0;
         stats_.add(stats_.dtlbRefused);
@@ -1311,7 +1311,7 @@ uint8_t* Engine::fillDtlb(uint32_t addr, int write) {
     uint32_t mask = 0;
     if (write && host && !codePage_.empty() &&
         (physSlice >> 12) < codePage_.size() && codePage_[physSlice >> 12]) {
-        static_assert(CodeGuard::kShift == moira::Moira::PomJitDtlb::kSliceShift,
+        static_assert(CodeGuard::kShift == CpuSeam::PomJitDtlb::kSliceShift,
                       "one mask bit per CodeGuard slice");
         const uint32_t first = physSlice >> CodeGuard::kShift;
         const uint32_t n = 4096u >> CodeGuard::kShift;
@@ -1337,13 +1337,13 @@ uint8_t* Engine::fillDtlb(uint32_t addr, int write) {
     // loop would otherwise ask again on every single iteration, and the ask
     // is a call. Every reason for refusing here needs a map change or a
     // block flush to stop being true, and both empty this cache.
-    moira::Moira::PomJitDtlb& tlb = write ? cpu_.pomJitDtlbW : cpu_.pomJitDtlbR;
+    CpuSeam::PomJitDtlb& tlb = write ? cpu_.pomJitDtlbW : cpu_.pomJitDtlbR;
     const uint32_t page = addr >> 12;
-    moira::Moira::PomJitDtlbEntry& e = tlb.e[page & (moira::Moira::PomJitDtlb::kEntries - 1)];
+    CpuSeam::PomJitDtlbEntry& e = tlb.e[page & (CpuSeam::PomJitDtlb::kEntries - 1)];
     // The privilege the entry was PROBED under rides in the tag (bit 31),
     // so a supervisor-only page filled from supervisor mode can never be
     // hit by user code — and nothing needs flushing on an RTE.
-    e.tag = moira::Moira::pomJitDataTag(addr, super);
+    e.tag = CpuSeam::pomJitDataTag(addr, super);
     e.host = host;
     e.codeMask = uint16_t(mask);
     e.atc040 = cpu_.pomJitAtcBacked040(addr, true, super);
@@ -1367,7 +1367,7 @@ void Engine::executeUntil(int64_t clockTarget) {
         if (!cpu_.pomJitIdle()) {
             const uint32_t fpc = cpu_.getPC();
             disarmWindow();
-            cpu_.execute();
+            cpu_.pomJitStep();
             stats_.add(stats_.interpInstrs);
             stats_.bump(Exit::CpuFlags);
             stats_.miss(Miss::CpuFlags);
@@ -1382,7 +1382,7 @@ void Engine::executeUntil(int64_t clockTarget) {
         // made the 030 machines SLOWER under the JIT than interpreted.
         if (armBackoff_ > 0 && !cpu_.pomJitCovers(pc)) {
             armBackoff_--;
-            cpu_.execute();
+            cpu_.pomJitStep();
             stats_.add(stats_.interpInstrs);
             stats_.miss(Miss::ArmBackoff);
             if (dispatchRingOn_) [[unlikely]] ring(1, pc, clockTarget, 0, 1);
@@ -1394,7 +1394,7 @@ void Engine::executeUntil(int64_t clockTarget) {
             // confirm. The interpreter runs it and stacks any fault itself
             // — and the next probes wait their turn.
             armBackoff_ = backoffAfterRefusal(pc, super);
-            cpu_.execute();
+            cpu_.pomJitStep();
             stats_.add(stats_.interpInstrs);
             stats_.miss(Miss::ArmFailed);
             if (dispatchRingOn_) [[unlikely]] ring(2, pc, clockTarget, 0, 1);
@@ -1462,7 +1462,7 @@ void Engine::executeUntil(int64_t clockTarget) {
             if (endsBlock(entryKind)) {
                 stats_.bump(Exit::NotCompilable);
                 stats_.miss(Miss::Trace, 0);
-                cpu_.execute();
+                cpu_.pomJitStep();
                 stats_.add(stats_.interpInstrs);
                 stats_.miss(Miss::Trace);
                 if (dispatchRingOn_) [[unlikely]]
@@ -1511,7 +1511,7 @@ void Engine::executeUntil(int64_t clockTarget) {
             record(pc, super, clockTarget);
             stats_.miss(Miss::Trace, traceRetired_);
             if (traceRetired_ == 0) {
-                cpu_.execute();
+                cpu_.pomJitStep();
                 stats_.add(stats_.interpInstrs);
                 stats_.miss(Miss::Trace);
             }
@@ -1709,7 +1709,7 @@ void Engine::executeUntil(int64_t clockTarget) {
                 // Retire the re-run INTERPRETED: progress is guaranteed,
                 // exactness is the interpreter's own, and the cost is what
                 // the non-exact-write modes pay for every such store.
-                cpu_.execute();
+                cpu_.pomJitStep();
                 stats_.add(stats_.interpInstrs);
                 stats_.miss(Miss::GuardReplay);
             }

@@ -39,7 +39,7 @@
 // dispatches. A host fault in generated code prints lr, the code before it
 // and the ring (onCrash).
 
-#include "Moira.h"
+#include "MoiraCompat.h"
 #include "JitTestConfig.h"
 #include "SaveState.h"
 #include "jit/JitEngine.h"
@@ -101,7 +101,7 @@ void onCrash(int sig, siginfo_t* info, void* uc) {
 bool gDevPort = false;
 constexpr uint32_t kPort = 0x00018000;
 
-class FuzzCpu : public moira::Moira {
+class FuzzCpu : public MoiraCompat {
 public:
     FuzzCpu() : mem(1 << 24, 0) {}
     std::vector<uint8_t> mem;
@@ -164,9 +164,9 @@ private:
     void didJumpToVector(int nr, moira::u32) override { jumps[nr & 0xFF]++; }
     void willExecute(moira::M68kException, moira::u16 vector) override {
         vectors[vector & 0xFF]++;
-        if (logTag) std::printf("    %s exception vector %u pc=%08X clock=%lld sr=%04X fa=%08X ssw=%04X tc040=%04X urp=%08X\n",
+        if (logTag) std::printf("    %s exception vector %u pc=%08X clock=%lld sr=%04X tc040=%04X urp=%08X\n",
                                 logTag, vector, getPC0(), (long long)getClock(), getSR(),
-                                mmu040FaultAddr, mmu040Ssw, getTC040(), getURP040());
+                                getTC040(), getURP040());
     }
 public:
     static bool inPort(moira::u32 a) { return gDevPort && (a & 0xFFF000) == kPort; }
@@ -903,7 +903,10 @@ void load(FuzzCpu& cpu, moira::CPUModel model, const Program& p, uint32_t ramSee
     cpu.setUSP(kStack - 0x2000);
     cpu.setSP(kStack);
     for (int i = 0; i < 8; i++) cpu.setD(i, p.regs[i]);
-    if (gFpu) {
+    // Only where the model has an FPU: on a 68LC040 the registers are not
+    // architectural state, and a save state (--savestate) does not carry
+    // them, so a seeded value would differ after the round trip.
+    if (gFpu && fpuModelFor(model) != MoiraFpu::NONE) {
         // Finite, zero, denormal-ish, infinity and NaN patterns from the seed.
         Rng fr{uint64_t(ramSeed) * 0xD6E8FEB86659FD93ull + 11};
         for (int i = 0; i < 8; i++) {
@@ -922,16 +925,6 @@ void load(FuzzCpu& cpu, moira::CPUModel model, const Program& p, uint32_t ramSee
     }
     for (int i = 0; i < 7; i++) cpu.setA(i, kData);
     cpu.setVBR(0);
-    cpu.setPomCache040(gDcache);
-    // The previous program's lines would otherwise survive the RAM this
-    // function just rewrote behind the caches' back (seed-order dependent
-    // results until 2026-11-18): start every program from empty caches,
-    // and retire anything the translator published from them.
-    cpu.pomCache040Data().invalidateAll();
-    cpu.pomCache040Inst().invalidateAll();
-    cpu.pomCache040Data().rot = 0;   // one divergence must not leak into later seeds
-    cpu.pomCache040Inst().rot = 0;
-    cpu.pomJitCache040Bump();
     cpu.setCACR(gDcache && model >= moira::CPUModel::M68EC040 ? 0x80008000 : 0);
     if (gMmu) {
         // Identity map of the 16 MB bus through real descriptors, so every
@@ -1110,29 +1103,7 @@ bool same(FuzzCpu& a, FuzzCpu& b, std::string& why) {
     if (a.getCACR() != b.getCACR()) return diff("CACR", a.getCACR(), b.getCACR());
     if (a.getTC() != b.getTC()) return diff("TC", a.getTC(), b.getTC());
     if (a.getTC040() != b.getTC040()) return diff("TC040", a.getTC040(), b.getTC040());
-    if (gDcache) {
-        // Copyback lines can hold data RAM has never seen: compare both
-        // caches line by line (tags, validity, dirty bits, bytes) and the
-        // replacement counter, which decides every later victim.
-        for (int c = 0; c < 2; c++) {
-            const moira::Cache040& x = c ? a.pomCache040Inst() : a.pomCache040Data();
-            const moira::Cache040& y = c ? b.pomCache040Inst() : b.pomCache040Data();
-            if (x.rot != y.rot) return diff(c ? "I-cache rot" : "D-cache rot", x.rot, y.rot);
-            for (int set = 0; set < moira::Cache040::SETS; set++)
-                for (int way = 0; way < moira::Cache040::WAYS; way++) {
-                    const auto& l = x.sets[set][way];
-                    const auto& r = y.sets[set][way];
-                    if (l.valid != r.valid || (l.valid && (l.tag != r.tag || l.dirty != r.dirty ||
-                                                           std::memcmp(l.data, r.data, 16)))) {
-                        char w[40];
-                        std::snprintf(w, sizeof w, "%s set %d way %d tag",
-                                      c ? "I-cache" : "D-cache", set, way);
-                        return diff(w, l.valid ? l.tag : ~0u, r.valid ? r.tag : ~0u);
-                    }
-                }
-        }
-    }
-    if (gFpu) {
+    if (gFpu && a.getFPUModel() != MoiraFpu::NONE) {
         for (int i = 0; i < 8; i++) {
             uint32_t x[3], y[3];
             a.getFP(i, x); b.getFP(i, y);
@@ -1152,6 +1123,11 @@ bool same(FuzzCpu& a, FuzzCpu& b, std::string& why) {
         while (a.mem[i] == b.mem[i]) i++;
         return diff("RAM byte", i, (unsigned long long)a.mem[i] << 8 | b.mem[i]);
     }
+    // Last, the whole core as his serialize() passes it: the 68030 caches
+    // with their lines and the fetch latch, the ATCs with their history
+    // bits, the cycle budget, the restart record. Named fields come first
+    // so that a divergence there keeps its name.
+    if (a.checksum() != b.checksum()) return diff("core checksum", a.checksum(), b.checksum());
     return true;
 }
 
@@ -1202,7 +1178,13 @@ int main(int argc, char** argv) {
         else if (a == "--sys") gSys = true;
         else if (a == "--fpexc") gFpu = gFpExc = true;
         else if (a == "--savestate") gSave = true;
-        else if (a == "--dcache") gDcache = true;
+        else if (a == "--dcache") {
+            // The fork's architectural 68040 cache model is not on Dirk
+            // Hoffmann's core (CLAUDE.md, JIT policy); its gates are held.
+            std::printf("jit_program_fuzz: --dcache needs the 68040 cache "
+                        "model, which this core does not have\n");
+            return 2;
+        }
         else if (a == "--mmu") gMmu = true;
         else if (a == "--mmuprot") gMmu = gMmuProt = true;
         else if (a == "--mmutt") gMmu = gMmuTt = true;
@@ -1360,7 +1342,6 @@ int main(int argc, char** argv) {
                 fresh->portReads = nat->portReads;
                 fresh->setModel(m);
                 fresh->setFPUModel(fpuModelFor(m));
-                fresh->setPomCache040(gDcache);
                 sav::Reader rd(blob.data(), blob.size());
                 fresh->pomVisitState(rd);
                 if (!rd.ok()) { why = "save state did not read back"; return false; }

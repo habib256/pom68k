@@ -13,13 +13,13 @@
 // whose core carries none of the fork's pomJit* seam (docs/MOIRA_CONVERGENCE.md).
 
 #include "JitEngine.h"
-#include "Moira.h"
+#include "JitCpuSeam.h"
 
 #include <cstdio>
 
 namespace jit {
 
-Engine::Engine(moira::Moira& cpu, const MemoryHooks& mem, uint32_t guestFamily,
+Engine::Engine(CpuSeam& cpu, const MemoryHooks& mem, uint32_t guestFamily,
                const ResolvedConfig& config)
     : cpu_(cpu), mem_(mem), guestFamily_(guestFamily), config_(config) {}
 

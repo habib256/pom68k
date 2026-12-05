@@ -1,0 +1,32 @@
+# POM68K — Macintosh 68k emulator
+# VERHILLE Arnaud — Copyright (C) 2026 — GPLv3 (see LICENSE)
+#
+# What the current stage of the JIT rebuild compiles. Included by
+# CMakeLists.txt after the backend selection, before the sources are used.
+#
+# Stage S1 of the rebuild on Dirk Hoffmann's core (TODO.md, Phase 2): the
+# engine and `threaded` run on jit::CpuSeam (src/jit/JitCpuSeam.h). The two
+# code generators are still written against the fork's core (its register
+# layout, its data TLB, its access thunks) and return with stage S4. Until
+# then a POM68K_JIT=ON build is `threaded` only: `auto` resolves to it, and
+# an explicit generator is refused at configure time, not at link time.
+if(POM68K_JIT AND POM68K_JIT_NATIVE_BACKEND)
+    if(NOT POM68K_JIT_BACKENDS STREQUAL "auto")
+        message(FATAL_ERROR
+            "POM68K_JIT_BACKENDS=${POM68K_JIT_BACKENDS}: the ${POM68K_JIT_NATIVE_BACKEND} "
+            "code generator is not rebuilt on Dirk Hoffmann's core yet "
+            "(TODO.md, Phase 2, stage S4); use auto or threaded")
+    endif()
+    list(REMOVE_ITEM POM68K_JIT_SOURCES
+         src/jit/backends/JitBackendX64.cpp src/jit/backends/JitBackendA64.cpp
+         src/jit/JitRuntime.cpp)
+    set(POM68K_JIT_DEFS "")
+    set(POM68K_JIT_NATIVE_BACKEND "")
+    set(POM68K_JIT_HOST "${CMAKE_SYSTEM_PROCESSOR} (portable only until stage S4)")
+endif()
+if(NOT POM68K_JIT)
+    set(POM68K_JIT_SOURCES src/jit/JitEngineStub.cpp)
+    set(POM68K_JIT_DEFS POM68K_NO_JIT)
+    set(POM68K_JIT_NATIVE_BACKEND "")
+    set(POM68K_JIT_HOST "none (POM68K_JIT=OFF)")
+endif()
