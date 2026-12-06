@@ -1,7 +1,7 @@
-From 6b1635b3743bd4c4e560ded219244cea4880812b Mon Sep 17 00:00:00 2001
+From e66198d0bf682a8b6c3ce5e58671d5cae9f4d61f Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Tue, 24 Nov 2026 00:30:37 +0400
-Subject: [PATCH 04/21] Halt on a double bus fault during reset; take a fault
+Subject: [PATCH 04/20] Halt on a double bus fault during reset; take a fault
  on the trace frame
 
 MC68030UM 8.1.1: "if bus error or address error occur during the exception
@@ -42,7 +42,7 @@ path; what the processor stacks there is not described.
  1 file changed, 29 insertions(+), 7 deletions(-)
 
 diff --git a/Moira/Moira.cpp b/Moira/Moira.cpp
-index dccc90a..ccffd27 100644
+index c690d17..677edc3 100644
 --- a/Moira/Moira.cpp
 +++ b/Moira/Moira.cpp
 @@ -156,13 +156,26 @@ Moira::reset()
@@ -78,10 +78,10 @@ index dccc90a..ccffd27 100644
      }
  }
  
-@@ -261,7 +274,16 @@ Moira::execute()
+@@ -265,7 +278,16 @@ Moira::execute()
  
              // Process pending trace exception (if any)
-             if (flags & TRACE_EXC) {
+             if ((flags & TRACE_EXC) && !resumes) {
 -                execException(M68kException::TRACE);
 +
 +                // A fault while the trace frame is stacked is an ordinary bus

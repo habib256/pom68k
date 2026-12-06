@@ -2007,10 +2007,10 @@ void pcRelativeOperandCycle()
 // or a trace exception that is pending when RTE ends waits for that
 // instruction to end. Taken in front of it, the exception's stack cycles
 // drop the completion, the data cycle is run a second time and the handler
-// that emulates a device performs the access twice (queue patch 21,
-// upstream PR #60). The manual does not spell out RTE with a pending
-// interrupt: this is the conclusion from the three passages [B], and what
-// WinUAE does ([D] m68k_run_mmu030 runs the retried instruction before
+// that emulates a device performs the access twice. With upstream PR #60,
+// RTE finishes the 68030 instruction in the same step. The manual does not
+// spell out RTE with a pending interrupt: this follows from the passages [B]
+// and matches WinUAE ([D] m68k_run_mmu030 runs the retried instruction before
 // do_specialties, Hatari e77819f7).
 void resumedInstructionBoundary030()
 {
@@ -2047,8 +2047,7 @@ void resumedInstructionBoundary030()
         if (format == 0xB) p32(c, sp + 0x2C, kData);    // data input buffer
         if (k.trace) c.setSR(uint16_t(c.getSR() | 0x8000));
         else c.setIPL(k.level);
-        ok = executeContained(c);                       // RTE; the pin is sampled
-        ok = ok && executeContained(c);                 // the resumed instruction
+        ok = executeContained(c);                       // RTE finishes the resumed instruction
         const bool resumed = ok && c.getPC0() == kCode + 2 && c.holeTrips == 1 &&
                              (k.write || format != 0xB || c.getD(0) == kData);
         CHECK(resumed,

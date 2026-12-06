@@ -2,7 +2,7 @@
 
 **Since 2026-11-23 `extern/moira/Moira/` is Dirk W. Hoffmann's Moira**
 (<https://github.com/dirkwhoffmann/Moira>, MIT), branch `master`, at the
-commit recorded in `patches/BASE` (`f6ff67f` since 2026-12-04), plus the
+commit recorded in `patches/BASE` (`b0c0c0f` since 2026-12-06), plus the
 short queue of patches in `extern/moira/patches/`. POM68K's own needs live
 above the core, in `src/MoiraCompat.h` and the CPU wrappers; the fork that
 preceded this base is kept below as history (`docs/MOIRA_CONVERGENCE.md` sorts
@@ -16,12 +16,12 @@ its 158 rows against Dirk's rewrite).
 | distinct `pom*` extension identifiers | **0** (0 of them `pomJit*`) | `grep -rhoE '\bpom[A-Za-z0-9_]*' Moira/ \| sort -u \| wc -l` |
 | `POM68K`-marked lines | **0** | `grep -rn POM68K Moira/ \| wc -l` |
 | source files carrying a marker | **0 of 50** | `grep -rln POM68K Moira/ \| wc -l` |
-| patches in the queue below | **21** | `ls extern/moira/patches/*.patch` |
+| patches in the queue below | **20** | `ls extern/moira/patches/*.patch` |
 
 Each patch is one commit on top of the base, with its gate or reproducer
 listed below. Patches 1-4, 7, 12-20 cite the manual passages they
-implement (12's 68040 half is [F]); 9 and 21 infer their rule from three
-passages each;
+implement (12's 68040 half is [F]); patch 9 infers its rule from three
+passages;
 5, 6 and 8 cite none; 10 and 11 rest on SingleStepTests only. `patches/queue.tsv` records
 each patch's evidence, upstream pull request and gates, and
 `tools/moira_queue.py check` (`moira_queue_test`) proves that `Moira/` is
@@ -151,9 +151,16 @@ became 17-21 (the paragraphs above keep the numbers of their date). His
 commit writes the condition as a local `rmw` that also serves the RM bit,
 so `Moira/MoiraExecMMU_cpp.h` is the only file of the composed tree that
 changed, with the same behaviour (`moira_rules_test`
-`cas2IsReadModifyWrite030`, `rmwFetchesWriteProtectedCode030`). On #60
-(patch 21) he asked the same day for a cleaner solution that adds no check
-to `execute()`; the patch stays in the queue as it is until that is settled.
+`cas2IsReadModifyWrite030`, `rmwFetchesWriteProtectedCode030`).
+
+**Merged upstream on 2026-12-05.** #60 (`4587567`, merge `b0c0c0f`)
+replaces patch 21. On the 68030, RTE now finishes the resumed instruction in
+the same execution step when the bus-error handler has completed the data
+cycle. A pending trace or interrupt is taken after that instruction
+(`moira_rules_test`, `resumedInstructionBoundary030`). Patch 2 keeps the
+68020 restart on a separate step, including its save/load contract.
+It also preserves exception deferral when loading a 68030 snapshot that
+already contains a pending completion.
 
 **Updating the base.** Fetch his `master`, read every new commit touching
 `Moira/` (he fixes things in parallel: his `58e0405b` made one of ours
@@ -166,7 +173,7 @@ on the pristine and the patched tree, then the machine tiers.
 | # | Patch | Files | Why | Gate |
 |---|---|---|---|---|
 | 1 | Serve the trapping TRAPV refill from the instruction cache | `MoiraDataflow.h`, `MoiraExec_cpp.h` | MC68020UM 8.2.17; MC68030UM 11.6.17: no instruction access in the cache case; extends upstream `readStatusRefill()` (PR #43). The expired DBcc half went upstream as PR #52 | `icache020_test` |
-| 2 | 68020: RTE takes a completed data cycle from the frame too | `Moira.h`, `MoiraDataflow.h`, `MoiraDataflow_cpp.h`, `MoiraExceptions_cpp.h`, `MoiraExec_cpp.h`, `MoiraSerialize_cpp.h`, `MoiraTypes.h` | MC68020UM 6.2.1 (MC68030UM 8.2.1 is the same text): DF cleared by the handler, the cycle is not rerun. Upstream (`67e7a46`, PR #56) checks the frame on the 68030 and later only; the patch drops the model check, ties the completed cycle to the restart address of a rolled-back 68020 instruction and cancels a pending completion on every bus error. Mac OS slot-probe recovery entered 28.8 million times without the 68030 half, now upstream | `berr020_test`, `berr030_test` |
+| 2 | 68020: RTE takes a completed data cycle from the frame too | `Moira.cpp`, `Moira.h`, `MoiraDataflow.h`, `MoiraDataflow_cpp.h`, `MoiraExceptions_cpp.h`, `MoiraExec_cpp.h`, `MoiraSerialize_cpp.h`, `MoiraTypes.h` | MC68020UM 6.2.1 (MC68030UM 8.2.1 is the same text): DF cleared by the handler, the cycle is not rerun. Upstream (`67e7a46`, PR #56) checks the frame on the 68030 and later only; the patch drops the model check, ties the completed cycle to the restart address of a rolled-back 68020 instruction and cancels a pending completion on every bus error. With PR #60, the 68020 retains a separate restart step and IRQ/trace deferral also covers older 68030 snapshots with a pending completion. Mac OS slot-probe recovery entered 28.8 million times without the 68030 half, now upstream | `berr020_test`, `berr030_test` |
 | 3 | Completed data cycles: the second word of a split long word | `MoiraDataflow_cpp.h` | MC68030UM 8.2.2: the handler completes that word through the buffers | `berr020_test` |
 | 4 | Halt on a double bus fault during reset; take a fault on the trace frame | `Moira.cpp` | MC68030UM 8.1.1: the processor halts on a bus or address error during reset; the BusError escaped to the host. 7.5.4: a double bus fault needs a fault during bus error, address error or reset processing, so a fault on the trace frame takes the bus error exception (`processException()`, like the interrupt path) and only a second one halts; MC68040UM 7.6.3 and Figures 8-1, 8-4 lean toward a halt on the 68040, interrupts included ([F]) | `machinehost_test`, `q605_boot_etalon`, `moira_rules_test` |
 | 5 | Report the kind of access to a watchpoint delegate | `MoiraInterface.h`, `MoiraDataflow_cpp.h` | a debugger must tell reads, writes and opcode fetches apart; the old delegate stays the default | `debug_session_test` |
@@ -185,7 +192,6 @@ on the pristine and the patched tree, then the machine tiers.
 | 18 | 68030: a burst fill needs STERM and CBACK | `Cache/Cache.h`, `Cache/Cache.cpp`, `MoiraDataflow_cpp.h`, `MoiraInterface.h`, `MoiraTypes.h` | MC68030UM 6.1.3.2: a burst needs "a 32-bit synchronous transfer (STERM must be asserted)" and CBACK, and "The MC68030 ignores the assertion of CBACK during cycles terminated with DSACKx"; 7.3.7: burst filling "only from 32-bit ports that terminate bus cycles with" STERM and assert CBACK. New delegate `u8 sterm(u32)` (flags `STERM`, `CBACK` in `MoiraTypes.h`); `Cache::burstAcknowledged()` replaces the port-width test of both `burstEnabled()`. 11.3.3 (two-clock bus cycles), 7.2.8 (a DSACKx cycle, three clocks at least) and 7.2.10 (STERM, two): a 68030 instruction fill from a 32-bit DSACK-terminated port is charged one clock more. Default: `STERM \| CBACK` on a 32-bit port, else 0, i.e. today's behaviour; asked on a 68030 miss from a 32-bit port only, never on a hit, the 68020 or the 68040; no state. Left for separate patches: a bus error on a burst follower, no CBREQ on a line-crossing first access, the 8-bit port fill charge, the burst follower charge ([F]) | `icache020_test`, `bus_port_board_test` |
 | 19 | 68030: the transparent translation registers work without the E bit | `MMU/MMU.h`, `MMU/MMU030.h`, `MMU/MMU030.cpp`, `MoiraExecMMU_cpp.h` | MC68030UM 9.7.3: the TTx registers "operate independently of the E bit in the TC register and the state of the MMUDIS signal"; 9.7.2: "The state of the E bit does not affect the use of the transparent translation registers"; 9.2.3: MMUDIS "does not affect the operation of the transparent translation registers". `Moira::translate()` now asks `MMU::isActive()` (68030: TC.E, or E in TT0 or TT1, `MMU030::hasTT()`); `MMU030::translate()` returns the address unchanged after the TT test when E is clear. Only the CI bit is observable (9.3, 6.1: CIOUT keeps the access out of both caches). The 68040 is unchanged; MMUDIS is not modelled; no state | `icache020_test` |
 | 20 | 68030: the CI bits of two matching TT registers are ORed | `MMU/MMU030.cpp` | MC68030UM 9.3: "If both registers match, the CI bits are ORed together to generate the CIOUT signal"; 9.2.1: the logical address is used "when one or both of the registers match". `MMU030::translate()` took the first matching register's CI; both are now tested. No state | `icache020_test` |
-| 21 | 68030: interrupts and trace exceptions wait for a resumed instruction | `Moira.cpp` | MC68030UM 12.7.1: "both trace and interrupt exceptions are processed only at instruction boundaries"; 8.1.9: an interrupt is taken "at an upcoming instruction boundary"; 8.1.7: a trace is "deferred until after the execution of the suspended instruction is resumed and the instruction execution completes normally". After an RTE that resumes an instruction whose data cycle the handler completed (DF cleared), `execute()` took a pending interrupt or trace exception first; its stack cycles dropped the completion and the data cycle ran a second time. It now waits while `dataCycle.completed` belongs to the instruction at `reg.pc0`. The manual does not describe RTE with a pending interrupt: inferred from these passages, and what UAE does. Upstream PR #60. No state | `moira_rules_test` (`resumedInstructionBoundary030`) |
 
 Patch 11 is exercised alone by `sst68000 --only DIVS,DIVU` on the
 SingleStepTests 68000/v1 corpus; `system_boot_etalon` is the Plus boot
