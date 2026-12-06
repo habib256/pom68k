@@ -635,6 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-06 — Moira rebased on b0c0c0f with 20 patches after the merge of PR #60](#2026-12-06-moira-pr60)
 - [2026-12-05 (second) — JIT stage S2a: the 68000's ROM fetch is a direct read in the Macintosh layer, 12.9 % on the Plus bench, nothing added to the core; `jit_lockstep_68000_test` admitted (83 of 106)](#2026-12-05-jit-s2a)
 - [2026-12-05 — JIT stage S1: the engine and `threaded` run above Dirk's core with nothing added to it; 82 of 106 JIT gates admitted; machine tier green under `POM68K_CPU_ENGINE=jit`](#2026-12-05-jit-s1)
 - [2026-12-04 (third) — x86-64 stability verdict STABLE on 67f8bdcd; Dirk merged #59 and the queue is f6ff67f + 21; no tier is launched for the verdict alone; the owner's rulings on the JIT plan](#2026-12-04-x64-stable-f6ff67f)
@@ -1498,6 +1499,31 @@ Newest first.
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
 
 ---
+
+<a id="2026-12-06-moira-pr60"></a>
+## 2026-12-06 — Moira rebased on b0c0c0f with 20 patches after the merge of PR #60
+
+Dirk merged [PR #60](https://github.com/dirkwhoffmann/Moira/pull/60) on
+2026-12-05 (`4587567`, merge `b0c0c0f`). On the 68030, when a bus-error
+handler clears DF to complete the faulted data cycle, RTE now finishes the
+resumed instruction within the same execution step. Pending interrupts and
+trace exceptions are taken at the following instruction boundary. Patch 21
+leaves the queue, and `moira_rules_test` checks the boundary immediately
+after RTE.
+
+The local 68020 completion support in patch 2 keeps its separate retry
+step, which can be saved and restored. A pending completion restored from
+an older 68030 snapshot also defers trace and interrupts until the retry
+finishes. Patch 4's context follows the revised queue, and the serialized
+state layout stays at v43. The 68030 save-state test now saves before RTE
+with the completed data in the handler's frame. A CPU archive written by
+the previous core after a traced RTE loaded successfully and took the
+pending trace after consuming the saved result.
+
+`moira_queue_test` reproduced the upstream tree from the 20 patches.
+The CPU regressions passed on AArch64 and x86-64 under Rosetta. Seven
+AArch64 boot etalons passed, and the LC II interpreter and threaded JIT
+matched through all 120,000 comparisons.
 
 <a id="2026-12-05-jit-s2a"></a>
 ## 2026-12-05 (second) — JIT stage S2a: the 68000's ROM fetch is a direct read in the Macintosh layer, 12.9 % on the Plus bench, nothing added to the core; `jit_lockstep_68000_test` admitted (83 of 106)

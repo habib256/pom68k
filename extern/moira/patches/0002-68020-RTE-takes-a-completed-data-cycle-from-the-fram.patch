@@ -1,7 +1,7 @@
-From 62185eedf0b2fc8a257270ea32c4d875b9500a1b Mon Sep 17 00:00:00 2001
+From 9f29e70d16aa45ae95cf4c655cddffe6b3aa9253 Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Mon, 30 Nov 2026 07:08:54 +0400
-Subject: [PATCH 02/21] 68020: RTE takes a completed data cycle from the frame
+Subject: [PATCH 02/20] 68020: RTE takes a completed data cycle from the frame
  too
 
 Since PR #56 (bd510e0), RTE takes a completed data cycle from the bus
@@ -27,15 +27,63 @@ follow from the 68020 path, which reruns the instruction from its start
 - A pending completion was cancelled when a 68030 frame was stacked. It
   is now cancelled on entry to execBusError(), for every model, so that a
   68020 fault before the completed access drops it as well.
+
+PR #60 resumes a completed 68030 instruction inside RTE. Keep the 68020
+restart on the next step, where its pending completion can be saved and
+restored. Keep pending exceptions behind that restart, including when a
+68030 snapshot made before PR #60 is loaded.
 ---
- Moira/Moira.h               | 2 +-
- Moira/MoiraDataflow.h       | 2 +-
- Moira/MoiraDataflow_cpp.h   | 4 ++--
- Moira/MoiraExceptions_cpp.h | 6 +++---
- Moira/MoiraExec_cpp.h       | 7 +++++--
- Moira/MoiraSerialize_cpp.h  | 2 +-
- Moira/MoiraTypes.h          | 8 ++++----
- 7 files changed, 17 insertions(+), 14 deletions(-)
+ Moira/Moira.cpp             | 10 ++++++++--
+ Moira/Moira.h               |  2 +-
+ Moira/MoiraDataflow.h       |  2 +-
+ Moira/MoiraDataflow_cpp.h   |  4 ++--
+ Moira/MoiraExceptions_cpp.h |  6 +++---
+ Moira/MoiraExec_cpp.h       |  9 ++++++---
+ Moira/MoiraSerialize_cpp.h  |  2 +-
+ Moira/MoiraTypes.h          |  8 ++++----
+ 8 files changed, 26 insertions(+), 17 deletions(-)
+
+diff --git a/Moira/Moira.cpp b/Moira/Moira.cpp
+index 50b8191..c690d17 100644
+--- a/Moira/Moira.cpp
++++ b/Moira/Moira.cpp
+@@ -251,6 +251,10 @@ Moira::execute()
+         // Slow path: Process flags one by one
+         //
+
++        // The 68020 restarts on the next step. A saved 68030 state may also
++        // contain a pending completion from before RTE resumed inline.
++        const bool resumes = dataCycle.completed && dataCycle.pc == reg.pc0;
++
+         if (flags & (HALTED | TRACE_EXC | TRACING)) {
+
+             // Only continue if the CPU is not halted
+@@ -260,7 +264,7 @@ Moira::execute()
+             }
+
+             // Process pending trace exception (if any)
+-            if (flags & TRACE_EXC) {
++            if ((flags & TRACE_EXC) && !resumes) {
+                 execException(M68kException::TRACE);
+                 goto done;
+             }
+@@ -272,7 +276,7 @@ Moira::execute()
+         }
+
+         // Process pending interrupt (if any)
+-        if (flags & CHECK_IRQ) {
++        if ((flags & CHECK_IRQ) && !resumes) {
+
+             try {
+                 if (checkForIrq()) goto done;
+@@ -317,6 +321,8 @@ Moira::execute()
+
+     done:
+
++        if (resumes && dataCycle.pc == reg.pc0) dataCycle.completed = false;
++
+         // The next instruction starts where the prefetch queue points to
+         advancePC0();
 
 diff --git a/Moira/Moira.h b/Moira/Moira.h
 index 5f736a9..c86dc28 100644
@@ -110,10 +158,19 @@ index 65d379a..87f27d9 100644
  
          // The 68020 follows UAE
 diff --git a/Moira/MoiraExec_cpp.h b/Moira/MoiraExec_cpp.h
-index 1452c26..bbb6cb9 100644
+index a84d242..5e2c4a3 100644
 --- a/Moira/MoiraExec_cpp.h
 +++ b/Moira/MoiraExec_cpp.h
-@@ -5126,7 +5126,7 @@ Moira::readRteFrame68020(u16 &newsr, u32 &newpc)
+@@ -4997,7 +4997,7 @@ Moira::execRte(u16 opcode)
+     // exceptions are processed only at instruction boundaries" (MC68030UM
+     // 12.7.1), and there is none in between: the instruction ends here.
+     if constexpr (C == Core::C68020) {
+-        if (dataCycle.completed) resumeInstruction();
++        if (dataCycle.completed && cpuModel >= CPUModel::M68EC030) resumeInstruction();
+     }
+ }
+
+@@ -5134,7 +5134,7 @@ Moira::readRteFrame68020(u16 &newsr, u32 &newpc)
              case 0b1011: size = 92; break;  // Long bus fault frame
          }
  
@@ -122,7 +179,7 @@ index 1452c26..bbb6cb9 100644
          // A bus fault frame without a pending data fault and without a faulted
          // pipe stage belongs to a data cycle that needs no rerun: "it assumes
          // that the data input buffer value on the stack is valid for a read or
-@@ -5134,7 +5134,7 @@ Moira::readRteFrame68020(u16 &newsr, u32 &newpc)
+@@ -5142,7 +5142,7 @@ Moira::readRteFrame68020(u16 &newsr, u32 &newpc)
          // that no data fault occurred)" (MC68030UM 8.2.1).
          bool busFault = (format == 0b1010 || format == 0b1011) && offset == 2 * 4;
  
@@ -131,7 +188,7 @@ index 1452c26..bbb6cb9 100644
  
              u16 ssw = (u16)read<C, AddrSpace::DATA, Word>(frameBase + 0x0A);
  
-@@ -5168,6 +5168,9 @@ Moira::readRteFrame68020(u16 &newsr, u32 &newpc)
+@@ -5176,6 +5176,9 @@ Moira::readRteFrame68020(u16 &newsr, u32 &newpc)
                  newpc = restart.pc;
                  newsr = restart.preSr;
                  rollback = true;

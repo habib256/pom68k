@@ -265,9 +265,8 @@ Moira::execute()
         // Slow path: Process flags one by one
         //
 
-        // Check if an RTE has resumed an instruction in the middle of its execution (68030).
-        // "Both trace and interrupt exceptions are processed only at instruction boundaries"
-        // (MC68030UM 12.7.1). They have to wait until the resumed instruction has ended.
+        // The 68020 restarts on the next step. A saved 68030 state may also
+        // contain a pending completion from before RTE resumed inline.
         const bool resumes = dataCycle.completed && dataCycle.pc == reg.pc0;
 
         if (flags & (HALTED | TRACE_EXC | TRACING)) {
@@ -345,7 +344,6 @@ Moira::execute()
 
     done:
 
-        // The resumed instruction has ended. A completion that it has not used is dropped.
         if (resumes && dataCycle.pc == reg.pc0) dataCycle.completed = false;
 
         // The next instruction starts where the prefetch queue points to
@@ -383,6 +381,31 @@ Moira::executeUntil(i64 cycle)
     const i64 start = clock;
     while (clock < cycle) { execute(); }
     return clock - start;
+}
+
+void
+Moira::resumeInstruction()
+{
+    // The instruction starts where the prefetch queue points to
+    advancePC0();
+
+    // RTE has loaded the trace bit the instruction has been interrupted with
+    if (flags & State::TRACING) flags |= State::TRACE_EXC;
+
+    // If logging is enabled, record the resumed instruction
+    if (flags & State::LOGGING) debugger.logInstruction();
+
+    const Registers snapshot = reg;
+    const bool restartable = flags & (State::SAVE_REGS | State::MMU);
+
+    try {
+        (this->*exec[queue.ird])(queue.ird);
+    } catch (const std::exception &exc) {
+        processException(exc, restartable ? &snapshot : nullptr);
+    }
+
+    // A completion that the instruction has not used is dropped
+    dataCycle.completed = false;
 }
 
 void

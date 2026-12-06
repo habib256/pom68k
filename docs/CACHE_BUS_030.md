@@ -238,8 +238,8 @@ point, as read before.
 
 ## 6. What POM68K and Moira model today
 
-The vendored core is `extern/moira/Moira` (Dirk's f6ff67f plus the patch
-queue). Its `dsack()` delegate (`extern/moira/Moira/MoiraInterface.h:144`)
+The vendored core is `extern/moira/Moira`. Its base revision is recorded in
+`extern/moira/patches/BASE`. Its `dsack()` delegate (`extern/moira/Moira/MoiraInterface.h:144`)
 defaults to `DSACK_16`. Every model on the `Core::C68020` path (68020,
 68030, 68040) consults it in four places:
 - data reads and writes: `readLongSplit` at `extern/moira/Moira/MoiraDataflow_cpp.h:694-718`, plus the word paths;

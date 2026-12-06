@@ -1,5 +1,5 @@
 // POM68K — instruction-boundary state on a flat bus, without a Macintosh.
-// Save while a 68882 result or a 68030 DF-cleared retry is pending, restore
+// Save while a 68882 result or a 68030 bus error return is pending, restore
 // into a fresh CPU, then compare execution with the uninterrupted CPU.
 #include "MoiraCompat.h"
 #include "../src/SaveState.h"
@@ -125,12 +125,13 @@ void clearedDf030() {
     check(direct.getPC0() == 0x3000 && (direct.word(sp + 6) >> 12) == 0xb,
           "68030: operand fault reaches format-$B handler");
     direct.lng(sp + 44, 0x123456ab);                  // software data input buffer
-    direct.execute(); direct.execute();              // clear DF, RTE arms retry
-    check(direct.getPC0() == 0x1000 && direct.holeReads == 1,
-          "68030: save between RTE and the retried instruction");
+    direct.execute();                                // clear DF, then save at RTE
+    check(direct.getPC0() == 0x3006 && !(direct.word(sp + 10) & 0x0100) &&
+          direct.holeReads == 1,
+          "68030: save before RTE with the handler's completion in the frame");
     Cpu loaded(moira::CPUModel::M68030);
     restore(direct, loaded);
-    direct.execute(); loaded.execute();
+    direct.execute(); loaded.execute();              // RTE finishes the operand read
     check(loaded.getPC0() == 0x1006 && (loaded.getD(0) & 0xff) == 0xab && !loaded.holeReads,
           "68030: restored retry consumes stacked data without another bus read");
     check(direct.mem == loaded.mem && save(direct) == save(loaded),

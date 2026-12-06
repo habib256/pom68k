@@ -60,10 +60,10 @@ ses gates enregistrés absents dans `cmake/pom68k_jit_gates.tsv`. Bascule et
 Tout le reste (jalons produit, vitesse hors CPU, NeoST, dépôt) est après les
 deux phases, hors du chemin principal.
 
-**Reprendre ici (état au 2026-12-04, sur le M4).**
-`main` = Moira de Dirk `f6ff67f` + 21 correctifs. Tous locaux sauf le 21
-(PR #60) ; son `master` est à `f6ff67f` depuis le 2026-12-04 (fusion de la
-PR #59, l'ancien correctif 17 ; les 18 à 22 sont devenus 17 à 21). Faits le
+**Reprendre ici (état au 2026-12-06, sur le M4).**
+La base de Moira est `b0c0c0f` avec 20 correctifs locaux. Dirk a fusionné
+la PR #60 le 2026-12-05. Elle remplace le correctif 21 et fait terminer
+par RTE l'instruction reprise sur le 68030. Faits le
 2026-12-03 (`CHANGELOG.md`, entrées de ce jour) : sauvegardes par son
 `Moira::serialize()` (format v43), CIIN par carte et carte MMU mesurée au
 Finder, /CDIS sur les cartes GLUE (correctif 17), délégué STERM/CBACK
@@ -89,26 +89,14 @@ son palier complet et se compare au précédent par `run_tier.py diff`
    check`, `tools/run_tier.py start -L 'm040|m030|etalon' -j3`, puis
    `tools/run_tier.py record` (`DEV.md` § 6) ; sous Rosetta,
    `--build-dir build-x64-proof` et `--no-build`.
-2. **PR #60 chez Dirk** (`68030-resumed-instruction-boundary`, `24c21be` :
-   interruptions et trace attendent la fin d'une instruction reprise par
-   RTE ; correctif 21 de la file). Le 2026-12-04 il a demandé une solution
-   plus propre, sans contrôle de plus dans `execute()`. Un prototype existe
-   (branche locale `pr60-v2` du clone `moira-pr`, `766961d` sur `f6ff67f` :
-   RTE exécute lui-même l'instruction reprise, `execute()` est celui de son
-   `master`). Ses tests passent (`ctest -LE dasm`, `Unit` en Release et en
-   Debug) après adaptation de cinq compteurs de pas dans trois de ses cas
-   (RTE et l'instruction reprise font un seul `execute()`). Reste : texte
-   exact à faire approuver par le propriétaire avant tout envoi. S'il est
-   retenu, le correctif 21 et `moira_rules_test`
-   `resumedInstructionBoundary030` suivent.
-3. La façade Musashi de Dirk (`MOIRA_VIRTUAL_API=false`) ne définit pas le
+2. La façade Musashi de Dirk (`MOIRA_VIRTUAL_API=false`) ne définit pas le
    délégué du correctif 5 : ses cibles `callbacksmoira` et `sim` ne lient
    plus avec la file. À régler si le correctif 5 part en PR.
-4. [F] Position de la lecture supplémentaire de `MOVEM.L <ea>,liste` sur
+3. [F] Position de la lecture supplémentaire de `MOVEM.L <ea>,liste` sur
    68000 : le cœur la fait à l'adresse de l'opérande avant les registres,
    SingleStepTests et MAME après le dernier ; le manuel ne fixe que le
    nombre. À trancher par une capture de bus sur 68000.
-5. **JIT : étape S2b** (§ Phase 2 ; S1 et S2a sont faites ; S0, l'inventaire de la couture, est
+4. **JIT : étape S2b** (§ Phase 2 ; S1 et S2a sont faites ; S0, l'inventaire de la couture, est
    fait : `extern/moira/POM68K_VENDOR.md` § The JIT seam on Dirk's core).
    S0 et S1 sont accordées par le propriétaire
    le 2026-12-04 avec ses réponses aux questions du plan
@@ -123,7 +111,7 @@ son palier complet et se compare au précédent par `run_tier.py diff`
    exact au début (repli sur l'instruction entière) ; Q8 sans objet.
    S2 est accordée le 2026-12-05 ; le correctif `readInstr` de S2b est
    montré au propriétaire avant d'entrer dans `extern/moira`.
-6. En parallèle, sans bloquer : le seul point encore ouvert de la note de
+5. En parallèle, sans bloquer : le seul point encore ouvert de la note de
    passation `scratchpad/2026-11-25/HANDOVER.md` est la limite FCL [F]
    (§ Phase 1 › Boucle amont, « Mesurer sur un vrai 68030 ») ; les autres
    sont faits (adresse de faute 68040 : correctif 11, PR #53 ; FMOVE vers la
@@ -205,8 +193,8 @@ défaut CPU, dans cet ordre :
   complété, RM) et #58 (`22ab31b`, cycles RMW vus comme écritures par la
   MMU) le 2026-11-30, #59 (`09e11c7`, les
   fetches d'instruction du 68030 ne sont pas des cycles RMW pour la MMU) le
-  2026-12-04. La file est rebasée sur `f6ff67f` et compte 21 correctifs,
-  tous locaux sauf le 21 (PR #60) ; l'état de chacun se suit dans
+  2026-12-04 et #60 (`4587567`, RTE termine la reprise sur le 68030) le
+  2026-12-05. La file sur `b0c0c0f` compte 20 correctifs locaux, suivis dans
   `extern/moira/patches/queue.tsv`.
 - [ ] **Trois branches à soumettre**, après accord du propriétaire sur le texte
   exact : `6888x-fmove-out-mid-instruction` (`557ae27`, correctif 13),
