@@ -34,8 +34,8 @@ branch is `tools/dirk_moira/`.
 
 | Class | Meaning | Rows |
 |---|---|---|
-| COVERED | his `master` has the equivalent | 55 |
-| UPSTREAM-GAP | general 68k behaviour his `master` lacks or does differently; candidates to report | 56 |
+| COVERED | his `master` has the equivalent | 56 |
+| UPSTREAM-GAP | general 68k behaviour his `master` lacks or does differently; candidates to report | 55 |
 | MAC-LAYER | POM68K-specific (Mac needs, JIT, save states, debugger, host speed): the layer on top | 18 |
 | OBSOLETE | cannot arise on his design, or records only | 27 |
 | UNSURE | needs a capture | 2 |
@@ -190,7 +190,7 @@ U = UNSURE. "Split" marks a row whose items fall in different classes.
 | 72 | G | split: a descriptor /BERR no longer escapes — the walk ends as on an invalid descriptor and the access takes an ATC fault on its logical address (Dirk's PR #50 merge, 35f46bf, 68040 and 68030); U is still written eagerly at every level |
 | 73 | C | 040 ATC keeps R/W/S and PA on failure |
 | 74 | G | 040 MOVEM restarts (repeats memory indirection) |
-| 75 | G | split: 040 ATC fully associative, not 16×4; JIT accounting is M |
+| 75 | C | split: 040 ATC of sixteen four-way sets with an access-counted replacement counter, upstream since his `6fe8598` (2026-12-07; it was fully associative with history bits); JIT accounting is M |
 | 76 | M | `MOIRA_ENABLE_JIT` |
 | 77 | G | plain 020 RTE ignores DF upstream (the 68030 honours it since PR #56); queue patches 2 and 3 (local) serve a cleared-DF read or write on the 68020, and the second word of a split long, from the frame |
 | 78 | C | per-instance FPU environment |

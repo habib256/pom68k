@@ -60,10 +60,14 @@ ses gates enregistrés absents dans `cmake/pom68k_jit_gates.tsv`. Bascule et
 Tout le reste (jalons produit, vitesse hors CPU, NeoST, dépôt) est après les
 deux phases, hors du chemin principal.
 
-**Reprendre ici (état au 2026-12-06, sur le M4).**
-La base de Moira est `b0c0c0f` avec 20 correctifs locaux. Dirk a fusionné
-la PR #60 le 2026-12-05. Elle remplace le correctif 21 et fait terminer
-par RTE l'instruction reprise sur le 68030. Faits le
+**Reprendre ici (état au 2026-12-08, sur l'hôte x86-64).**
+La base de Moira est `6fe8598` avec 20 correctifs locaux, appliqués sans
+changement (branche `moira/rebase-6fe85982`, palier machines à jouer avant
+la fusion). Ses ATC 68040 sont désormais 16 ensembles de 4 voies avec un
+compteur de remplacement par ATC (format de sauvegarde v44,
+`CHANGELOG.md` 2026-12-08). Dirk avait fusionné la PR #60 le 2026-12-05 :
+elle remplace l'ancien correctif 21 et fait terminer par RTE l'instruction
+reprise sur le 68030. Faits le
 2026-12-03 (`CHANGELOG.md`, entrées de ce jour) : sauvegardes par son
 `Moira::serialize()` (format v43), CIIN par carte et carte MMU mesurée au
 Finder, /CDIS sur les cartes GLUE (correctif 17), délégué STERM/CBACK
@@ -89,9 +93,11 @@ son palier complet et se compare au précédent par `run_tier.py diff`
    check`, `tools/run_tier.py start -L 'm040|m030|etalon' -j3`, puis
    `tools/run_tier.py record` (`DEV.md` § 6) ; sous Rosetta,
    `--build-dir build-x64-proof` et `--no-build`.
-2. La façade Musashi de Dirk (`MOIRA_VIRTUAL_API=false`) ne définit pas le
-   délégué du correctif 5 : ses cibles `callbacksmoira` et `sim` ne lient
-   plus avec la file. À régler si le correctif 5 part en PR.
+2. L'adaptateur Musashi de Dirk (`Adapters/Musashi` depuis son `7813c92`,
+   `MOIRA_VIRTUAL_API=false`) ne définit pas les délégués des correctifs 5
+   (`didReachWatchpoint` avec le type d'accès) et 18 (`sterm`) : ses cibles
+   `callbacksmoira` et `sim` ne lient pas avec la file (vérifié le
+   2026-12-08 sur `6fe8598`). À régler si l'un de ces correctifs part en PR.
 3. [F] Position de la lecture supplémentaire de `MOVEM.L <ea>,liste` sur
    68000 : le cœur la fait à l'adresse de l'opérande avant les registres,
    SingleStepTests et MAME après le dernier ; le manuel ne fixe que le
@@ -194,7 +200,7 @@ défaut CPU, dans cet ordre :
   MMU) le 2026-11-30, #59 (`09e11c7`, les
   fetches d'instruction du 68030 ne sont pas des cycles RMW pour la MMU) le
   2026-12-04 et #60 (`4587567`, RTE termine la reprise sur le 68030) le
-  2026-12-05. La file sur `b0c0c0f` compte 20 correctifs locaux, suivis dans
+  2026-12-05. La file sur `6fe8598` compte 20 correctifs locaux, suivis dans
   `extern/moira/patches/queue.tsv`.
 - [ ] **Trois branches à soumettre**, après accord du propriétaire sur le texte
   exact : `6888x-fmove-out-mid-instruction` (`557ae27`, correctif 13),

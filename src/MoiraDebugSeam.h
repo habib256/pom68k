@@ -75,7 +75,8 @@ public:
 
     // A side-effect-free logical→physical translation of a data address, as
     // Dirk's MMU would make it: MMU::peek() looks in the ATC first, then
-    // walks the tables without writing a history bit or raising a fault.
+    // walks the tables without touching the ATC's replacement state or
+    // raising a fault.
     // It reads descriptors with read16Dasm(), so a disassembly fetch in
     // progress is set aside: descriptor addresses are physical, and the
     // debugger's logical fetch would translate them again.
