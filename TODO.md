@@ -102,21 +102,25 @@ son palier complet et se compare au précédent par `run_tier.py diff`
    68000 : le cœur la fait à l'adresse de l'opérande avant les registres,
    SingleStepTests et MAME après le dernier ; le manuel ne fixe que le
    nombre. À trancher par une capture de bus sur 68000.
-4. **JIT : étape S2b** (§ Phase 2 ; S1 et S2a sont faites ; S0, l'inventaire de la couture, est
-   fait : `extern/moira/POM68K_VENDOR.md` § The JIT seam on Dirk's core).
-   S0 et S1 sont accordées par le propriétaire
-   le 2026-12-04 avec ses réponses aux questions du plan
-   `scratchpad/2026-11-25/JIT_PLAN.md` : Q1 le 68030 reste d'abord sur
-   l'interpréteur (JIT natif 030 décidé plus tard sur mesures) ; Q2 toutes
-   les accroches du cœur vivent dans notre file, rien n'est demandé à Dirk
-   pour le JIT ; Q3 le 68040 d'abord (la fenêtre 68000 passe à la couche
-   Mac) ; Q4 les sauvegardes restent indépendantes du moteur (format v43
-   inchangé, aucun état JIT sérialisé) ; Q5 AArch64 premier backend natif,
-   x86-64 second ; Q6 S1 est un échafaudage de justesse, `POM68K_JIT`
-   reste OFF par défaut ; Q7 pas de fenêtre de données ni de thunk d'accès
-   exact au début (repli sur l'instruction entière) ; Q8 sans objet.
-   S2 est accordée le 2026-12-05 ; le correctif `readInstr` de S2b est
-   montré au propriétaire avant d'entrer dans `extern/moira`.
+4. **JIT : étape S3** (§ Phase 2 ; S0, S1, S2a et S2b sont faites ; S0,
+   l'inventaire de la couture, est dans `extern/moira/POM68K_VENDOR.md`
+   § The JIT seam on Dirk's core). Décisions du propriétaire du
+   2026-12-04 sur les questions du plan `scratchpad/2026-11-25/JIT_PLAN.md` :
+   Q1 le 68030 reste d'abord sur l'interpréteur ; Q2 toutes les accroches
+   du cœur vivent dans notre file, rien n'est demandé à Dirk pour le JIT ;
+   Q3 le 68040 d'abord ; Q4 les sauvegardes restent indépendantes du
+   moteur (aucun état JIT sérialisé) ; Q5 AArch64 premier backend natif,
+   x86-64 second ; Q6 `POM68K_JIT` reste OFF par défaut ; Q7 pas de
+   fenêtre de données ni de thunk d'accès exact au début ; Q8 sans objet.
+   S2b (2026-12-09, branche `jit/s2b`, `CHANGELOG.md` 2026-12-09) : le
+   correctif 21 de la file, accordé le 2026-12-08, sert les mots
+   d'instruction du 68040 depuis la mémoire hôte ; −44 % sur `jit_bench`
+   (Quadra 605) sous l'interpréteur comme sous `threaded`. **À faire
+   d'abord** : le palier complet `m040|m030|etalon` de l'arbre `jit/s2b`
+   (et sous `POM68K_CPU_ENGINE=jit` dans un build `-DPOM68K_JIT=ON`),
+   comparé par `run_tier.py diff` au palier de `moira/rebase-6fe85982`,
+   avant la fusion. Ensuite : S2c (profiler le 68030 d'abord) ou S3
+   (`threaded` admis, blocs sur la fenêtre du cœur, sonde ATC seule).
 5. En parallèle, sans bloquer : le seul point encore ouvert de la note de
    passation `scratchpad/2026-11-25/HANDOVER.md` est la limite FCL [F]
    (§ Phase 1 › Boucle amont, « Mesurer sur un vrai 68030 ») ; les autres
@@ -919,9 +923,26 @@ depuis l'image ROM (−12,9 % sur `jit_bench_plus`, plancher 1,1 %).
 `jit_lockstep_68000_test` est admis (83/106) ; l'accroche inerte
 `pomJitSetBusStall` est supprimée. Non fait : la même lecture directe sur
 le Portable et le PB100 (`PortableMemory`), à mesurer d'abord.
-Suite : S2b (68040), fenêtre dans `readInstr` et époque MMU, par un
-correctif de la file ; le correctif est montré au propriétaire avant
-d'entrer dans `extern/moira`.
+**Étape S2b (2026-12-09), 68040.** Le correctif 21 de la file (accordé
+par le propriétaire le 2026-12-08) rend au cœur une fenêtre de fetch :
+après un fetch passé par `translate()` et `read16()`, les mots suivants
+de la même page logique viennent de la mémoire que la carte déclare
+(`fetchSpan()` → `codeSpan()`), tant que l'époque MMU (`MMU040::epoch`)
+et le bit S tiennent ; chaque mot garde son `SYNC(2)`, l'échantillonnage
+IPL, la pénalité de port étroit et le pas du compteur de remplacement de
+l'ATC. Option `MOIRA_FETCH_WINDOW` (fausse chez Dirk, vraie dans
+POM68K) ; armée par `Moira040Cpu` sous les deux moteurs,
+`POM68K_JIT_FETCH=0` la coupe ; chaque `jitMapChanged()` des quatre
+cartes 68040 la ferme. Preuve : `fetch_window040_test` (sans asset, avec
+et sans fenêtre instruction par instruction, 14 cas, 13 mutations
+attrapées), et `jit_lockstep_test`, `jit_lockstep_board_test` et les
+fuzz 68040 dont la référence tourne désormais sans la fenêtre. Mesure :
+`jit_bench` (Quadra 605, 3000 trames, ABBA ×5) −44,3 % sous
+l'interpréteur, −45,8 % sous `threaded`, empreinte égale. Aucun gate JIT
+nouveau n'est admis (tous l'étaient en S1). Non fait : la sonde ATC seule
+de `pomJitProbeCode` (utile quand le moteur fetchera lui-même, S3/S4) ;
+les gates `sst68040*`/`cpu_vectors040*` tournent sur un CPU nu, sans la
+fenêtre. Suite : le palier complet sur `jit/s2b`, puis S2c ou S3.
 
 Le plan par étapes (S0-S8 ; décisions Q1-Q8 du propriétaire le
 2026-12-04, § Reprendre ici, point 5) est dans

@@ -239,12 +239,12 @@ point, as read before.
 ## 6. What POM68K and Moira model today
 
 The vendored core is `extern/moira/Moira`. Its base revision is recorded in
-`extern/moira/patches/BASE`. Its `dsack()` delegate (`extern/moira/Moira/MoiraInterface.h:144`)
+`extern/moira/patches/BASE`. Its `dsack()` delegate (`extern/moira/Moira/MoiraInterface.h:166`)
 defaults to `DSACK_16`. Every model on the `Core::C68020` path (68020,
 68030, 68040) consults it in four places:
 - data reads and writes: `readLongSplit` at `extern/moira/Moira/MoiraDataflow_cpp.h:694-718`, plus the word paths;
 - the 020/030 cache fills (`burstFill()` reads through `read32`);
-- the code-fetch charge, `portSize` at `extern/moira/Moira/MoiraDataflow_cpp.h:987-1000`: +2 for a fill, +4 more on a narrow port;
+- the code-fetch charge, `portSize` at `extern/moira/Moira/MoiraDataflow_cpp.h:1005-1018`: +2 for a fill, +4 more on a narrow port;
 - the 68030 burst decision, `burstAcknowledged()` at `extern/moira/Moira/Cache/Cache.cpp:89-94`.
 
 Queue patch 18 (2026-12-03) adds the `sterm()` delegate
@@ -258,7 +258,7 @@ before the patch. It is asked on a 68030 miss from a 32-bit port only.
 
 `burstFill()` (`extern/moira/Moira/Cache/Cache.cpp:96-113`) charges no
 cycle for the three extra long words ([F], § 8). `ciin()`
-(`extern/moira/Moira/MoiraInterface.h:160`) is asked on a 68030 miss
+(`extern/moira/Moira/MoiraInterface.h:182`) is asked on a 68030 miss
 (`externallyInhibited`, `extern/moira/Moira/Cache/Cache.cpp:84-87`).
 
 Moira's /CDIS input is queue patch 17: `ICache::refresh()` and
@@ -266,7 +266,7 @@ Moira's /CDIS input is queue patch 17: `ICache::refresh()` and
 `:215-219`) compute `active` from `emulated`, the CACR and `!cdis`, and
 `Moira::setCDIS()` calls both on a change. The data paths test it before
 `readDataCache` (`extern/moira/Moira/MoiraDataflow_cpp.h:828`) and
-`writeDataCache` (`extern/moira/Moira/MoiraDataflow_cpp.h:1077`).
+`writeDataCache` (`extern/moira/Moira/MoiraDataflow_cpp.h:1095`).
 
 The MMU's CI bit reaches the caches through `Moira::translate()`. Queue
 patches 19 and 20 (2026-12-03) make the 68030's transparent translation
@@ -290,7 +290,7 @@ machine had before, the same at every address:
 | `MacIIMemory` | 32-bit, `STERM \| CBACK` | II, II FDHD, IIx, IIcx, SE/30 | `Cpu020`'s fixed `DSACK_32`, Moira's default termination |
 | `V8Memory` | 16-bit | LC, LC II, Classic II, Color Classic, Mac TV | `Cpu030`'s fixed `DSACK_16` |
 | `RbvMemory`, `IIfxMemory`, `SonoraMemory`, `VaspMemory`, `Pb030Memory`, `MscMemory` | 16-bit | IIci, IIsi, IIfx, Sonora, VASP, PowerBooks, Duos | Moira's default `DSACK_16` |
-| (`Moira040Cpu`) | `DSACK_16` | 68040 boards (the 040 has no DSACK sizing; a calibration choice) | unchanged, `src/Moira040Cpu.h:215` |
+| (`Moira040Cpu`) | `DSACK_16` | 68040 boards (the 040 has no DSACK sizing; a calibration choice) | unchanged, `src/Moira040Cpu.h:220` |
 
 Every override compiles to a constant return, as the wrappers' fixed
 `dsack()` did. `tests/bus_port_board.tsv` holds one row per board and
@@ -302,7 +302,7 @@ comments). `grep -rn bus-port-pending src/` lists the classes to switch.
 
 `ciin()` is each board's (`*Memory::ciin()`, relayed by `MoiraCpu::ciin`,
 § 2): negated everywhere. `read32` is always two `read16` calls
-(`src/MoiraCompat.h:341-347`). The cache `refresh()` is
+(`src/MoiraCompat.h:355-361`). The cache `refresh()` is
 called after a state load, by Dirk's `serialize()`
 (`extern/moira/Moira/MoiraSerialize_cpp.h:90-91`). The GLUE VIA2
 port B reads PB0 high as an input (`setInB`, `src/MacIIMemory.cpp:168`);

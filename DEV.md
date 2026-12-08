@@ -238,7 +238,16 @@ JIT translations directly, via `jitMapChanged()` ([§4](#4-jit--the-second-execu
 - `DemoRom.h` mimics the real boot for gate purposes: DDRA=`$7F`, then
   ORA=`$40` (overlay off + main screen buffer).
 - JIT seam inside the vendored core: `extern/moira/POM68K_VENDOR.md`
-  § *JIT seam*.
+  § *The JIT seam on Dirk's core*.
+- **68040 fetch window** (queue patch 21, `MOIRA_FETCH_WINDOW=true` in
+  `POM68K_MOIRA_DEFS`): `Moira040Cpu` arms it for both engines
+  (`POM68K_JIT_FETCH=0` leaves it off); `MoiraCpu::fetchSpan` hands the
+  core the board's `codeSpan()`, and each 68040 map's `jitMapChanged()`
+  closes it when the bytes behind a physical page change (boot overlay
+  flip, ROM reload, RAM resize). A windowed fetch is the bus fetch minus
+  the MMU lookup and `read16()`: same clock, same ATC replacement counter.
+  Gates: `fetch_window040_test`, and the locksteps whose reference runs
+  without it (`jit_lockstep_test`, `jit_lockstep_board_test`).
 - Debugger seam: `MoiraDebugSeam.h`, the common base under `MoiraSnapshot`,
   turns Moira's breakpoint/soft-stop delegates into a host hook and lets a
   disassembly read through a caller's fetch. No vendored change; the

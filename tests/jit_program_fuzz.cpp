@@ -153,6 +153,20 @@ public:
     void (*onCacr)(FuzzCpu&) = nullptr;
 private:
     void didChangeCACR(moira::u32) override { if (onCacr) onCacr(*this); }
+    // Queue patch 21's delegate: the translated side reads its 68040
+    // instruction words from `mem` (the reference keeps the window off, so
+    // every 68040 slice also compares a windowed fetch with a bus fetch).
+    // The device page and the mirrors above 16 MB stay on the bus.
+public:
+    mutable uint64_t fetchSpans = 0;
+private:
+    const moira::u8* fetchSpan(moira::u32 phys, moira::u32& len) const override {
+        len = 0;
+        if (phys >= (1u << 24) || inPort(phys)) return nullptr;
+        len = (gDevPort && phys < kPort) ? kPort - phys : (1u << 24) - phys;
+        ++fetchSpans;
+        return mem.data() + phys;
+    }
     void willInterrupt(moira::u8 level) override {
         interrupts++;
         if (logTag) std::printf("    %s irq level %u pc=%08X clock=%lld sr=%04X sp=%08X vbr=%08X\n",
@@ -1127,7 +1141,10 @@ bool same(FuzzCpu& a, FuzzCpu& b, std::string& why) {
     // with their lines and the fetch latch, the ATCs with their history
     // bits, the cycle budget, the restart record. Named fields come first
     // so that a divergence there keeps its name.
-    if (a.checksum() != b.checksum()) return diff("core checksum", a.checksum(), b.checksum());
+    // pomChecksumKeepingWindow: the translated side's 68040 fetch window
+    // (queue patch 21) outlives the digest, as it would outlive no digest.
+    const auto ca = a.pomChecksumKeepingWindow(), cb = b.pomChecksumKeepingWindow();
+    if (ca != cb) return diff("core checksum", ca, cb);
     return true;
 }
 
@@ -1252,6 +1269,7 @@ int main(int argc, char** argv) {
         return e;
     };
     auto engine = makeEngine(*nat);
+    nat->setFetchWindow(config.fetchWindow);
     if (!std::getenv("FUZZ_CACR_FLUSH") || std::strcmp(std::getenv("FUZZ_CACR_FLUSH"), "0") != 0)
         nat->onCacr = [](FuzzCpu&) { if (gEngine) gEngine->flushAll(); };
     if (std::getenv("FUZZ_LOG_SLICES")) { ref->logTag = "interp"; nat->logTag = "jit   "; }
@@ -1355,6 +1373,8 @@ int main(int argc, char** argv) {
                 fresh->logTag = nat->logTag;
                 fresh->onCacr = nat->onCacr;
                 retired.add(*engine);
+                fresh->setFetchWindow(config.fetchWindow);
+                fresh->fetchSpans = nat->fetchSpans;
                 auto freshEngine = makeEngine(*fresh);
                 engine = std::move(freshEngine);   // the old engine still sees the old core
                 nat = std::move(fresh);
@@ -1572,6 +1592,16 @@ int main(int argc, char** argv) {
                 failures ? "FAIL" : "OK", (unsigned long long)failures,
                 (unsigned long long)st.blocksCompiled, (unsigned long long)st.blocksRun,
                 (unsigned long long)st.instrs, native, (unsigned long long)st.slowInstrs);
+    // The 68040 fetch window must have opened on the translated side and
+    // never on the reference (queue patch 21).
+    if (family == jit::kGuest68040) {
+        std::printf("[jit_program_fuzz] 68040 fetch spans: reference %llu, translated side %llu\n",
+                    (unsigned long long)ref->fetchSpans, (unsigned long long)nat->fetchSpans);
+        if (ref->fetchSpans != 0 || config.fetchWindow != (nat->fetchSpans > 0)) {
+            std::printf("[jit_program_fuzz] FAIL: the fetch window did not run as configured\n");
+            return 1;
+        }
+    }
     // POM68K_JIT_REQUIRE_NATIVE (the jit-fast contract, as in
     // SstJitLockstep.h): on a native host a run that compiled nothing
     // proves only the interpreter against itself.

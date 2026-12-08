@@ -26,6 +26,21 @@
 > (`CHANGELOG.md` 2026-12-05 (second) for the measurement). Gates:
 > `cpu_smoke` (every word address on every compact model, against the
 > decoder) and `jit_lockstep_68000_test` (clock at every boundary).
+>
+> **Stage S2b (2026-12-09), the 68040.** The fetch window is back in the
+> core as queue patch 21 (`Moira::setFetchWindow`, the `fetchSpan()`
+> delegate, `MMU040::epoch`): after a fetch has passed `translate()` and
+> `read16()`, the following words of the same logical page come from the
+> host span the board's `codeSpan()` declares, while the MMU epoch and the
+> supervisor bit hold; each windowed word keeps its `SYNC(2)`, its IPL
+> sampling, its narrow-port penalty and the ATC replacement counter step
+> `translate()` would have taken. `Moira040Cpu` arms it under both engines
+> (`threaded` runs `execute()`), so it ships in every build and
+> `POM68K_JIT_FETCH=0` turns it off. The engine's code window stays a view
+> and now also checks the epoch. Gates: `fetch_window040_test` (window
+> against no window, instruction by instruction, asset-free), and the
+> locksteps and the 68040 fuzz sets, whose reference now runs without the
+> window (`CHANGELOG.md` 2026-12-09).
 
 A **second execution engine**, living beside the Moira interpreter and never
 in front of it. It is the default on the fully proved 68040 family **and,
@@ -1440,7 +1455,7 @@ do not affect an injected session.
 | `POM68K_PERF_HOST_PROFILE` | host architecture | stable performance-policy identity written to metrics; use a named measured host such as `reference_x86_64` or `apple_m4` for wall-clock baselines, never one architecture-wide threshold |
 | `POM68K_JIT_METRICS_FILE` | unset | write the flat `pom68k.jit.metrics.v1` JSON artifact used by CI and fixed-cycle benches |
 | `POM68K_JIT_UNSAFE_BACKEND` | `0` | force an explicitly named backend onto a guest family it does not declare (`JitBackend.cpp`) — for developing that family's support, never for use |
-| `POM68K_JIT_FETCH` | `1` | the instruction-fetch code window (J1a) — armed by the engine while it runs, and since 2026-11-07 by the interpreter itself while the engine is off (`Moira::pomSetInterpWindow`); `0` leaves both bare |
+| `POM68K_JIT_FETCH` | `1` | the instruction-fetch window. On `main` since stage S2b (2026-12-09) it is the core's own 68040 window (queue patch 21, `Moira::setFetchWindow`), armed by `Moira040Cpu` under both engines; `0` leaves the 68040 fetching through the MMU and `read16()` (the fork armed its J1a window from the engine, and from the interpreter via `pomSetInterpWindow`) |
 | `POM68K_JIT_BLOCKS` | *backend* | block discovery and replay (J1b). The default is the ACTIVE BACKEND's answer, not a constant (`blockCacheEnabled(dflt)`): OFF for `threaded`, which measured slower with blocks than with the window alone, ON for a code generator, which has nothing to run without them |
 | `POM68K_JIT_BLOCK_MAX` | `64` | straight-line instruction ceiling per block, itself capped by `caps().maxBlockInstrs` |
 | `POM68K_JIT_HOT` | native `1`, threaded `512` | visits before a recorded block is translated |

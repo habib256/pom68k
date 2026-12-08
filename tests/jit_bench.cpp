@@ -13,6 +13,9 @@
 //   POM68K_CPU_ENGINE    interp | jit (unset = 68040 default, currently jit)
 //   POM68K_BENCH_COMPARE / POM68K_BENCH_NULL — the one-process interleaved
 //                        A/B and the host-floor calibration (MEASURING.md)
+//   POM68K_BENCH_FETCH_WINDOW=1 — the two arms become the 68040 fetch window
+//                        off (A) and on (B), queue patch 21, both on the
+//                        engine POM68K_CPU_ENGINE names (interp if unset)
 //   POM68K_BENCH_PPM     dump the final screen here (diagnosing a boot)
 //
 // The timed loop, the fingerprint and the report live in `BenchHarness.h`,
@@ -120,24 +123,33 @@ int main() {
         // (docs/MEASURING.md; the hit-rate sweep is CHANGELOG 2026-09-17).
         const char* slotsEnv = std::getenv("POM68K_BENCH_DISPATCH_SLOTS");
         const int slotsB = slotsEnv ? std::atoi(slotsEnv) : 0;
+        // POM68K_BENCH_FETCH_WINDOW=1: arm 0 without the fetch window, arm 1
+        // with it, the same engine on both (stage S2b's admission ABBA).
+        const char* winEnv = std::getenv("POM68K_BENCH_FETCH_WINDOW");
+        const bool windowArms = winEnv && *winEnv == '1';
+        const int windowEngine =
+            jitConfig.engineExplicit && jitConfig.engine == jit::EngineKind::Jit ? 1 : 0;
         char armBName[32] = "jit";
         if (slotsB > 0) std::snprintf(armBName, sizeof armBName, "%d-slot", slotsB);
+        if (windowArms) std::snprintf(armBName, sizeof armBName, "window");
         std::printf("q605 %s, %d repeats x 2 arms ABBA, %d frames per run, "
                     "built %s\n",
                     bench::nullExperiment() ? "NULL experiment (A vs A)"
                                             : "interleaved A/B",
                     bench::compareRepeats(), cmpFrames, bench::buildStamp());
-        return bench::compare("q605", slotsB > 0 ? "default" : "interp",
+        return bench::compare("q605", windowArms ? "nowindow" : slotsB > 0 ? "default" : "interp",
                               armBName, [&](int arm) {
             Q605Memory m(q605Core(), 32u << 20);
             m.loadRom(rom);
             m.attachScsi(diskPath);
             jit::ResolvedConfig armConfig = jitConfig;
             if (slotsB > 0 && arm == 1) armConfig.dispatchCacheSlots = slotsB;
+            if (windowArms) armConfig.fetchWindow = arm == 1;
             Cpu040 c(m, armConfig, q605Core().cpu,
                      q605Core().diagnostics);
             m.setCpu(&c);
-            c.setEngine(slotsB > 0 ? 1 : arm);         // size arms: both jit
+            c.setEngine(windowArms ? windowEngine
+                        : slotsB > 0 ? 1 : arm);        // size arms: both jit
             c.hardReset();
             while (m.cpuHeld()) m.tick(1000);
             const bench::Result r = bench::run(c, cmpFrames, kCmpFrameCycles);

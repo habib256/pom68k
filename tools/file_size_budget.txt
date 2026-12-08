@@ -22,7 +22,7 @@ cmake/Pom68kInterpGates.cmake             68
 cmake/Pom68kJitFuzzGates.cmake           280
 cmake/Pom68kJitGates.cmake               698
 cmake/Pom68kLlapGates.cmake              13
-cmake/Pom68kMachineGates.cmake           1087
+cmake/Pom68kMachineGates.cmake           1094
 cmake/Pom68kMoofGates.cmake              33
 cmake/Pom68kOracleGates.cmake            28
 cmake/Pom68kProductRegistry.cmake        23
@@ -31,7 +31,7 @@ cmake/Pom68kProfileGates.cmake           31
 cmake/Pom68kProtectedFloppyGates.cmake     9
 cmake/Pom68kSerialGates.cmake            9
 cmake/Pom68kStorageGates.cmake           28
-CMakeLists.txt                           670
+CMakeLists.txt                           674
 src/AfpServer.cpp                        1128
 src/GuiHostServices.cpp                  222
 src/GuiMachineRuntime.cpp                49

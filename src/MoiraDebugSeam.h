@@ -110,11 +110,13 @@ public:
     }
     // The address map moved under the CPU (a debugger MMU edit): empty
     // both ATCs, move the JIT's map generation (its DTLB with it) and drop
-    // the fetch window.
+    // both fetch windows: the engine's view and the core's (queue patch 21;
+    // the ATC flush moves its epoch, a register edit may not).
     void debugMapChanged() {
         pomFlushAtcs();
         pomJitMapMoved();
         pomJitDisarm();
+        closeFetchWindow();
     }
     // An SR edit is not an SR-writing instruction. Dirk's setSR() arms no
     // deferred trace or IRQ delay, so the edit is a plain setSR().

@@ -635,6 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-09 — JIT stage S2b: queue patch 21 serves the 68040's instruction words from host memory, 44 % off the Quadra 605 bench on both engines, window and no window identical instruction by instruction](#2026-12-09-jit-s2b)
 - [2026-12-08 — Moira rebased on 6fe8598 with 20 unchanged patches; the 68040 ATCs become four-way sets and the save-state format is v44](#2026-12-08-moira-6fe8598)
 - [2026-12-06 — Moira rebased on b0c0c0f with 20 patches after the merge of PR #60](#2026-12-06-moira-pr60)
 - [2026-12-05 (second) — JIT stage S2a: the 68000's ROM fetch is a direct read in the Macintosh layer, 12.9 % on the Plus bench, nothing added to the core; `jit_lockstep_68000_test` admitted (83 of 106)](#2026-12-05-jit-s2a)
@@ -1500,6 +1501,112 @@ Newest first.
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
 
 ---
+
+<a id="2026-12-09-jit-s2b"></a>
+## 2026-12-09 — JIT stage S2b: queue patch 21 serves the 68040's instruction words from host memory, 44 % off the Quadra 605 bench on both engines, window and no window identical instruction by instruction
+
+**What S2b is.** Queue patch 21 (`0021-68040-serve-instruction-fetches-from-host-memory.patch`,
+text approved by the owner on 2026-12-08) gives the 68LC040/68040 a fetch
+window inside Dirk's `readInstr`. After a fetch has passed `translate()`
+and `read16()`, the CPU asks the new delegate `fetchSpan()` for host
+memory behind the physical page; the following words of the same logical
+page are read from it while `MMU040::epoch` (new: TC, ITT0/ITT1, every
+instruction-ATC insert, the ATC flushes, reset) and the supervisor bit are
+those of the opening fetch. A windowed word keeps the function code,
+`SYNC(2)`, the watchpoint test, the IPL sampling and the narrow-port
+penalty, and advances the instruction ATC's replacement counter as
+`translate()` would (MC68040UM 3.3: "incremented for each ATC access"; none
+for a TT match or translation off). URP/SRP do not move the epoch: a new
+root leaves the ATC entries valid until a flush (MC68040UM 3.1.1). The
+window is not state: `serialize()`, `clearState()` and `setModel()` close
+it, nothing is serialized (format stays v44). The option
+`MOIRA_FETCH_WINDOW` is false in Dirk's tree; POM68K turns it on
+(`POM68K_MOIRA_DEFS`).
+
+Against the draft of 2026-12-08: the queue file keeps `Moira/` only (the
+checker's rule), so the Musashi-adapter hunk and the doctest
+`MMU040 fetch window` stay out of it. On a scratch clone of 6fe8598 + 21
+patches with them, Dirk's `unit` runs 193 cases, 192 pass; the one failure
+(`FMOVE to memory raises a post-instruction exception on the 68040`) fails
+identically on 6fe8598 + 20 patches. Two manual citations were added to the
+comments (3.3 at the counter step, 3.1.1 at the epoch); code unchanged.
+
+**Arming (`src/`).** `MoiraCpu::fetchSpan` hands the core the board's
+`codeSpan()` (plain RAM and ROM only, nothing under the boot overlay) and
+counts the spans served (`pomFetchSpans`). `Moira040Cpu` calls
+`setFetchWindow(jitConfig.fetchWindow)`, so the window runs under the
+interpreter and under `threaded` in every build; `POM68K_JIT_FETCH=0`
+turns it off. The four 68040 maps close it in `jitMapChanged()` (overlay
+flip, ROM load, RAM resize), the debugger in `debugMapChanged()`. The
+engine's code view (`pomJitWindow`) also checks the epoch.
+`MoiraCompat::pomChecksumKeepingWindow()` digests the core and puts the
+window back, so a lockstep that digests every checkpoint still compares
+windows that outlive one.
+
+**Proof.**
+
+- `fetch_window040_test` (new, asset-free, `m040`): the same program on two
+  CPUs, window on and off, compared after every instruction (PC, SR, clock,
+  registers, both ATC counters, all 128 ATC entries, the serialized core)
+  and RAM every 64 instructions. Thirteen cases on a test board whose loop
+  straddles two pages in non-adjacent frames with a crossing extension
+  word, and different code in every frame a stale window could reach: 4K
+  and 8K pages, translation off, ITT0, the window's own ATC entry evicted
+  from inside its page and by calls to its set, PFLUSH (An)/PFLUSHN/PFLUSHA,
+  MOVEC to ITT0/SRP/URP/TC, SRP/URP without a flush, user mode and back,
+  fetch access faults (invalid page, host bus error), self-modifying code,
+  a host overlay, a snapshot of another CPU restored mid-window. A
+  fourteenth case runs `Q605Memory`/`Cpu040` with a synthetic ROM and
+  raises the boot overlay under an open RAM window. Thirteen mutations are
+  caught (no counter step, a counter step for TT/off, no penalty, each of
+  the six epoch bumps or the epoch test, no supervisor test, no close in
+  `serialize()`, no close on the host overlay, no close in
+  `Q605Memory::jitMapChanged`). Two survived the first version of the test
+  (the insert epoch and the `serialize()` close); the eviction-in-page case
+  and the in-page snapshot restore were added for them.
+- The reference of `jit_lockstep_test`, `jit_lockstep_board_test` and the
+  `jit_program_fuzz` 68040 sets now runs WITHOUT the window
+  (`POM68K_JIT_LOCKSTEP_REF_WINDOW=1` restores the old pairing in the
+  locksteps), so these gates prove the window as well as the engine and
+  fail if the window did not open. The three 68040 board gates end with
+  100 000 one-instruction checkpoints (`POM68K_JIT_LOCKSTEP_FINE_AT`).
+- x86-64, `build` (RelWithDebInfo, LTO, JIT off): `asset-none` 159/161,
+  the two reds (`docs_test`, `config_test`) green once `STATUS.md`,
+  `config_knobs.tsv`, the vendor patch count and six `docs/CACHE_BUS_030.md`
+  line citations were updated (re-run alone); `q605`, `centris650`, `q630`, `q700` boot etalons
+  and their `interp_` twins, `savestate_040_test`, `sst68040` (on its floor)
+  passed. `build-jit` (`-DPOM68K_JIT=ON`, `threaded`): `asset-none` 193/195,
+  the two reds being `docs_test` (by construction in a JIT tree) and
+  `gui_smoke_test` (the demo 68000 refuses the engine switch, "no execution
+  engine for the 68000"; not touched here, not checked on the previous
+  tree); the 68040 fuzz sets and `cpu_vectors040_jit_test` passed;
+  `jit_sst68040*` (six, all vectors agree), `jit_lockstep_test` and
+  `_blocks_test` (5 000 000 steps), `jit_lockstep_board_{q630,q700,
+  centris650}_test`, `_q630_jitter_test`, `_q630_threaded_test`, the four
+  `jit_*_boot_etalon`s and their `interp_` twins, `savestate_040_test`,
+  `moira_state_test` and `q605_boot_etalon` passed, every asset-required
+  one executed. `sst68040*` and `cpu_vectors040*` run a bare CPU without
+  the window: they hold the core, not the window.
+- Not run: the machine tier (`m040|m030|etalon`), left to the owner.
+
+**Measure.** `jit_bench` (Quadra 605, Mac OS 8.1 boot, 3000 frames, 5
+repeats ABBA, `POM68K_BENCH_FETCH_WINDOW=1`, `taskset -c 15`, x86-64, the
+owner's tier running on other cores):
+
+| engine | window off | window on | delta | floor | load (1 min) |
+|---|---|---|---|---|---|
+| interpreter | 19.79 s | 11.02 s | **−44.3 %** | 1.8 % (null −0.0 %) | 2.01 → 2.00 |
+| `threaded` (`build-jit`) | 22.74 s | 12.33 s | **−45.8 %** | 3.9 % | 3.16 → 2.05 |
+| interpreter, earlier run | 24.48 s | 13.48 s | −44.9 % | 1.0 % | 6.46, HOST BUSY |
+
+Fingerprint `ab22180f604bf087` in every arm. Callgrind over the first 150
+frames (ROM POST only): 13.84 G against 11.61 G host instructions (−16.1 %),
+same fingerprint. The 2026-12-08 core-only study predicted the fetch share
+at −29 to −50 %; the machine confirms the upper half.
+
+**Not done.** The ATC-only `pomJitProbeCode` (needed when engine code
+fetches by itself again, S3/S4). No new JIT gate admitted: every gate of
+the stage was admitted at S1. The machine tier on this tree.
 
 <a id="2026-12-08-moira-6fe8598"></a>
 ## 2026-12-08 — Moira rebased on 6fe8598 with 20 unchanged patches; the 68040 ATCs become four-way sets and the save-state format is v44
