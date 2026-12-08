@@ -64,7 +64,8 @@ std::vector<uint8_t> readFile(const std::string& path) {
 
 struct State {
     // The whole core as his serialize() passes it (Moira::checksum): caches,
-    // ATCs with their history bits, prefetch queue, cycle budget, restart
+    // ATCs with their replacement state (68030 history bits, 68040
+    // counters since his 6fe8598), prefetch queue, cycle budget, restart
     // record, FPU. The named fields below keep a divergence its name.
     uint64_t core;
     uint32_t d[8], a[8], pc, usp, isp, msp, vbr, cacr, tc040;

@@ -351,7 +351,12 @@ inline constexpr char     kMagic[8]  = {'P','O','M','6','8','K','S','S'};
 // right after `ipl` (queue patch 18, "68020/68030: the CDIS input disables
 // the caches"); on the GLUE boards it follows VIA2 PB0 (MacIIMemory). A v42
 // reader would read it as nmiTaken.
-inline constexpr u32      kVersion   = 43;
+// v44 (2026-12-08): Dirk's 6fe8598 reorganises the 68040 ATCs (four-way
+// set-associative, MC68040UM 3.3): MMU040::serialize() drops the history
+// bit of each of the 128 entries and adds the two replacement counters
+// after MMUSR. Both MMUs travel on every model, so a v43 reader would
+// shift every field after the 68040's MMUSR.
+inline constexpr u32      kVersion   = 44;
 
 struct Header {
     u32 version     = kVersion;

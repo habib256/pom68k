@@ -635,6 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-08 — Moira rebased on 6fe8598 with 20 unchanged patches; the 68040 ATCs become four-way sets and the save-state format is v44](#2026-12-08-moira-6fe8598)
 - [2026-12-06 — Moira rebased on b0c0c0f with 20 patches after the merge of PR #60](#2026-12-06-moira-pr60)
 - [2026-12-05 (second) — JIT stage S2a: the 68000's ROM fetch is a direct read in the Macintosh layer, 12.9 % on the Plus bench, nothing added to the core; `jit_lockstep_68000_test` admitted (83 of 106)](#2026-12-05-jit-s2a)
 - [2026-12-05 — JIT stage S1: the engine and `threaded` run above Dirk's core with nothing added to it; 82 of 106 JIT gates admitted; machine tier green under `POM68K_CPU_ENGINE=jit`](#2026-12-05-jit-s1)
@@ -1499,6 +1500,71 @@ Newest first.
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
 
 ---
+
+<a id="2026-12-08-moira-6fe8598"></a>
+## 2026-12-08 — Moira rebased on 6fe8598 with 20 unchanged patches; the 68040 ATCs become four-way sets and the save-state format is v44
+
+Dirk's `master` moved from `b0c0c0f` to `6fe8598` with five commits:
+`7813c92` (*Restructuring*), `0fbd58f` (*cleanup*), `9518a44` (*Fixed CHK
+instruction timing*), the merge `248ff6e` and `6fe8598` (*Improved 68040
+MMU performance*). The 20 patches apply to it without a conflict or a
+changed hunk, so no patch file is rewritten and none leaves the queue.
+`moira_queue_test` proves `Moira/` is the new base plus the queue.
+
+- `7813c92` and `0fbd58f` do not touch `Moira/`. The Musashi facade moved
+  to `Adapters/Musashi` (library `moira_musashi`). Its `callbacksmoira`
+  and `sim` targets, built on the queue in a scratch clone, still fail to
+  link: the adapter defines neither patch 5's `didReachWatchpoint` with
+  the access kind nor patch 18's `sterm` (`TODO.md`).
+- `9518a44` changes which cores take CHK's overflow branch. The 68010 now
+  takes it like the 68000 (outside UAE mode); the 68000 expression and the
+  68020-core expression (MAME mode only) are unchanged. No Macintosh model
+  and neither patch 10 nor 11 is affected.
+- `6fe8598` rebuilds the 68040 ATCs: 16 sets of four ways each
+  (MC68040UM 3.3), the set taken from the four logical address bits above
+  the page offset, and one 2-bit replacement counter per ATC instead of a
+  history bit per entry. `MMU040::translate()` is now inline in the
+  header. It counts every ATC access (`atcAccess()`, hits included; not
+  for CPU space, a TT match or `peek()`), returns an ATC hit with no fault
+  and no M bit to set directly, and leaves everything else to
+  `translateSlow()`. The first write to an unmodified page now rewalks the
+  tables into the same entry instead of invalidating it and allocating
+  another. `MMU040::serialize()` drops the 128 history bits and writes the
+  two counters after MMUSR. Both MMUs travel on every model, so
+  `sav::kVersion` is 44 and v43 states are refused (`DEV.md` § 1.4).
+  Patch 15 (a misaligned access across a page) translates its second page
+  through the same `translate()`, so on the 68040 such an access counts two
+  ATC accesses. Nothing in it changes. `docs/MOIRA_CONVERGENCE.md` row 75
+  (the fork's 16×4 ATC) moves to COVERED.
+
+For JIT stage S2b, a fetch window in `readInstr` that serves a 68040 fetch
+without calling `translate()` would skip the counter step. It would then
+pick different replacement victims and diverge in the serialized core
+state that the lockstep gates compare. `readInstr` itself is unchanged
+upstream, and no epoch or generation counter was added.
+
+`moira_state_test` checks that `tests/CpuChunkMap.h` names every byte of a
+bare CPU's payload. It went red on the new layout (3938 bytes against the
+map's 4064). The map now lists the two counters and 14-byte 68040 ATC
+entries. That is the layout change itself, not a loosened check.
+
+On x86-64 (`build`, RelWithDebInfo), `moira_queue.py check` passed and
+`asset-none` passed 160 of 160. `sst68000` (856,621 of 1,000,058; CHK
+1,374 of 8,065), `sst68030`, `sst68040` and `sst68040_8k` sit exactly on
+their floors. `icache020_test`, `berr020_test`, `berr030_test`,
+`moira_rules_test`, `fpu040_test`, `fpu_sanity`, the `moira_interp_*`
+twins, `fpu_context_test`, `moira_state_test`, `glue_cdis_test` and
+`savestate_test`, `_v8`, `_030`, `_040` and `_68k` passed. The known lists
+of `moira_rules_test`, `berr020_test`, `berr030_test` and
+`fault_transparency_test` match exactly. `icache020_test` reports 10 of its
+12 listed 68020 cycle totals as no longer failing. A build of `main`
+reports the same, so this predates the rebase, and the list is left as it
+is. `tools/dirk_moira/findings_repro.cpp` on the pristine `6fe8598`
+reproduces the 68020 RM and TAS findings. On the patched tree every case
+gives the manual's answer. The JIT (`POM68K_JIT=ON`) was not built here.
+The machine tier (`m040|m030|etalon`) was not run. A 68040 etalon that
+moves there points first at `6fe8598`, because the ATC replacement and
+therefore the table-walk frequency changed.
 
 <a id="2026-12-06-moira-pr60"></a>
 ## 2026-12-06 — Moira rebased on b0c0c0f with 20 patches after the merge of PR #60

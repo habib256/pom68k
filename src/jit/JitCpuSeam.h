@@ -133,7 +133,8 @@ public:
 
     // Where a CODE address translates to, with no side effect: his
     // MMU::peek() answers from a transparent translation register, then
-    // from the ATC without touching its history bits, then from a table
+    // from the ATC without touching its replacement state (the 68030's
+    // history bits, the 68040's counters since his 6fe8598), then from a table
     // walk that reads descriptors with read16Dasm() and writes no U or M
     // bit back. That is the translation his next fetch of this address
     // would obtain, table search included.

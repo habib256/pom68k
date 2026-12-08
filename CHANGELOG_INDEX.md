@@ -1,6 +1,6 @@
 # CHANGELOG — index by subsystem
 
-**Generated** by `tools/changelog_index.py` from the 925 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
+**Generated** by `tools/changelog_index.py` from the 926 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
 
 `CHANGELOG.md` carries two indexes of its own — [by date](CHANGELOG.md#index-by-date), newest first, and [by topic](CHANGELOG.md#index-by-topic), phrased as the question a reader arrives with. This third one answers a different question: *everything that ever happened to one subsystem*.
 
@@ -9,7 +9,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 | Subsystem | Entries |
 |---|---:|
 | [JIT — the second execution engine](#jit--the-second-execution-engine) | 123 |
-| [CPU cores, MMU, FPU and the WinUAE oracle](#cpu-cores-mmu-fpu-and-the-winuae-oracle) | 188 |
+| [CPU cores, MMU, FPU and the WinUAE oracle](#cpu-cores-mmu-fpu-and-the-winuae-oracle) | 189 |
 | [MCU firmware LLE — Egret, Cuda, PIC, PG&E](#mcu-firmware-lle--egret-cuda-pic-pge) | 38 |
 | [Storage — SCSI, IWM, SWIM, media](#storage--scsi-iwm-swim-media) | 106 |
 | [Video — decoders, the raster beam, DAFB](#video--decoders-the-raster-beam-dafb) | 32 |
@@ -340,6 +340,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 - **2026-12-03 (tenth)** — [Queue patch 22: on the 68030, interrupts and trace exceptions wait for an instruction that RTE resumes (upstream PR #60)](CHANGELOG.md#2026-12-03-resumed-boundary)
 - **2026-12-03 (third)** — [/CDIS is modelled: Moira takes the pin (queue patch 18, format v43) and the GLUE boards drive it from VIA2 PB0, which no ROM writes](CHANGELOG.md#2026-12-03-cdis-glue)
 - **2026-12-06** — [Moira rebased on b0c0c0f with 20 patches after the merge of PR #60](CHANGELOG.md#2026-12-06-moira-pr60)
+- **2026-12-08** — [Moira rebased on 6fe8598 with 20 unchanged patches; the 68040 ATCs become four-way sets and the save-state format is v44](CHANGELOG.md#2026-12-08-moira-6fe8598)
 
 ## MCU firmware LLE — Egret, Cuda, PIC, PG&E
 

@@ -2,7 +2,7 @@
 
 **Since 2026-11-23 `extern/moira/Moira/` is Dirk W. Hoffmann's Moira**
 (<https://github.com/dirkwhoffmann/Moira>, MIT), branch `master`, at the
-commit recorded in `patches/BASE` (`b0c0c0f` since 2026-12-06), plus the
+commit recorded in `patches/BASE` (`6fe8598` since 2026-12-08), plus the
 short queue of patches in `extern/moira/patches/`. POM68K's own needs live
 above the core, in `src/MoiraCompat.h` and the CPU wrappers; the fork that
 preceded this base is kept below as history (`docs/MOIRA_CONVERGENCE.md` sorts
@@ -162,6 +162,24 @@ cycle. A pending trace or interrupt is taken after that instruction
 It also preserves exception deferral when loading a 68030 snapshot that
 already contains a pending completion.
 
+**Rebased on 2026-12-08** onto `6fe8598`, five commits of his own. The
+queue applies unchanged and keeps its 20 patches. `7813c92`
+(*Restructuring*) and `0fbd58f` (*cleanup*) leave `Moira/` alone: the
+Musashi facade moved to `Adapters/Musashi` (library `moira_musashi`), and
+its `callbacksmoira` and `sim` targets still fail to link with the queue
+because the adapter does not define the delegates of patches 5
+(`didReachWatchpoint` with the access kind) and 18 (`sterm`). `9518a44`
+(*Fixed CHK instruction timing*) makes the 68010 take CHK's overflow
+branch like the 68000, outside UAE mode. The 68000 and 68020-core
+expressions are unchanged, so patches 10 and 11 and every Macintosh model
+are unaffected. `6fe8598` (*Improved 68040 MMU performance*) reorganises
+each 68040 ATC as 16 sets of four ways (MC68040UM 3.3). A 2-bit
+replacement counter per ATC replaces the history bits and advances on
+every ATC access. ATC hits are translated inline in the header. The
+serialized `MMU040` state changes with it, so POM68K's save-state format
+is v44. Patch 15 translates the second page of a crossing access through
+the same `translate()`, so it counts two ATC accesses.
+
 **Updating the base.** Fetch his `master`, read every new commit touching
 `Moira/` (he fixes things in parallel: his `58e0405b` made one of ours
 redundant), rebase the queue (`git am` the patches on a clone at the new
@@ -225,12 +243,12 @@ public and protected members (`src/jit/JitCpuSeam.h` from stage S1,
 | Layout of the CPU object for generated code (`pomJitLayout`) | layer | offsets taken from a live object, stage S4; his `budget` and `prev_pc0` are new fields, the fork-only ones drop |
 | Per-instruction timing probe (`PomJitTiming`) | out | his 68020-core timing is a state machine (`syncCyclePenalty`, `budget.penalty`), not a per-opcode constant: a block keeps the clock delta of each instruction until stage S4 re-derives the cost model |
 | Translation generation (`pomJitMmuGen`, map moved, ATC eviction) | layer, then queue | S1: bumped after an instruction that can move a mapping (MOVEC to a control register, the 68030 MMU group, the 68040 PFLUSH/PTEST), and by the Mac layer's own map moves. Not seen: a descriptor rewritten under a live ATC entry without PFLUSH [F]. Settled by an epoch counter in the MMU, a queue patch of stage S2b |
-| Code probe (`pomJitProbeCode`) | layer | S1: `MMU::peek()`, which reads no history bit and writes no descriptor. It walks the tables on an ATC miss, which the fork forbade for a window that served fetches (a translation the ATC does not hold); in S1 the window serves none. S2b needs the ATC-only form |
+| Code probe (`pomJitProbeCode`) | layer | S1: `MMU::peek()`, which advances no replacement counter and writes no descriptor. It walks the tables on an ATC miss, which the fork forbade for a window that served fetches (a translation the ATC does not hold); in S1 the window serves none. S2b needs the ATC-only form: since his `6fe8598` the 68040's `MMU040::atcFind(addr, fc)` is public and has no side effect |
 | Fetch window (`pomJitWindow`, arm, covers, fetch) | layer, then queue | S1: a view the engine peeks to trace and to pin a block; his `readInstr` still translates and reads the bus for every word. A window that serves fetches is a patch to `readInstr`, stage S2b (68040). On the 68020 and the 68030 his instruction cache owns every fetch and holds data: no window can bypass it |
 | 68000 fetch window and bus stall | layer | done, stage S2a (2026-12-05): `MacMemory::read16` serves a word wholly inside the ROM window from the ROM image (low RAM already had its inline read); the fetch stays his `read<PROG>` and the contention charge stays in `Cpu68k::read16`, so the bus-stall hook is deleted |
 | Data TLB (`pomJitDtlbR/W`), data probe | out at first | Q7: the probe refuses, an instruction that needs data stays whole on the interpreter. The tables keep their shape for the native backends |
 | Faulting access thunks (`pomJitReadData`, `WriteData`, `ReadProg`, `Jsr040`) | out at first | Q7: whole-instruction fallback |
-| ATC history touch on a window hit | queue | his `atcTouch` is private; needed only when a window serves a fetch, stage S2b |
+| ATC access count on a window hit | queue | since his `6fe8598` every 68040 ATC access advances a 2-bit replacement counter per ATC (`atcAccess()`, private; it replaced the history bits and `atcTouch`), hits included; needed only when a window serves a fetch, stage S2b |
 | CACR invalidation | his | the delegate `didChangeCACR` |
 | 68040 cache model (`pomCache040*`, ATC replay, copy-on-write) | out | his core emulates no 68040 cache; a model above it is an open decision (`TODO.md`) |
 | Post-PMOVE fetch pipe (`pomMmuPipeLive`) | out | his core has no pipe carry |

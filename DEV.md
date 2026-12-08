@@ -304,6 +304,11 @@ JIT translations directly, via `jitMapChanged()` ([§4](#4-jit--the-second-execu
   see the local patch queue). `moira_state_test` loads fresh bare CPUs at
   executed PMMU/FPU continuation boundaries and checks resumed execution,
   and loads each FPU option into the others.
+- **Format v44** follows Dirk's 68040 ATC rework (`6fe8598`): each ATC
+  is four-way set-associative with 16 sets and one 2-bit replacement
+  counter (MC68040UM 3.3). `MMU040::serialize()` writes the two counters
+  after MMUSR and no longer writes a history bit per entry. Versions
+  through v43 are refused.
 - **Format v43** adds the CPU's /CDIS pin to Dirk's stream (queue patch
   18), one byte after `ipl`. On the GLUE boards it is a copy of VIA2 PB0:
   `MacIIMemory::updateCdis` re-drives it after either chunk is restored
