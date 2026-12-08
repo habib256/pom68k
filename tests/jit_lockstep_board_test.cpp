@@ -197,6 +197,9 @@ int run(const char* name, std::function<std::unique_ptr<Mem>()> makeMem,
         return 0xFFFFFFFF;
     };
     uint32_t lastPc[8] = {};
+    // Checkpoints with 68040 translation on (TC.E): the windows that step
+    // the ATC replacement counter. The fine tail is counted apart.
+    long mmuOn = 0, mmuOnFine = 0;
     for (long i = 0; i < steps; i++) {
         lastPc[i & 7] = cpuJit->getPC();
         long b = budget;
@@ -208,6 +211,7 @@ int run(const char* name, std::function<std::unique_ptr<Mem>()> makeMem,
         cpuRef->runCycles(b);
         cpuJit->runCycles(b);
         const State r = capture(*cpuRef), j = capture(*cpuJit);
+        if (r.tc040 & 0x8000) { mmuOn++; if (fineAt >= 0 && i >= fineAt) mmuOnFine++; }
         std::string why = describe(r, j);
         uint32_t bad = 0xFFFFFFFF;
         if (why.empty()) {
@@ -258,9 +262,11 @@ int run(const char* name, std::function<std::unique_ptr<Mem>()> makeMem,
     }
     std::printf("[jit_lockstep_board] OK — %s: %ld steps identical (clock included), "
                 "%lld cycles, full RAM identical; fetch spans ref=%llu jit=%llu; "
+                "checkpoints with 040 TC.E %ld (fine tail %ld); "
                 "blocks compiled=%llu run=%llu window instrs=%llu\n",
                 name, steps, (long long)cpuRef->getClock(),
                 (unsigned long long)cpuRef->pomFetchSpans, (unsigned long long)cpuJit->pomFetchSpans,
+                mmuOn, mmuOnFine,
                 (unsigned long long)st.blocksCompiled, (unsigned long long)st.blocksRun,
                 (unsigned long long)st.windowInstrs);
     // Flush causes: a backend whose compile count runs far ahead of its

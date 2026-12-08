@@ -1569,7 +1569,14 @@ windows that outlive one.
   (`POM68K_JIT_LOCKSTEP_REF_WINDOW=1` restores the old pairing in the
   locksteps), so these gates prove the window as well as the engine and
   fail if the window did not open. The three 68040 board gates end with
-  100 000 one-instruction checkpoints (`POM68K_JIT_LOCKSTEP_FINE_AT`).
+  100 000 one-instruction checkpoints (`POM68K_JIT_LOCKSTEP_FINE_AT`), but
+  their 2 000 000 checkpoints (about 390 M core cycles) never leave the
+  ROM's POST: no checkpoint has TC.E set, so they compare windows with
+  translation off only; `jit_lockstep_test` (5 000 000 one-cycle steps, 101
+  spans) is likewise early boot. The MMU-on comparison on a real board is
+  `jit_lockstep_board_q630_jitter_test`: 934 578 of its checkpoints have
+  TC.E set, and its last 100 000 are now one instruction apart, all with
+  TC.E (the gate prints both counts).
 - x86-64, `build` (RelWithDebInfo, LTO, JIT off): `asset-none` 159/161,
   the two reds (`docs_test`, `config_test`) green once `STATUS.md`,
   `config_knobs.tsv`, the vendor patch count and six `docs/CACHE_BUS_030.md`
@@ -1599,7 +1606,9 @@ owner's tier running on other cores):
 | `threaded` (`build-jit`) | 22.74 s | 12.33 s | **−45.8 %** | 3.9 % | 3.16 → 2.05 |
 | interpreter, earlier run | 24.48 s | 13.48 s | −44.9 % | 1.0 % | 6.46, HOST BUSY |
 
-Fingerprint `ab22180f604bf087` in every arm. Callgrind over the first 150
+Fingerprint `ab22180f604bf087` in every arm. The `threaded` row turns two
+switches at once: `fetchWindow=false` also leaves the engine's own code view
+unarmed (`useWindow_`); the interpreter row is the clean one. Callgrind over the first 150
 frames (ROM POST only): 13.84 G against 11.61 G host instructions (−16.1 %),
 same fingerprint. The 2026-12-08 core-only study predicted the fetch share
 at −29 to −50 %; the machine confirms the upper half.
