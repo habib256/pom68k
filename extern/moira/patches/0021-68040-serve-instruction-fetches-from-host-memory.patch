@@ -1,0 +1,439 @@
+From a763f1909f9848e6622255f98d0da9bbb2302260 Mon Sep 17 00:00:00 2001
+From: VERHILLE Arnaud <gist974@gmail.com>
+Date: Tue, 8 Dec 2026 18:29:23 +0400
+Subject: [PATCH] 68040: serve instruction fetches from host memory
+
+A host that knows which physical pages are plain RAM or ROM can let the
+68040 read its instruction words from them directly, instead of passing
+the MMU and calling read16() for each word. This is a host interface. It
+does not change what the CPU does: with the window, the state, the clock
+and the memory are the same as without it.
+
+The new option MOIRA_FETCH_WINDOW compiles the fetch window in (it is
+false by default, so readInstr() is unchanged for other hosts), and
+setFetchWindow(true) enables it at run time (it is disabled by default).
+After an instruction fetch has passed the MMU and the bus, the CPU asks
+the new delegate fetchSpan() for host memory backing the physical page.
+If there is some, the following fetches from the same logical page take
+their words from it, as long as
+
+- the MMU epoch is unchanged. The new member MMU040::epoch changes on a
+  write to TC, ITT0 or ITT1, on every new entry of the instruction ATC
+  (it may replace the entry the window was opened from), on every flush
+  of the ATCs, and on reset,
+- the supervisor bit is unchanged, and
+- the CPU drives the function code pins (not SFC or DFC).
+
+The rest of a fetch stays where it is: the function code, the clock, the
+watchpoint check and the interrupt sampling come before the window. A
+fetch that the ATC would have served advances the replacement counter of
+the instruction ATC, a transparently translated one or one with
+translation disabled does not, as in translate() (MC68040UM 3.3: the
+counter is incremented for each ATC access); atcAccess() is public for
+this. The port size penalty is charged as before, with the port size
+dsack() reported when the window was opened (fetchSpan() promises one
+port size per page). Faults are untouched: a window is opened after a
+fetch that did not fault, and all other fetches take the old path. If the
+host has no memory for a page, the window remembers this, so that
+fetchSpan() is asked only once while the page, the epoch and the
+supervisor bit stay the same.
+
+URP and SRP do not change the epoch. A new root pointer leaves the ATC
+entries alone (MC68040UM 3.1.1: software flushes the ATCs with PFLUSH),
+so the MMU keeps translating the page through the same entry. The data ATC and DTT0/DTT1 do not change it either.
+
+The window is not part of a snapshot. serialize() closes it, and so do
+clearState() and setModel(). closeFetchWindow() lets the application close
+it when the memory behind a page changes its meaning (e.g., when a ROM
+overlay is switched off) or after it has modified ATC entries directly.
+
+Only the 68LC040 and the 68040 use the window. The other models fetch
+through their instruction cache or as before. A host built with
+MOIRA_VIRTUAL_API=false has to define fetchSpan().
+---
+ Moira/MMU/MMU040.cpp       |  9 ++++++++
+ Moira/MMU/MMU040.h         | 15 ++++++++++---
+ Moira/Moira.cpp            | 39 ++++++++++++++++++++++++++++++++
+ Moira/Moira.h              | 46 +++++++++++++++++++++++++++++++++++++-
+ Moira/MoiraConfig.h        | 14 ++++++++++++
+ Moira/MoiraDataflow_cpp.h  | 18 +++++++++++++++
+ Moira/MoiraInterface.h     | 22 ++++++++++++++++++
+ Moira/MoiraSerialize_cpp.h |  3 +++
+ Moira/MoiraTypes.h         | 20 +++++++++++++++++
+ 9 files changed, 182 insertions(+), 4 deletions(-)
+
+diff --git a/Moira/MMU/MMU040.cpp b/Moira/MMU/MMU040.cpp
+index c13407e..5e0cfa2 100644
+--- a/Moira/MMU/MMU040.cpp
++++ b/Moira/MMU/MMU040.cpp
+@@ -21,6 +21,7 @@ MMU040::reset()
+     for (auto &e : iatc) e = { };
+     for (auto &e : datc) e = { };
+     icounter = dcounter = 0;
++    epoch++;
+ }
+ 
+ void
+@@ -43,12 +44,14 @@ void
+ MMU040::setITT0(u32 value)
+ {
+     itt0 = value & 0xFFFFE364;
++    epoch++;
+ }
+ 
+ void
+ MMU040::setITT1(u32 value)
+ {
+     itt1 = value & 0xFFFFE364;
++    epoch++;
+ }
+ 
+ void
+@@ -253,6 +256,9 @@ MMU040::atcInsert(u32 addr, u8 fc, u32 physical, u32 status, Atc040Entry *line)
+ 
+     auto &e = *line;
+ 
++    // A new instruction translation may replace the one of a fetch window
++    if ((fc & 3) == 2) epoch++;
++
+     e.logical  = addr & ~pageMask();
+     e.physical = physical & ~pageMask();
+     e.super    = fc & 4;
+@@ -267,6 +273,7 @@ MMU040::atcFlush()
+ {
+     for (auto &e : iatc) e.valid = false;
+     for (auto &e : datc) e.valid = false;
++    epoch++;
+ }
+ 
+ void
+@@ -274,6 +281,7 @@ MMU040::atcFlush(bool global)
+ {
+     for (auto &e : iatc) if (global || !(e.status & MMUSR040_GLOBAL)) e.valid = false;
+     for (auto &e : datc) if (global || !(e.status & MMUSR040_GLOBAL)) e.valid = false;
++    epoch++;
+ }
+ 
+ void
+@@ -293,6 +301,7 @@ MMU040::atcFlushPage(u32 addr, bool super, bool global)
+             }
+         }
+     }
++    epoch++;
+ }
+ 
+ //
+diff --git a/Moira/MMU/MMU040.h b/Moira/MMU/MMU040.h
+index 22d9017..9e825b1 100644
+--- a/Moira/MMU/MMU040.h
++++ b/Moira/MMU/MMU040.h
+@@ -109,6 +109,15 @@ public:
+     u8 icounter = 0;
+     u8 dcounter = 0;
+ 
++    /// Changes whenever the translation of an instruction fetch may change:
++    /// a write to TC, ITT0 or ITT1, a new entry in the instruction ATC, a flush
++    /// of the ATCs, or a reset. A new root pointer does not change it: the ATC
++    /// entries stay valid until they are flushed (MC68040UM 3.1.1). The value
++    /// has no meaning of its own, and it is not part of a snapshot. It tells
++    /// the CPU whether a translation it has kept is still the one the MMU
++    /// would return (see FetchWindow).
++    u32 epoch = 0;
++
+ 
+     //
+     // Constructing
+@@ -196,6 +205,9 @@ public:
+     /// if all are valid, the entry the replacement counter points to.
+     Atc040Entry &atcInsert(u32 addr, u8 fc, u32 physical, u32 status, Atc040Entry *line = nullptr);
+ 
++    /// Counts an ATC access (advances the replacement counter)
++    void atcAccess(u8 fc) { auto &c = counter(fc); c = (c + 1) & 3; }
++
+     /// Invalidates all ATC entries
+     void atcFlush();
+     /// Invalidates all ATC entries. Global entries are only affected if `global` is set.
+@@ -215,9 +227,6 @@ private:
+     // Returns the first line of the set a logical address belongs to
+     int atcSet(u32 addr) const { return int((addr >> ((tc & TC040_PAGE_8K) ? 13 : 12)) & 0xF) * ATC040_WAYS; }
+ 
+-    // Counts an ATC access (advances the replacement counter)
+-    void atcAccess(u8 fc) { auto &c = counter(fc); c = (c + 1) & 3; }
+-
+     // Handles everything translate() does not handle inline
+     std::optional<u32> translateSlow(u32 addr, u8 fc, bool write, bool *ci, Atc040Entry *hit);
+ 
+diff --git a/Moira/Moira.cpp b/Moira/Moira.cpp
+index 24fd582..c2c73a2 100644
+--- a/Moira/Moira.cpp
++++ b/Moira/Moira.cpp
+@@ -119,6 +119,7 @@ Moira::setModel(CPUModel cpu, CPUModel dasm)
+         // The 68040 caches are not emulated. The CPU behaves like it had perfectly coherent caches
+         iCache.setEmulated(MOIRA_EMULATE_ICACHE && cpuModel >= CPUModel::M68EC020 && cpuModel < CPUModel::M68EC040);
+         dCache.setEmulated(MOIRA_EMULATE_DCACHE && (cpuModel == CPUModel::M68030 || cpuModel == CPUModel::M68EC030));
++        closeFetchWindow();
+         
+         flags &= ~State::LOOPING;
+     }
+@@ -136,6 +137,43 @@ Moira::setCPModel(CPModel model)
+     if (MOIRA_NAMESPACE::hasCPI(cpuModel) || MOIRA_NAMESPACE::hasCPI(dasmModel)) createJumpTable(cpuModel, dasmModel);
+ }
+ 
++void
++Moira::setFetchWindow(bool enable)
++{
++    fetchWindowEnabled = enable;
++    closeFetchWindow();
++}
++
++void
++Moira::openFetchWindow(u32 addr, u32 phys)
++{
++    // Only the 68040 family fetches without an emulated instruction cache
++    if (cpuModel < CPUModel::M68EC040 || fcSource != 0) return;
++
++    /* The window covers the logical page of a fetch that has just passed the
++     * MMU. As long as the MMU epoch is unchanged, the MMU would translate each
++     * address of this page like the one of this fetch: through the same ATC
++     * entry, or transparently if a TT register matches (it matches 16 MB
++     * blocks), or not at all if translation is disabled. The application
++     * tells whether host memory backs the physical page. If not, the window
++     * stays empty and the page is read from the bus without asking again.
++     */
++    auto &mmu040 = mmu.mmu040;
++    u32 mask = mmu040.pageMask();
++    u8 fc = getFC();
++
++    fetchWindow.host   = nullptr;
++    fetchWindow.base   = addr & ~mask;
++    fetchWindow.limit  = mask;
++    fetchWindow.epoch  = mmu040.epoch;
++    fetchWindow.super  = reg.sr.s;
++    fetchWindow.atc    = mmu.isEnabled() && !mmu040.testTT(addr, fc, false);
++    fetchWindow.narrow = portSize(dsack(phys)) != 4;
++
++    u32 len = 0;
++    if (auto *host = fetchSpan(phys & ~mask, len); host && len > mask) fetchWindow.host = host;
++}
++
+ void
+ Moira::setDasmStyle(const DasmStyle &style)
+ {
+@@ -219,6 +257,7 @@ Moira::clearState()
+     restart = { };
+     dataCycle = { };
+     rmwCycle = false;
++    closeFetchWindow();
+ 
+     iCache.clear();
+     dCache.clear();
+diff --git a/Moira/Moira.h b/Moira/Moira.h
+index 1020cee..a128d91 100644
+--- a/Moira/Moira.h
++++ b/Moira/Moira.h
+@@ -175,6 +175,10 @@ protected:
+         ~RmwGuard() { flag = false; }
+     };
+ 
++    // Instruction fetches from host memory (68040, see setFetchWindow())
++    bool fetchWindowEnabled {};
++    FetchWindow fetchWindow {};
++
+     
+     //
+     // Lookup tables
+@@ -307,7 +311,37 @@ public:
+      * @param model  The coprocessor to connect, or CPModel::NONE
+      */
+     void setCPModel(CPModel model);
+-    
++
++    /** @brief Lets the 68040 fetch instructions directly from host memory
++     *
++     * If enabled, the CPU asks the application for host memory backing the
++     * physical page of an instruction fetch (see fetchSpan()). If there is
++     * some, the following fetches from the same logical page are served from
++     * it, without passing the MMU and without calling read16(). Everything
++     * else is done as before: the function code, the clock, the interrupt
++     * sampling, watchpoints, the replacement counter of the instruction ATC,
++     * and the port size penalty. The window is used only while the
++     * translation of the page cannot have changed (see MMU040::epoch) and
++     * the CPU runs with the same supervisor bit.
++     *
++     * The window is a cache, not CPU state. It is not part of a snapshot.
++     * Only the 68LC040 and the 68040 use it. It is disabled by default.
++     *
++     * @param enable  Enables or disables the window
++     * @see closeFetchWindow()
++     */
++    void setFetchWindow(bool enable);
++
++    /** @brief Forgets the host memory of the current fetch window
++     *
++     * The CPU closes the window whenever the MMU state changes through its
++     * own interface. The application has to call this function if the host
++     * memory returned by fetchSpan() stops being the memory at that physical
++     * address (e.g., when a ROM overlay is switched off), and after it has
++     * modified the ATC entries directly.
++     */
++    void closeFetchWindow() { fetchWindow = { }; }
++
+     /** @brief Returns the visual style of the disassembler output
+      *
+      * The style controls the syntax (Moira, MIT, GNU, ...), the letter case
+@@ -1237,6 +1271,16 @@ private:
+     // it does not follow the first one physically (the access crosses pages).
+     template <Core C, bool write, Size S> bool translateAcross(u32 addr, u32 phys, u32 &next);
+ 
++    // Checks whether the fetch window holds the translation of an instruction fetch
++    bool inFetchWindow(u32 addr) const {
++
++        return addr - fetchWindow.base < fetchWindow.limit &&
++        fetchWindow.epoch == mmu.mmu040.epoch && fetchWindow.super == reg.sr.s && fcSource == 0;
++    }
++
++    // Opens the fetch window after an instruction fetch has passed the MMU
++    void openFetchWindow(u32 addr, u32 phys);
++
+ 
+ private:
+ 
+diff --git a/Moira/MoiraConfig.h b/Moira/MoiraConfig.h
+index 5075b03..29f2a71 100644
+--- a/Moira/MoiraConfig.h
++++ b/Moira/MoiraConfig.h
+@@ -103,6 +103,20 @@
+ #define MOIRA_NOTIFY_PC false
+ #endif
+ 
++/* Set to true to let the 68040 fetch instructions from host memory.
++ *
++ * If enabled, the application can let the 68LC040 and the 68040 read their
++ * instruction words directly from host memory, without passing the MMU and
++ * the bus (see Moira::setFetchWindow() and fetchSpan()). The option compiles
++ * the fetch window in. It is used only after setFetchWindow(true) and does
++ * not change the behavior of the CPU.
++ *
++ * Enable to gain speed if the application provides fetchSpan().
++ */
++#ifndef MOIRA_FETCH_WINDOW
++#define MOIRA_FETCH_WINDOW false
++#endif
++
+ /* Set to true to emulate function code pins FC0 - FC2.
+  *
+  * Whenever memory is accessed, the function code pins enable external hardware
+diff --git a/Moira/MoiraDataflow_cpp.h b/Moira/MoiraDataflow_cpp.h
+index ba4f01f..cae3b9c 100644
+--- a/Moira/MoiraDataflow_cpp.h
++++ b/Moira/MoiraDataflow_cpp.h
+@@ -969,10 +969,28 @@ Moira::readInstr(u32 addr)
+ 
+             } else {
+ 
++                // The fetch window stands in for the MMU and the bus (68040, see setFetchWindow())
++                bool inWindow = MOIRA_FETCH_WINDOW && inFetchWindow(addr);
++
++                if (inWindow && fetchWindow.host) {
++
++                    auto *p = fetchWindow.host + (addr - fetchWindow.base);
++
++                    // The MMU would have found the ATC entry, which counts as an access (MC68040UM 3.3)
++                    if (fetchWindow.atc) mmu.mmu040.atcAccess(FC::USER_PROG);
++                    if (fetchWindow.narrow) budget.penalty += 4;
++
++                    return u16(p[0] << 8 | p[1]);
++                }
++
+                 // Without a cache, every fetch is a bus access. The 68020 and 68030 fetch longwords.
+                 phys = translate<C, false, Word>(addr & addrMask<C>(), getFC()) & addrMask<C>();
+                 result = read16(phys);
+                 fill = cpuModel < CPUModel::M68EC040 && iCache.trackFetch(addr & addrMask<C>());
++
++                if constexpr (MOIRA_FETCH_WINDOW) {
++                    if (!inWindow && fetchWindowEnabled) openFetchWindow(addr & addrMask<C>(), phys);
++                }
+             }
+ 
+         } catch (BusError &e) {
+diff --git a/Moira/MoiraInterface.h b/Moira/MoiraInterface.h
+index 5f856e7..03faa65 100644
+--- a/Moira/MoiraInterface.h
++++ b/Moira/MoiraInterface.h
+@@ -113,6 +113,28 @@ MOIRA_DEFAULT(u16 read16OnReset(u32 addr) const, return read16(addr);)
+  */
+ MOIRA_DEFAULT(u16 read16Dasm(u32 addr) const, return read16(addr);)
+ 
++/** @brief Returns host memory holding the instructions of a physical page (68040)
++ *
++ * The CPU calls this function if the fetch window is enabled (see
++ * Moira::setFetchWindow()), after an instruction fetch from a page without a
++ * window has passed the MMU and the bus. If the application returns a
++ * pointer p, the following instruction words of the same logical page are
++ * read from it: The word at physical address addr + i is p[i] << 8 | p[i + 1].
++ *
++ * The memory has to deliver what read16() delivers, the port size (dsack())
++ * has to be the same for the entire page, and reading it must have no side
++ * effects. The pointer has to stay valid and to show all writes to this
++ * memory until the application calls Moira::closeFetchWindow().
++ *
++ * The default implementation returns nullptr, i.e., all instruction words are
++ * read with read16().
++ *
++ * @param addr  The physical address of the first byte of a page
++ * @param len   Receives the number of bytes that can be read through the pointer
++ * @return A pointer to host memory, or nullptr
++ */
++MOIRA_DEFAULT(const u8 *fetchSpan(u32 addr, u32 &len) const, return nullptr;)
++
+ /** @brief Writes a byte into memory
+  *  @param addr  The address (see read8())
+  *  @param val   The value to write
+diff --git a/Moira/MoiraSerialize_cpp.h b/Moira/MoiraSerialize_cpp.h
+index fccae99..8134a0a 100644
+--- a/Moira/MoiraSerialize_cpp.h
++++ b/Moira/MoiraSerialize_cpp.h
+@@ -76,6 +76,9 @@ Moira::serialize(A &ar)
+     // Completed data cycle (68020, 68030)
+     ar << dataCycle.completed << dataCycle.pc << dataCycle.addr << dataCycle.ssw << dataCycle.data;
+ 
++    // The fetch window is not part of the state. It may not match the restored MMU.
++    closeFetchWindow();
++
+     // Subcomponents
+     iCache.serialize(ar);
+     dCache.serialize(ar);
+diff --git a/Moira/MoiraTypes.h b/Moira/MoiraTypes.h
+index a264290..3a51722 100644
+--- a/Moira/MoiraTypes.h
++++ b/Moira/MoiraTypes.h
+@@ -560,6 +560,26 @@ struct CycleBudget {
+     int stalled;
+ };
+ 
++/// A logical page whose instruction words are read from host memory (68040)
++///
++/// The window holds the outcome of an instruction fetch that has passed the
++/// MMU: the logical page, the host memory the application has declared for
++/// the physical page (see fetchSpan()), and what the fetch has to repeat
++/// without the MMU and the bus. It is a cache of the translation, not part
++/// of the CPU state. It serves a fetch only while the translation of the
++/// page cannot have changed, i.e., while the MMU epoch and the supervisor
++/// bit are those of the fetch that opened it (see Moira::readInstr).
++struct FetchWindow {
++
++    const u8 *host;             ///< Host memory of the first byte, or nullptr (read from the bus)
++    u32 base;                   ///< First logical address of the window
++    u32 limit;                  ///< Offsets below limit start a word inside the window (0: closed)
++    u32 epoch;                  ///< MMU epoch of the translation
++    bool super;                 ///< Supervisor bit of the translation
++    bool atc;                   ///< The translation is an ATC hit (each fetch accesses the ATC)
++    bool narrow;                ///< The port is narrower than 32 bits
++};
++
+ /// Describes an instruction by its mnemonic, addressing mode and operand size
+ struct InstrInfo
+ {
+-- 
+2.53.0
+

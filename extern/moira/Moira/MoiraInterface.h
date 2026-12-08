@@ -113,6 +113,28 @@ MOIRA_DEFAULT(u16 read16OnReset(u32 addr) const, return read16(addr);)
  */
 MOIRA_DEFAULT(u16 read16Dasm(u32 addr) const, return read16(addr);)
 
+/** @brief Returns host memory holding the instructions of a physical page (68040)
+ *
+ * The CPU calls this function if the fetch window is enabled (see
+ * Moira::setFetchWindow()), after an instruction fetch from a page without a
+ * window has passed the MMU and the bus. If the application returns a
+ * pointer p, the following instruction words of the same logical page are
+ * read from it: The word at physical address addr + i is p[i] << 8 | p[i + 1].
+ *
+ * The memory has to deliver what read16() delivers, the port size (dsack())
+ * has to be the same for the entire page, and reading it must have no side
+ * effects. The pointer has to stay valid and to show all writes to this
+ * memory until the application calls Moira::closeFetchWindow().
+ *
+ * The default implementation returns nullptr, i.e., all instruction words are
+ * read with read16().
+ *
+ * @param addr  The physical address of the first byte of a page
+ * @param len   Receives the number of bytes that can be read through the pointer
+ * @return A pointer to host memory, or nullptr
+ */
+MOIRA_DEFAULT(const u8 *fetchSpan(u32 addr, u32 &len) const, return nullptr;)
+
 /** @brief Writes a byte into memory
  *  @param addr  The address (see read8())
  *  @param val   The value to write

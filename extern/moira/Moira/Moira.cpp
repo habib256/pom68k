@@ -119,6 +119,7 @@ Moira::setModel(CPUModel cpu, CPUModel dasm)
         // The 68040 caches are not emulated. The CPU behaves like it had perfectly coherent caches
         iCache.setEmulated(MOIRA_EMULATE_ICACHE && cpuModel >= CPUModel::M68EC020 && cpuModel < CPUModel::M68EC040);
         dCache.setEmulated(MOIRA_EMULATE_DCACHE && (cpuModel == CPUModel::M68030 || cpuModel == CPUModel::M68EC030));
+        closeFetchWindow();
         
         flags &= ~State::LOOPING;
     }
@@ -134,6 +135,43 @@ Moira::setCPModel(CPModel model)
 
     // The FPU handlers and the disassembler entries depend on the coprocessor
     if (MOIRA_NAMESPACE::hasCPI(cpuModel) || MOIRA_NAMESPACE::hasCPI(dasmModel)) createJumpTable(cpuModel, dasmModel);
+}
+
+void
+Moira::setFetchWindow(bool enable)
+{
+    fetchWindowEnabled = enable;
+    closeFetchWindow();
+}
+
+void
+Moira::openFetchWindow(u32 addr, u32 phys)
+{
+    // Only the 68040 family fetches without an emulated instruction cache
+    if (cpuModel < CPUModel::M68EC040 || fcSource != 0) return;
+
+    /* The window covers the logical page of a fetch that has just passed the
+     * MMU. As long as the MMU epoch is unchanged, the MMU would translate each
+     * address of this page like the one of this fetch: through the same ATC
+     * entry, or transparently if a TT register matches (it matches 16 MB
+     * blocks), or not at all if translation is disabled. The application
+     * tells whether host memory backs the physical page. If not, the window
+     * stays empty and the page is read from the bus without asking again.
+     */
+    auto &mmu040 = mmu.mmu040;
+    u32 mask = mmu040.pageMask();
+    u8 fc = getFC();
+
+    fetchWindow.host   = nullptr;
+    fetchWindow.base   = addr & ~mask;
+    fetchWindow.limit  = mask;
+    fetchWindow.epoch  = mmu040.epoch;
+    fetchWindow.super  = reg.sr.s;
+    fetchWindow.atc    = mmu.isEnabled() && !mmu040.testTT(addr, fc, false);
+    fetchWindow.narrow = portSize(dsack(phys)) != 4;
+
+    u32 len = 0;
+    if (auto *host = fetchSpan(phys & ~mask, len); host && len > mask) fetchWindow.host = host;
 }
 
 void
@@ -219,6 +257,7 @@ Moira::clearState()
     restart = { };
     dataCycle = { };
     rmwCycle = false;
+    closeFetchWindow();
 
     iCache.clear();
     dCache.clear();

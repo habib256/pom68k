@@ -175,6 +175,10 @@ protected:
         ~RmwGuard() { flag = false; }
     };
 
+    // Instruction fetches from host memory (68040, see setFetchWindow())
+    bool fetchWindowEnabled {};
+    FetchWindow fetchWindow {};
+
     
     //
     // Lookup tables
@@ -307,7 +311,37 @@ public:
      * @param model  The coprocessor to connect, or CPModel::NONE
      */
     void setCPModel(CPModel model);
-    
+
+    /** @brief Lets the 68040 fetch instructions directly from host memory
+     *
+     * If enabled, the CPU asks the application for host memory backing the
+     * physical page of an instruction fetch (see fetchSpan()). If there is
+     * some, the following fetches from the same logical page are served from
+     * it, without passing the MMU and without calling read16(). Everything
+     * else is done as before: the function code, the clock, the interrupt
+     * sampling, watchpoints, the replacement counter of the instruction ATC,
+     * and the port size penalty. The window is used only while the
+     * translation of the page cannot have changed (see MMU040::epoch) and
+     * the CPU runs with the same supervisor bit.
+     *
+     * The window is a cache, not CPU state. It is not part of a snapshot.
+     * Only the 68LC040 and the 68040 use it. It is disabled by default.
+     *
+     * @param enable  Enables or disables the window
+     * @see closeFetchWindow()
+     */
+    void setFetchWindow(bool enable);
+
+    /** @brief Forgets the host memory of the current fetch window
+     *
+     * The CPU closes the window whenever the MMU state changes through its
+     * own interface. The application has to call this function if the host
+     * memory returned by fetchSpan() stops being the memory at that physical
+     * address (e.g., when a ROM overlay is switched off), and after it has
+     * modified the ATC entries directly.
+     */
+    void closeFetchWindow() { fetchWindow = { }; }
+
     /** @brief Returns the visual style of the disassembler output
      *
      * The style controls the syntax (Moira, MIT, GNU, ...), the letter case
@@ -1236,6 +1270,16 @@ private:
     // Translates the second long word of a misaligned access. Returns true if
     // it does not follow the first one physically (the access crosses pages).
     template <Core C, bool write, Size S> bool translateAcross(u32 addr, u32 phys, u32 &next);
+
+    // Checks whether the fetch window holds the translation of an instruction fetch
+    bool inFetchWindow(u32 addr) const {
+
+        return addr - fetchWindow.base < fetchWindow.limit &&
+        fetchWindow.epoch == mmu.mmu040.epoch && fetchWindow.super == reg.sr.s && fcSource == 0;
+    }
+
+    // Opens the fetch window after an instruction fetch has passed the MMU
+    void openFetchWindow(u32 addr, u32 phys);
 
 
 private:

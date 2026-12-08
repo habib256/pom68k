@@ -560,6 +560,26 @@ struct CycleBudget {
     int stalled;
 };
 
+/// A logical page whose instruction words are read from host memory (68040)
+///
+/// The window holds the outcome of an instruction fetch that has passed the
+/// MMU: the logical page, the host memory the application has declared for
+/// the physical page (see fetchSpan()), and what the fetch has to repeat
+/// without the MMU and the bus. It is a cache of the translation, not part
+/// of the CPU state. It serves a fetch only while the translation of the
+/// page cannot have changed, i.e., while the MMU epoch and the supervisor
+/// bit are those of the fetch that opened it (see Moira::readInstr).
+struct FetchWindow {
+
+    const u8 *host;             ///< Host memory of the first byte, or nullptr (read from the bus)
+    u32 base;                   ///< First logical address of the window
+    u32 limit;                  ///< Offsets below limit start a word inside the window (0: closed)
+    u32 epoch;                  ///< MMU epoch of the translation
+    bool super;                 ///< Supervisor bit of the translation
+    bool atc;                   ///< The translation is an ATC hit (each fetch accesses the ATC)
+    bool narrow;                ///< The port is narrower than 32 bits
+};
+
 /// Describes an instruction by its mnemonic, addressing mode and operand size
 struct InstrInfo
 {
