@@ -270,3 +270,4 @@ overwrites it, including a one-gate `ctest -R`.
 | Dec 09 04:31 +04 | x86_64 | default | 376 | 344 | 32 | 0 | JIT stage S2b, interpreter (68040 fetch window armed): 24 gates soft-skipped for asset links missing from the worktree, rerun alone afterwards, 24 executed and green; -L 'm040\|m030\|etalon' -j12 at 2ca29dd7, 11100 s wall, HOST BUSY (times provisional) |
 | Dec 09 07:48 +04 | x86_64 | default | 406 | 398 | 8 | 0 | JIT stage S2b (POM68K_JIT=ON, threaded only); -L 'm040\|m030\|etalon' -j12 at 2ca29dd7+a286d986b133, 13340 s wall, env POM68K_CPU_ENGINE=jit |
 | Dec 09 17:41 +04 | aarch64 | default | 376 | 375 | 1 | 0 | -L 'm040\|m030\|etalon' -j3 at f6dcbc55, 12042 s wall, HOST BUSY (times provisional) |
+| Dec 09 21:35 +04 | x86_64 | default | 376 | 375 | 1 | 0 | rebase onto 8668f3d, x86-64 leg under Rosetta (M4), interpreter; -L 'm040\|m030\|etalon' -j3 at 4e479113, 16135 s wall, HOST BUSY (times provisional) |
