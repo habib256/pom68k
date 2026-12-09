@@ -1,0 +1,18 @@
+q605 NULL experiment (A vs A), 5 repeats x 2 arms ABBA, 3000 frames per run, built Dec  9 2026 00:40:06
+  q605 warmup pair 1 discarded
+  q605 pair1  nowindow  24.18s   null(A)   24.24s   (nowindow first)
+  q605 pair2  nowindow  24.19s   null(A)   24.24s   (null(A) first)
+  q605 pair3  nowindow  23.67s   null(A)   23.49s   (nowindow first)
+  q605 pair4  nowindow  23.54s   null(A)   23.47s   (null(A) first)
+  q605 pair5  nowindow  23.35s   null(A)   23.38s   (nowindow first)
+
+  nowindow median  23.67s  (23.35-24.19, spread 3.6%)
+  null(A)  median  23.49s  (23.38-24.24, spread 3.6%)
+  delta -0.8%  ·  floor 3.6% (arm spreads 3.6/3.6%, host 1.0%)  ·  5 repeats ABBA
+  fp=ab22180f604bf087  ·  built Dec  9 2026 00:40:06  ·  load 6.01 6.67 8.05 -> load 5.08 5.89 7.42
+  knobs: POM68K_BENCH_FETCH_WINDOW=1  POM68K_BENCH_NULL=1  POM68K_BENCH_COMPARE=5
+  HOST BUSY: 1-min load 6.01 against a bar of 4.0 (16 hardware threads / 4).
+  Another process had the machine during this run — every number above is PROVISIONAL.
+  Re-run when the host is quiet; do not record, quote or revert anything on this one.
+rc=1
+done

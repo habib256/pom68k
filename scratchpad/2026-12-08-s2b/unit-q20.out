@@ -1,0 +1,113 @@
+Moira - A Motorola 68k CPU emulator
+
+Copyright (C) Dirk W. Hoffmann. www.dirkwhoffmann.de
+Published under the terms of the MIT License
+
+Unit tests for selected Moira subsystems (bus errors, FPU, MMU).
+The tests check Moira against fixed expectations and the UAE FPU implementation.
+
+Core under test : Moira 6.0b1 (Dec  8 2026 21:40:44)
+      Reference : Hand-written expectations, UAE softfloat (FPU)
+
+[doctest] doctest version is "2.4.11"
+[doctest] run with "--help" for options
+===============================================================================
+<scratch>/s2b-impl/moira-q20/Tests/Unit/FpuExecTests.cpp:601:
+TEST SUITE: FPU (executed)
+TEST CASE:  FMOVE to memory raises a post-instruction exception on the 68040
+  68882
+
+<scratch>/s2b-impl/moira-q20/Tests/Unit/FpuExecTests.cpp:629: ERROR: CHECK( cpu.reg.pc0 == fpuHandler(52) ) is NOT correct!
+  values: CHECK( 36930 == 36928 )
+
+<scratch>/s2b-impl/moira-q20/Tests/Unit/FpuExecTests.cpp:630: ERROR: CHECK( cpu.read16(cpu.reg.sp + 6) == 52 * 4 ) is NOT correct!
+  values: CHECK( 37072 == 208 )
+
+Moira FPU vs. UAE: 2000 iterations, seed 1
+
+
+Test                             Checks   Failures   Accepted
+double -> extended (040)           2000          0          0
+double -> extended (6888x)         2000          0          0
+extended -> double (040)           2000          0        138
+extended -> double (6888x)         2000          0        127
+extended -> int16 (040)            2000          0          0
+extended -> int16 (6888x)          2000          0          0
+extended -> int32 (040)            2000          0        103
+extended -> int32 (6888x)          2000          0        139
+extended -> int8 (040)             2000          0        138
+extended -> int8 (6888x)           2000          0        116
+extended -> packed (040)           2000          0         23
+extended -> packed (6888x)         2000          0         25
+extended -> single (040)           2000          0        126
+extended -> single (6888x)         2000          0        135
+fabs (040)                         2000          0        127
+fabs (6888x)                       2000          0        132
+facos                              2000          0        391
+fadd (040)                         2000          0         30
+fadd (6888x)                       2000          0         46
+fasin                              2000          0        174
+fatan                              2000          0        304
+fatanh                             2000          0        254
+fcos                               2000          0        837
+fcosh                              2000          0        125
+fdabs (040)                        2000          0        190
+fdadd (040)                        2000          0         49
+fddiv (040)                        2000          0        174
+fdiv (040)                         2000          0        132
+fdiv (6888x)                       2000          0        120
+fdmove (040)                       2000          0        205
+fdmul (040)                        2000          0        232
+fdneg (040)                        2000          0        177
+fdsqrt (040)                       2000          0         95
+fdsub (040)                        2000          0         52
+fetox                              2000          0        319
+fetoxm1                            2000          0         98
+fetoxm1 (tiny)                     8000          0       2870
+fgetexp (6888x)                    2000          0          0
+fgetman (6888x)                    2000          0          0
+fint (040)                         2000          0          0
+fint (6888x)                       2000          0          0
+fintrz (040)                       2000          0          0
+fintrz (6888x)                     2000          0          0
+flog10                             2000          0        231
+flog2                              2000          0        391
+flogn                              2000          0        225
+flognp1                            2000          0        293
+fmod (6888x)                       2000          0        178
+fmove (040)                        2000          0        142
+fmove (6888x)                      2000          0        137
+fmul (040)                         2000          0        159
+fmul (6888x)                       2000          0        158
+fneg (040)                         2000          0        136
+fneg (6888x)                       2000          0        136
+frem (6888x)                       2000          0         91
+fsabs (040)                        2000          0        181
+fsadd (040)                        2000          0         48
+fscale (6888x)                     2000          0        232
+fsdiv (040)                        2000          0        180
+fsgldiv (6888x)                    2000          0          0
+fsglmul (6888x)                    2000          0          1
+fsin                               2000          0        747
+fsinh                              2000          0        374
+fsmove (040)                       2000          0        166
+fsmul (040)                        2000          0        249
+fsneg (040)                        2000          0        196
+fsqrt (040)                        2000          0         55
+fsqrt (6888x)                      2000          0         68
+fssqrt (040)                       2000          0         87
+fssub (040)                        2000          0         40
+fsub (040)                         2000          0         41
+fsub (6888x)                       2000          0         40
+ftan                               2000          0        852
+ftanh                              2000          0        198
+ftentox                            2000          0        342
+ftwotox                            2000          0        296
+packed -> extended (040)           2000          0          0
+packed -> extended (6888x)         2000          0          0
+single -> extended (040)           2000          0          0
+single -> extended (6888x)         2000          0          0
+===============================================================================
+[doctest] test cases:  192 |  191 passed | 1 failed | 0 skipped
+[doctest] assertions: 6563 | 6561 passed | 2 failed |
+[doctest] Status: FAILURE!

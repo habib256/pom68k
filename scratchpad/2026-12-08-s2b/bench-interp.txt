@@ -1,0 +1,17 @@
+q605 interleaved A/B, 5 repeats x 2 arms ABBA, 3000 frames per run, built Dec  9 2026 00:40:06
+  q605 warmup pair 1 discarded
+  q605 pair1  nowindow  24.55s   window    13.55s   (nowindow first)
+  q605 pair2  nowindow  24.44s   window    13.46s   (window first)
+  q605 pair3  nowindow  24.48s   window    13.46s   (nowindow first)
+  q605 pair4  nowindow  24.51s   window    13.48s   (window first)
+  q605 pair5  nowindow  24.40s   window    13.49s   (nowindow first)
+
+  nowindow median  24.48s  (24.40-24.55, spread 0.6%)
+  window   median  13.48s  (13.46-13.55, spread 0.7%)
+  delta -44.9%  ·  floor 1.0% (arm spreads 0.6/0.7%, host 1.0%)  ·  5 repeats ABBA
+  fp=ab22180f604bf087  ·  built Dec  9 2026 00:40:06  ·  load 6.46 7.56 8.70 -> load 6.02 6.82 8.19
+  knobs: POM68K_BENCH_FETCH_WINDOW=1  POM68K_BENCH_COMPARE=5
+  HOST BUSY: 1-min load 6.46 against a bar of 4.0 (16 hardware threads / 4).
+  Another process had the machine during this run — every number above is PROVISIONAL.
+  Re-run when the host is quiet; do not record, quote or revert anything on this one.
+rc=1

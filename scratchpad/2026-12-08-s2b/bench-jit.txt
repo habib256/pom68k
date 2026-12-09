@@ -1,0 +1,14 @@
+q605 interleaved A/B, 5 repeats x 2 arms ABBA, 3000 frames per run, built Dec  9 2026 02:06:33
+  q605 warmup pair 1 discarded
+  q605 pair1  nowindow  23.58s   window    12.80s   (nowindow first)
+  q605 pair2  nowindow  22.95s   window    12.62s   (window first)
+  q605 pair3  nowindow  22.72s   window    12.32s   (nowindow first)
+  q605 pair4  nowindow  22.74s   window    12.33s   (window first)
+  q605 pair5  nowindow  22.72s   window    12.32s   (nowindow first)
+
+  nowindow median  22.74s  (22.72-23.58, spread 3.8%)
+  window   median  12.33s  (12.32-12.80, spread 3.9%)
+  delta -45.8%  ·  floor 3.9% (arm spreads 3.8/3.9%, host 1.0%)  ·  5 repeats ABBA
+  fp=ab22180f604bf087  ·  built Dec  9 2026 02:06:33  ·  load 3.16 5.48 6.43 -> load 2.05 3.86 5.62
+  knobs: POM68K_CPU_ENGINE=jit  POM68K_BENCH_FETCH_WINDOW=1  POM68K_BENCH_COMPARE=5
+rc=0

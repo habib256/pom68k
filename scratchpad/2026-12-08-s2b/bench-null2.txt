@@ -1,0 +1,16 @@
+q605 NULL experiment (A vs A), 5 repeats x 2 arms ABBA, 3000 frames per run, built Dec  9 2026 00:40:06
+  q605 warmup pair 1 discarded
+  q605 pair1  nowindow  19.78s   null(A)   19.76s   (nowindow first)
+  q605 pair2  nowindow  19.80s   null(A)   19.85s   (null(A) first)
+  q605 pair3  nowindow  19.89s   null(A)   19.90s   (nowindow first)
+  q605 pair4  nowindow  19.78s   null(A)   19.79s   (null(A) first)
+  q605 pair5  nowindow  19.87s   null(A)   19.75s   (nowindow first)
+
+  nowindow median  19.80s  (19.78-19.89, spread 0.6%)
+  null(A)  median  19.79s  (19.75-19.90, spread 0.8%)
+  delta -0.0%  ·  floor 1.0% (arm spreads 0.6/0.8%, host 1.0%)  ·  5 repeats ABBA
+  fp=ab22180f604bf087  ·  built Dec  9 2026 00:40:06  ·  load 2.00 2.82 4.78 -> load 2.00 2.41 4.23
+  knobs: POM68K_BENCH_FETCH_WINDOW=1  POM68K_BENCH_NULL=1  POM68K_BENCH_COMPARE=5
+  NULL EXPERIMENT: nothing differed between the arms, so 0.8% is this host's MEASURED floor,
+  not a result. Record 8 permille as host_wallclock/any/<host>/noise_floor_permille (policy says 1.0%).
+rc=0
