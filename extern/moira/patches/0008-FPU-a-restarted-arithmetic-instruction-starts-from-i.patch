@@ -1,7 +1,7 @@
-From e946844df2aee602e3b87f154d0d7517dfc28573 Mon Sep 17 00:00:00 2001
+From eb87efb2f17d941ef7273bced4b5a153516b6847 Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Tue, 24 Nov 2026 01:15:08 +0400
-Subject: [PATCH 08/21] FPU: a restarted arithmetic instruction starts from its
+Subject: [PATCH 08/20] FPU: a restarted arithmetic instruction starts from its
  own operands
 
 An arithmetic FPU instruction stores its result and then prefetches. A bus

@@ -28,7 +28,7 @@
 > decoder) and `jit_lockstep_68000_test` (clock at every boundary).
 >
 > **Stage S2b (2026-12-09), the 68040.** The fetch window is back in the
-> core as queue patch 21 (`Moira::setFetchWindow`, the `fetchSpan()`
+> core as queue patch 20 (`Moira::setFetchWindow`, the `fetchSpan()`
 > delegate, `MMU040::epoch`): after a fetch has passed `translate()` and
 > `read16()`, the following words of the same logical page come from the
 > host span the board's `codeSpan()` declares, while the MMU epoch and the
@@ -1374,7 +1374,7 @@ six across the two — exist because each covers something the others cannot:
 | `jit_lockstep_x64_test` | the code generator at 256 cycles per comparison — long blocks, and a loop closing on itself entirely inside generated code |
 | `jit_lockstep_x64_fine_test` | the code generator at one cycle per comparison |
 | `jit_lockstep_noaccess_test` | x64 + the conservative data path (`POM68K_JIT_ACCESS_THUNK=0`) |
-| `jit_lockstep_a64_coarse_test` | the arm64 generator at 50 cycles per comparison, 5 M comparisons — **AArch64 hosts only** (`cmake/Pom68kJitGates.cmake:345-351`), which is also why it is the one smoke gate an x86-64 developer never sees |
+| `jit_lockstep_a64_coarse_test` | the arm64 generator at 50 cycles per comparison, 5 M comparisons — **AArch64 hosts only** (`cmake/Pom68kJitGates.cmake:360-366`), which is also why it is the one smoke gate an x86-64 developer never sees |
 
 **The oracle corpora, through the translator.** Every pinned SST corpus
 also replays through the engine: `sst68030_jit`/`sst68040_jit`
@@ -1455,7 +1455,7 @@ do not affect an injected session.
 | `POM68K_PERF_HOST_PROFILE` | host architecture | stable performance-policy identity written to metrics; use a named measured host such as `reference_x86_64` or `apple_m4` for wall-clock baselines, never one architecture-wide threshold |
 | `POM68K_JIT_METRICS_FILE` | unset | write the flat `pom68k.jit.metrics.v1` JSON artifact used by CI and fixed-cycle benches |
 | `POM68K_JIT_UNSAFE_BACKEND` | `0` | force an explicitly named backend onto a guest family it does not declare (`JitBackend.cpp`) — for developing that family's support, never for use |
-| `POM68K_JIT_FETCH` | `1` | the instruction-fetch window. On `main` since stage S2b (2026-12-09) it is the core's own 68040 window (queue patch 21, `Moira::setFetchWindow`), armed by `Moira040Cpu` under both engines; `0` leaves the 68040 fetching through the MMU and `read16()` (the fork armed its J1a window from the engine, and from the interpreter via `pomSetInterpWindow`) |
+| `POM68K_JIT_FETCH` | `1` | the instruction-fetch window. On `main` since stage S2b (2026-12-09) it is the core's own 68040 window (queue patch 20, `Moira::setFetchWindow`), armed by `Moira040Cpu` under both engines; `0` leaves the 68040 fetching through the MMU and `read16()` (the fork armed its J1a window from the engine, and from the interpreter via `pomSetInterpWindow`) |
 | `POM68K_JIT_BLOCKS` | *backend* | block discovery and replay (J1b). The default is the ACTIVE BACKEND's answer, not a constant (`blockCacheEnabled(dflt)`): OFF for `threaded`, which measured slower with blocks than with the window alone, ON for a code generator, which has nothing to run without them |
 | `POM68K_JIT_BLOCK_MAX` | `64` | straight-line instruction ceiling per block, itself capped by `caps().maxBlockInstrs` |
 | `POM68K_JIT_HOT` | native `1`, threaded `512` | visits before a recorded block is translated |

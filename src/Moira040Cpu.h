@@ -162,7 +162,7 @@ protected:
 
     Moira040Cpu(Memory& mem, const jit::ResolvedConfig& jitConfig)
         : Base(mem, jit::kGuest68040, jitConfig) {
-        // Queue patch 21: instruction words from the board's RAM/ROM spans
+        // Queue patch 20: instruction words from the board's RAM/ROM spans
         // (MoiraCpu::fetchSpan), under both engines (`threaded` runs his
         // execute()). POM68K_JIT_FETCH=0 turns it off, as it always turned
         // off the fetch window. Gate: fetch_window040_test.

@@ -1,7 +1,7 @@
-From 742cb34539acfd87d560d7a53ab87a67fbbf60a9 Mon Sep 17 00:00:00 2001
+From 84d1ed10deae0eabb962d2a7f47cd7a838475e28 Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Tue, 24 Nov 2026 16:10:16 +0400
-Subject: [PATCH 12/21] 68020 core: the discarded refill is an instruction
+Subject: [PATCH 12/20] 68020 core: the discarded refill is an instruction
  fetch without a cache too
 
 readStatusRefill() sent the discarded program word through readInstr() only
@@ -42,10 +42,10 @@ word before the cycles are counted; with one, the order stays upstream's.
  2 files changed, 7 insertions(+), 5 deletions(-)
 
 diff --git a/Moira/MoiraDataflow_cpp.h b/Moira/MoiraDataflow_cpp.h
-index f277cf9..4bc176f 100644
+index 334d55f..7606a0f 100644
 --- a/Moira/MoiraDataflow_cpp.h
 +++ b/Moira/MoiraDataflow_cpp.h
-@@ -865,10 +865,8 @@ Moira::readStatusRefill()
+@@ -949,10 +949,8 @@ Moira::readStatusRefill()
  {
      u32 addr = C == Core::C68000 ? reg.pc : reg.pc + 2;
      if constexpr (C == Core::C68020) {
@@ -59,7 +59,7 @@ index f277cf9..4bc176f 100644
      (void)read<C, AddrSpace::PROG, Word>(addr);
  }
 diff --git a/Moira/MoiraExec_cpp.h b/Moira/MoiraExec_cpp.h
-index bbb6cb9..af8d2fa 100644
+index e8b9348..b9514af 100644
 --- a/Moira/MoiraExec_cpp.h
 +++ b/Moira/MoiraExec_cpp.h
 @@ -2492,8 +2492,12 @@ Moira::execDbcc(u16 opcode)

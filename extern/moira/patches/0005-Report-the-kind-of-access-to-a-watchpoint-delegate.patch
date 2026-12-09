@@ -1,7 +1,7 @@
-From 4f5244d253e33ad9425f47635c38aa8c72d544d6 Mon Sep 17 00:00:00 2001
+From 29165a449a6ff212b0134dc81919eec0f9432bd2 Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Tue, 24 Nov 2026 00:47:16 +0400
-Subject: [PATCH 05/21] Report the kind of access to a watchpoint delegate
+Subject: [PATCH 05/20] Report the kind of access to a watchpoint delegate
 
 didReachWatchpoint(u32) carries the address only, so a debugger cannot tell
 a read from a write or an instruction fetch, nor see the size: a write
@@ -15,15 +15,26 @@ define the new delegate.
 The program flag is set for the fetches of readInstr() only: a plain
 program read, such as the refill of jumpToVector(), reports false.
 ---
- Moira/MoiraDataflow_cpp.h | 10 +++++-----
+ Moira/MoiraDataflow_cpp.h | 18 +++++++++---------
  Moira/MoiraInterface.h    | 14 ++++++++++++++
- 2 files changed, 19 insertions(+), 5 deletions(-)
+ 2 files changed, 23 insertions(+), 9 deletions(-)
 
 diff --git a/Moira/MoiraDataflow_cpp.h b/Moira/MoiraDataflow_cpp.h
-index c10e895..0b2ac21 100644
+index 059cbb2..2e76330 100644
 --- a/Moira/MoiraDataflow_cpp.h
 +++ b/Moira/MoiraDataflow_cpp.h
-@@ -807,7 +807,7 @@ try
+@@ -847,8 +847,8 @@ Moira::readAcrossPages(u32 logical)
+ 
+     // Check if a watchpoint has been reached
+     if (flags & State::CHECK_WP) {
+-        if (debugger.watchpointMatches(lo, Size(n))) didReachWatchpoint(lo);
+-        if (debugger.watchpointMatches(hi, Size(S - n))) didReachWatchpoint(hi);
++        if (debugger.watchpointMatches(lo, Size(n))) didReachWatchpoint(lo, Size(n), false, false);
++        if (debugger.watchpointMatches(hi, Size(S - n))) didReachWatchpoint(hi, Size(S - n), false, false);
+     }
+ 
+     if constexpr (F & POLL) POLL_IPL;
+@@ -891,7 +891,7 @@ try
  
      // Check if a watchpoint has been reached
      if ((flags & State::CHECK_WP) && debugger.watchpointMatches(addr, S)) {
@@ -32,7 +43,7 @@ index c10e895..0b2ac21 100644
      }
  
      if constexpr (S == Byte) {
-@@ -889,7 +889,7 @@ Moira::readInstr(u32 addr)
+@@ -973,7 +973,7 @@ Moira::readInstr(u32 addr)
  
          // The caches are addressed logically. The MMU is only involved on a miss.
          if ((flags & State::CHECK_WP) && debugger.watchpointMatches(addr, Word)) {
@@ -41,7 +52,7 @@ index c10e895..0b2ac21 100644
          }
          if constexpr (F & POLL) POLL_IPL;
  
-@@ -934,7 +934,7 @@ Moira::readInstr(u32 addr)
+@@ -1018,7 +1018,7 @@ Moira::readInstr(u32 addr)
  
          // Check if a watchpoint has been reached
          if ((flags & State::CHECK_WP) && debugger.watchpointMatches(addr, Word)) {
@@ -50,7 +61,7 @@ index c10e895..0b2ac21 100644
          }
  
          if constexpr (F & POLL) POLL_IPL;
-@@ -1026,7 +1026,7 @@ try
+@@ -1115,7 +1115,7 @@ try
  
      // Check if a watchpoint has been reached
      if ((flags & State::CHECK_WP) && debugger.watchpointMatches(addr, S)) {
@@ -59,7 +70,18 @@ index c10e895..0b2ac21 100644
      }
  
      if constexpr (S == Byte) {
-@@ -1111,7 +1111,7 @@ Moira::readDataCache(u32 addr)
+@@ -1182,8 +1182,8 @@ Moira::writeAcrossPages(u32 logical, u32 val, bool *ci)
+ 
+     // Check if a watchpoint has been reached
+     if (flags & State::CHECK_WP) {
+-        if (debugger.watchpointMatches(lo, Size(n))) didReachWatchpoint(lo);
+-        if (debugger.watchpointMatches(hi, Size(S - n))) didReachWatchpoint(hi);
++        if (debugger.watchpointMatches(lo, Size(n))) didReachWatchpoint(lo, Size(n), true, false);
++        if (debugger.watchpointMatches(hi, Size(S - n))) didReachWatchpoint(hi, Size(S - n), true, false);
+     }
+ 
+     if constexpr (F & POLL) POLL_IPL;
+@@ -1234,7 +1234,7 @@ Moira::readDataCache(u32 addr)
  
      // Check if a watchpoint has been reached
      if ((flags & State::CHECK_WP) && debugger.watchpointMatches(addr, S)) {

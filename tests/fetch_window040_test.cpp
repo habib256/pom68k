@@ -2,7 +2,7 @@
 // VERHILLE Arnaud — Copyright (C) 2026 — GPLv3 (see LICENSE)
 //
 // ── The 68040 instruction-fetch window is not observable ──
-// Queue patch 21 lets a 68LC040/68040 read its instruction words from host
+// Queue patch 20 lets a 68LC040/68040 read its instruction words from host
 // memory (Moira::setFetchWindow, the fetchSpan() delegate) instead of passing
 // the MMU and read16() for every word. It must change nothing the CPU does.
 // Every case here runs the same program on two CPUs, one with the window and

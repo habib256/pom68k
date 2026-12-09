@@ -206,7 +206,7 @@ public:
 
     // His checksum(), for a gate that digests the core at every checkpoint.
     // checksum() passes the state through serialize(), which closes the
-    // 68040's fetch window (queue patch 21), so a lockstep digesting every
+    // 68040's fetch window (queue patch 20), so a lockstep digesting every
     // instruction would never compare a window that outlived one. The window
     // is a cache of a translation, not state: restored after the digest, it
     // is what the CPU would hold had nobody asked. Gates:
@@ -227,7 +227,7 @@ public:
     // MMUs with their ATCs, the FPU with its environment. Debugger flags,
     // delegates, the debugger and the disassembler styles are not in it and
     // keep their live values. The queue patches add no data member (only
-    // locals) but patch 18's CDIS pin, which the patch serializes after
+    // locals) but patch 16's CDIS pin, which the patch serializes after
     // `ipl` (format v43), so his inventory is the vendored core's (CHANGELOG
     // 2026-12-03).
     //

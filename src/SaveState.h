@@ -348,7 +348,7 @@ inline constexpr char     kMagic[8]  = {'P','O','M','6','8','K','S','S'};
 // flushed on load), behind POM68K's LC040 soft-FPU flag. Same state,
 // another layout: a v41 snapshot cannot be read.
 // v43 (2026-12-03): Dirk's stream carries the CPU's /CDIS pin, one byte
-// right after `ipl` (queue patch 18, "68020/68030: the CDIS input disables
+// right after `ipl` (queue patch 16 since 2026-12-09, "68020/68030: the CDIS input disables
 // the caches"); on the GLUE boards it follows VIA2 PB0 (MacIIMemory). A v42
 // reader would read it as nmiTaken.
 // v44 (2026-12-08): Dirk's 6fe8598 reorganises the 68040 ATCs (four-way
@@ -356,7 +356,12 @@ inline constexpr char     kMagic[8]  = {'P','O','M','6','8','K','S','S'};
 // bit of each of the 128 entries and adds the two replacement counters
 // after MMUSR. Both MMUs travel on every model, so a v43 reader would
 // shift every field after the 68040's MMUSR.
-inline constexpr u32      kVersion   = 44;
+// v45 (2026-12-09): Dirk's PR #61 (773ca42, "68040: a faulted write does
+// not restart the instruction") keeps up to two MMU-rejected 68040 writes
+// until the instruction boundary; Moira::serialize() writes them (a count
+// and two address/SSW/data triples) after the completed data cycle, on
+// every model. A v44 reader would shift every field after it.
+inline constexpr u32      kVersion   = 45;
 
 struct Header {
     u32 version     = kVersion;

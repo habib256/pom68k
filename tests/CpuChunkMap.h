@@ -71,6 +71,8 @@ inline constexpr Field kFields[] = {
     {"restart.entryUsp", 4},
     {"dataCycle.completed", 1}, {"dataCycle.pc", 4}, {"dataCycle.addr", 4},
     {"dataCycle.ssw", 2}, {"dataCycle.data", 4},
+    {"writeBacks.count", 4},
+    {"writeBacks.wb x2 (addr, ssw, data)", 2 * 10},
     {"iCache lines (data, tag, valid) x64", 64 * 9},
     {"iCache.latch", 8},
     {"dCache lines (data, tag, valid) x64", 64 * 9},

@@ -1,4 +1,4 @@
-From 9f29e70d16aa45ae95cf4c655cddffe6b3aa9253 Mon Sep 17 00:00:00 2001
+From 12d7847ce867d4f6d4b25092c502821635a28da6 Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Mon, 30 Nov 2026 07:08:54 +0400
 Subject: [PATCH 02/20] 68020: RTE takes a completed data cycle from the frame
@@ -44,49 +44,49 @@ restored. Keep pending exceptions behind that restart, including when a
  8 files changed, 26 insertions(+), 17 deletions(-)
 
 diff --git a/Moira/Moira.cpp b/Moira/Moira.cpp
-index 50b8191..c690d17 100644
+index 0c2d36f..128111b 100644
 --- a/Moira/Moira.cpp
 +++ b/Moira/Moira.cpp
-@@ -251,6 +251,10 @@ Moira::execute()
+@@ -252,6 +252,10 @@ Moira::execute()
          // Slow path: Process flags one by one
          //
-
+ 
 +        // The 68020 restarts on the next step. A saved 68030 state may also
 +        // contain a pending completion from before RTE resumed inline.
 +        const bool resumes = dataCycle.completed && dataCycle.pc == reg.pc0;
 +
          if (flags & (HALTED | TRACE_EXC | TRACING)) {
-
+ 
              // Only continue if the CPU is not halted
-@@ -260,7 +264,7 @@ Moira::execute()
+@@ -261,7 +265,7 @@ Moira::execute()
              }
-
+ 
              // Process pending trace exception (if any)
 -            if (flags & TRACE_EXC) {
 +            if ((flags & TRACE_EXC) && !resumes) {
                  execException(M68kException::TRACE);
                  goto done;
              }
-@@ -272,7 +276,7 @@ Moira::execute()
+@@ -273,7 +277,7 @@ Moira::execute()
          }
-
+ 
          // Process pending interrupt (if any)
 -        if (flags & CHECK_IRQ) {
 +        if ((flags & CHECK_IRQ) && !resumes) {
-
+ 
              try {
                  if (checkForIrq()) goto done;
-@@ -317,6 +321,8 @@ Moira::execute()
-
+@@ -318,6 +322,8 @@ Moira::execute()
+ 
      done:
-
+ 
 +        if (resumes && dataCycle.pc == reg.pc0) dataCycle.completed = false;
 +
          // The next instruction starts where the prefetch queue points to
          advancePC0();
-
+ 
 diff --git a/Moira/Moira.h b/Moira/Moira.h
-index 5f736a9..c86dc28 100644
+index 026a965..edd0f4b 100644
 --- a/Moira/Moira.h
 +++ b/Moira/Moira.h
 @@ -161,7 +161,7 @@ protected:
@@ -97,12 +97,12 @@ index 5f736a9..c86dc28 100644
 +    // A faulted data cycle that the bus error handler has completed (68020, 68030)
      DataCycle dataCycle {};
  
-     // Set while CAS, CAS2, or TAS accesses its operand (read-modify-write cycle)
+     // Faulted writes that are reported at the next instruction boundary (68040)
 diff --git a/Moira/MoiraDataflow.h b/Moira/MoiraDataflow.h
-index 2bce024..4825cdc 100644
+index b53cd53..634f156 100644
 --- a/Moira/MoiraDataflow.h
 +++ b/Moira/MoiraDataflow.h
-@@ -177,7 +177,7 @@ template <Flags F = 0> StackFrame makeFrame(u32 addr);
+@@ -189,7 +189,7 @@ template <Flags F = 0> StackFrame makeFrame(u32 addr);
  // and a 68040 is derived from it.
  template <Size S, bool W> void completeBusError(BusError &e, u32 addr, bool instructionFetch = false);
  
@@ -112,7 +112,7 @@ index 2bce024..4825cdc 100644
  template <Size S, bool W> bool completesDataCycle(u32 addr, u32 &val);
  
 diff --git a/Moira/MoiraDataflow_cpp.h b/Moira/MoiraDataflow_cpp.h
-index edd1ec1..1c35583 100644
+index 2a64590..feb0ca4 100644
 --- a/Moira/MoiraDataflow_cpp.h
 +++ b/Moira/MoiraDataflow_cpp.h
 @@ -756,7 +756,7 @@ Moira::read(u32 addr)
@@ -124,7 +124,7 @@ index edd1ec1..1c35583 100644
      if constexpr (C == Core::C68020) {
          if (dataCycle.completed) { u32 val; if (completesDataCycle<S, false>(addr, val)) return val; }
      }
-@@ -975,7 +975,7 @@ Moira::write(u32 addr, u32 val)
+@@ -1059,7 +1059,7 @@ Moira::write(u32 addr, u32 val)
          throw AddressError(makeFrame<F|AE_WRITE>(addr));
      }
  
@@ -134,10 +134,10 @@ index edd1ec1..1c35583 100644
          if (dataCycle.completed) { u32 unused; if (completesDataCycle<S, true>(addr, unused)) return; }
      }
 diff --git a/Moira/MoiraExceptions_cpp.h b/Moira/MoiraExceptions_cpp.h
-index 65d379a..87f27d9 100644
+index 598a55c..1e23383 100644
 --- a/Moira/MoiraExceptions_cpp.h
 +++ b/Moira/MoiraExceptions_cpp.h
-@@ -443,6 +443,9 @@ Moira::execAddressError(StackFrame frame, int delay)
+@@ -449,6 +449,9 @@ Moira::execAddressError(StackFrame frame, int delay)
  template <Core C> void
  Moira::execBusError(StackFrame frame, int delay, const Registers *saved)
  {
@@ -147,7 +147,7 @@ index 65d379a..87f27d9 100644
      u16 status = getSR();
  
      // Inform the delegate
-@@ -518,9 +521,6 @@ Moira::execBusError(StackFrame frame, int delay, const Registers *saved)
+@@ -529,9 +532,6 @@ Moira::execBusError(StackFrame frame, int delay, const Registers *saved)
              writeStackFrame1011<C>(status, frame.pc, reg.pc0, 2, frame.ssw, frame.addr, dataOut, stageC, stageB, next);
          }
  
@@ -158,7 +158,7 @@ index 65d379a..87f27d9 100644
  
          // The 68020 follows UAE
 diff --git a/Moira/MoiraExec_cpp.h b/Moira/MoiraExec_cpp.h
-index a84d242..5e2c4a3 100644
+index 35ce3d1..e8b9348 100644
 --- a/Moira/MoiraExec_cpp.h
 +++ b/Moira/MoiraExec_cpp.h
 @@ -4997,7 +4997,7 @@ Moira::execRte(u16 opcode)
@@ -169,7 +169,7 @@ index a84d242..5e2c4a3 100644
 +        if (dataCycle.completed && cpuModel >= CPUModel::M68EC030) resumeInstruction();
      }
  }
-
+ 
 @@ -5134,7 +5134,7 @@ Moira::readRteFrame68020(u16 &newsr, u32 &newpc)
              case 0b1011: size = 92; break;  // Long bus fault frame
          }
@@ -188,7 +188,7 @@ index a84d242..5e2c4a3 100644
  
              u16 ssw = (u16)read<C, AddrSpace::DATA, Word>(frameBase + 0x0A);
  
-@@ -5176,6 +5176,9 @@ Moira::readRteFrame68020(u16 &newsr, u32 &newpc)
+@@ -5185,6 +5185,9 @@ Moira::readRteFrame68020(u16 &newsr, u32 &newpc)
                  newpc = restart.pc;
                  newsr = restart.preSr;
                  rollback = true;
@@ -199,7 +199,7 @@ index a84d242..5e2c4a3 100644
              restart.valid = false;
          }
 diff --git a/Moira/MoiraSerialize_cpp.h b/Moira/MoiraSerialize_cpp.h
-index 7ab814f..292d38e 100644
+index 58e79b4..91cd880 100644
 --- a/Moira/MoiraSerialize_cpp.h
 +++ b/Moira/MoiraSerialize_cpp.h
 @@ -73,7 +73,7 @@ Moira::serialize(A &ar)
@@ -210,9 +210,9 @@ index 7ab814f..292d38e 100644
 +    // Completed data cycle (68020, 68030)
      ar << dataCycle.completed << dataCycle.pc << dataCycle.addr << dataCycle.ssw << dataCycle.data;
  
-     // Subcomponents
+     // Pending write-backs (68040)
 diff --git a/Moira/MoiraTypes.h b/Moira/MoiraTypes.h
-index 6b417e9..bcc362c 100644
+index 8e5d514..f9cb75c 100644
 --- a/Moira/MoiraTypes.h
 +++ b/Moira/MoiraTypes.h
 @@ -508,12 +508,12 @@ struct Restart {

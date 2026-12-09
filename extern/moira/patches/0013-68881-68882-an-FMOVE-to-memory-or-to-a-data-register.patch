@@ -1,7 +1,7 @@
-From 07226d1a33d501cbfbca78333cf889113a763511 Mon Sep 17 00:00:00 2001
+From 0ac5723a12e2e194da5124ebbcc4da585adb5447 Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Wed, 25 Nov 2026 18:00:00 +0400
-Subject: [PATCH 13/21] 68881/68882: an FMOVE to memory or to a data register
+Subject: [PATCH 13/20] 68881/68882: an FMOVE to memory or to a data register
  takes a mid-instruction exception
 
 MC68881/MC68882UM 6.1: "FPCP instruction exceptions that arise from the
@@ -64,12 +64,12 @@ unchanged.
  3 files changed, 57 insertions(+), 10 deletions(-)
 
 diff --git a/Moira/MoiraExceptions.h b/Moira/MoiraExceptions.h
-index 008fcb2..af0853f 100644
+index 5444637..bd686ef 100644
 --- a/Moira/MoiraExceptions.h
 +++ b/Moira/MoiraExceptions.h
 @@ -26,7 +26,7 @@ template <Core C> void writeStackFrame0010(u16 sr, u32 pc, u32 ia, u16 nr);
  template <Core C> void writeStackFrame0011(u16 sr, u32 pc, u32 ea, u16 nr);
- template <Core C> void writeStackFrame0111(u16 sr, u32 pc, u16 nr, u16 ssw, u32 addr, u32 dataOut);
+ template <Core C> void writeStackFrame0111(u16 sr, u32 pc, u16 nr, const StackFrame &fault, const StackFrame *wb3 = nullptr);
  template <Core C> void writeStackFrame1000(StackFrame &frame, u16 sr, u32 pc, u32 ia, u16 nr, u32 addr);
 -template <Core C> void writeStackFrame1001(u16 sr, u32 pc, u32 ia, u16 nr);
 +template <Core C> void writeStackFrame1001(u16 sr, u32 pc, u32 ia, u16 nr, u16 op, u32 ea);
@@ -100,10 +100,10 @@ index 008fcb2..af0853f 100644
  
  // Takes a pending floating-point arithmetic exception (returns false if none is pending)
 diff --git a/Moira/MoiraExceptions_cpp.h b/Moira/MoiraExceptions_cpp.h
-index d8575e7..cb901c0 100644
+index 1740d50..cfb56b7 100644
 --- a/Moira/MoiraExceptions_cpp.h
 +++ b/Moira/MoiraExceptions_cpp.h
-@@ -225,9 +225,30 @@ Moira::writeStackFrame1000(StackFrame &frame, u16 sr, u32 pc, u32 ia, u16 nr, u3
+@@ -231,9 +231,30 @@ Moira::writeStackFrame1000(StackFrame &frame, u16 sr, u32 pc, u32 ia, u16 nr, u3
  }
  
  template <Core C> void
@@ -135,7 +135,7 @@ index d8575e7..cb901c0 100644
  }
  
  template <Core C> void
-@@ -762,16 +783,23 @@ Moira::execFpuTrap(u16 vector, bool post, u32 ea)
+@@ -812,16 +833,23 @@ Moira::execFpuTrap(u16 vector, bool post, u32 ea)
      // Inform the delegate
      willExecute(M68kException::FPU_ARITHMETIC, vector);
  

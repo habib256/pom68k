@@ -34,8 +34,8 @@ branch is `tools/dirk_moira/`.
 
 | Class | Meaning | Rows |
 |---|---|---|
-| COVERED | his `master` has the equivalent | 56 |
-| UPSTREAM-GAP | general 68k behaviour his `master` lacks or does differently; candidates to report | 55 |
+| COVERED | his `master` has the equivalent | 57 |
+| UPSTREAM-GAP | general 68k behaviour his `master` lacks or does differently; candidates to report | 54 |
 | MAC-LAYER | POM68K-specific (Mac needs, JIT, save states, debugger, host speed): the layer on top | 18 |
 | OBSOLETE | cannot arise on his design, or records only | 27 |
 | UNSURE | needs a capture | 2 |
@@ -167,7 +167,7 @@ U = UNSURE. "Split" marks a row whose items fall in different classes.
 | 49 | O | no environment reads |
 | 50 | G | enabled exceptions are posted and taken pre-instruction (format $0); left: OVFL/UNFL not nonmaskable on the 040, the destination kept only for SNAN/OPERR/DZ, FMOVE out takes an enabled exception at once with format $3, integer-destination SNAN/OPERR nonmaskable only with queue patch 7 |
 | 51 | G | FSAVE writes NULL/IDLE/UNIMP (UNIMP since PR #49); no BUSY/E1/E3 frame with the intermediate result, and FSAVE discards a pending trap |
-| 52 | G | split: CLR covered; the last write is the restart-model difference; a handler's DF-clear completion is honoured upstream on the 68030 (`67e7a46`, PR #56); the 68020 and the second word of a split long need queue patches 2 and 3 (local) |
+| 52 | G | split: CLR covered; the last write is the restart-model difference (since PR #61, `773ca42`, a 68040 write the MMU rejects is held and the instruction ends; MOVEM restarts by queue patch 21); a handler's DF-clear completion is honoured upstream on the 68030 (`67e7a46`, PR #56); the 68020 and the second word of a split long need queue patches 2 and 3 (local) |
 | 53 | C | FRESTORE takes a format error for a foreign version or an unknown size; a 6888x refuses $41 (PR #48) |
 | 54 | C | PTEST invalid at level limit |
 | 55 | M | split: interpreter-armed window; assert part O |
@@ -186,7 +186,7 @@ U = UNSURE. "Split" marks a row whose items fall in different classes.
 | 68 | G | 040 read-fill faults (040 cache model) |
 | 69 | G | 040 write-allocate frames (040 cache model) |
 | 70 | G | 040 push-fault frames (040 cache model) |
-| 71 | G | MA never set; a page-crossing operand is translated once, at its first byte |
+| 71 | C | a page-crossing operand is translated page by page and a 68040 second-page fault sets MA: upstream since PR #62 (`d34a1b6`, merged 2026-12-09), which replaced queue patch 15 |
 | 72 | G | split: a descriptor /BERR no longer escapes — the walk ends as on an invalid descriptor and the access takes an ATC fault on its logical address (Dirk's PR #50 merge, 35f46bf, 68040 and 68030); U is still written eagerly at every level |
 | 73 | C | 040 ATC keeps R/W/S and PA on failure |
 | 74 | G | 040 MOVEM restarts (repeats memory indirection) |

@@ -1,7 +1,7 @@
-From f817a7ee992e8cf7fc19ae356ce72d5871e316dc Mon Sep 17 00:00:00 2001
+From 172391daa59994067ee47639c565140cf813025b Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Tue, 24 Nov 2026 07:53:08 +0400
-Subject: [PATCH 10/21] Restore 68000 address error frame timing in DEFAULT
+Subject: [PATCH 10/20] Restore 68000 address error frame timing in DEFAULT
  mode
 
 In the default configuration, the idle before the group-0 frame of a 68000
@@ -16,10 +16,10 @@ this timing. A capture of an address error on a real 68000 settles it.
  1 file changed, 12 insertions(+), 3 deletions(-)
 
 diff --git a/Moira/MoiraExceptions_cpp.h b/Moira/MoiraExceptions_cpp.h
-index 87f27d9..d8575e7 100644
+index 1e23383..1740d50 100644
 --- a/Moira/MoiraExceptions_cpp.h
 +++ b/Moira/MoiraExceptions_cpp.h
-@@ -388,7 +388,17 @@ Moira::execAddressError(StackFrame frame, int delay)
+@@ -394,7 +394,17 @@ Moira::execAddressError(StackFrame frame, int delay)
  
      // Interrupts are taken at an instruction boundary
      reg.pc = reg.pc0;
@@ -38,7 +38,7 @@ index 87f27d9..d8575e7 100644
  
      // A misaligned stack pointer will cause a double fault
      if (misaligned<C>(reg.sp)) throw DoubleFault();
-@@ -396,8 +406,7 @@ Moira::execAddressError(StackFrame frame, int delay)
+@@ -402,8 +412,7 @@ Moira::execAddressError(StackFrame frame, int delay)
      // Write stack frame
      if constexpr (C == Core::C68000) {
  

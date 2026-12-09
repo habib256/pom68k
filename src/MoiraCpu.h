@@ -85,7 +85,7 @@ constexpr bool boardCiin(moira::u32 phys) {
 // The port a board presents to a bus cycle at a physical address: its width
 // (Moira::dsack, asked on every data cycle, cache fill and code fetch of the
 // 020/030 path) and, for a 32-bit port, its termination (Moira::sterm,
-// asked by a 68030 on a cache miss only: queue patch 19). Same ownership as
+// asked by a 68030 on a cache miss only: queue patch 17). Same ownership as
 // CIIN: the memory class answers with a static constexpr busPort() and its
 // evidence; a class that states nothing gets Moira's own defaults (16 bits;
 // STERM | CBACK on a 32-bit port), which is what the 68040 boards and the
@@ -145,7 +145,7 @@ protected:
     moira::u8 dsack(moira::u32 phys) const override { return boardBusPort<Memory>(phys).dsack; }
     moira::u8 sterm(moira::u32 phys) const override { return boardBusPort<Memory>(phys).sterm; }
 
-    // Queue patch 21's delegate: the host bytes behind a physical page, for
+    // Queue patch 20's delegate: the host bytes behind a physical page, for
     // the 68040's instruction-fetch window (Moira::setFetchWindow, armed by
     // Moira040Cpu). codeSpan() is the contract the delegate asks for: plain
     // RAM or ROM only, read exactly as read16() reads it, no side effect,

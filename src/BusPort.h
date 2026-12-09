@@ -37,7 +37,7 @@ inline constexpr BusPort kPort16{kDsack16, 0};                  // 16-bit, DSACK
 inline constexpr BusPort kPort8{kDsack8, 0};                    // 8-bit, DSACKx
 
 // Moira's answer for a host that states nothing: dsack() = DSACK_16, and
-// sterm() = STERM | CBACK on a 32-bit port, else 0 (queue patch 19).
+// sterm() = STERM | CBACK on a 32-bit port, else 0 (queue patch 17).
 constexpr BusPort coreDefault(std::uint8_t dsack) {
     return {dsack, dsack == kDsack32 ? std::uint8_t(kSterm | kCback) : std::uint8_t(0)};
 }

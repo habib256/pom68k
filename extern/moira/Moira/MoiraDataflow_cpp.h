@@ -743,57 +743,6 @@ Moira::writeLongSplit(u32 addr, u32 val)
     }
 }
 
-template <Core C, Size S, Flags F> u32
-Moira::readAcross(u32 lo, u32 hi, u32 n)
-{
-    // Byte i of the operand is at lo + i on the first page and at hi + i - n
-    // on the second. A word whose bytes lie on different pages is read as two
-    // bytes.
-    auto at = [&](u32 i) { return (i < n ? lo + i : hi + i - n) & addrMask<C>(); };
-    auto word = [&](u32 i) {
-        if (i + 1 != n) return u32(read16(at(i)));
-        u32 result = u32(read8(at(i))) << 8;
-        return result | read8(at(i + 1));
-    };
-
-    if constexpr (S == Word) {
-
-        if constexpr (F & POLL) POLL_IPL;
-        return word(0);
-    }
-
-    u32 result;
-    try { result = word(0) << 16; } catch (BusError &e) { e.upperWord = true; throw; }
-    if constexpr (F & POLL) POLL_IPL;
-    try { result |= word(2); } catch (BusError &e) { e.upperWord = false; throw; }
-    return result;
-}
-
-template <Core C, Size S, Flags F> void
-Moira::writeAcross(u32 lo, u32 hi, u32 n, u32 val)
-{
-    // See readAcross()
-    auto at = [&](u32 i) { return (i < n ? lo + i : hi + i - n) & addrMask<C>(); };
-    auto word = [&](u32 i, u16 v) {
-        if (i + 1 != n) { write16(at(i), v); return; }
-        write8(at(i), u8(v >> 8));
-        write8(at(i + 1), u8(v));
-    };
-
-    if constexpr (S == Word) {
-
-        if constexpr (F & POLL) POLL_IPL;
-        if constexpr (F & COMMIT_IRD) commitIrd<C>();
-        word(0, u16(val));
-        return;
-    }
-
-    try { word(0, u16(val >> 16)); } catch (BusError &e) { e.upperWord = true; throw; }
-    if constexpr (F & POLL) POLL_IPL;
-    if constexpr (F & COMMIT_IRD) commitIrd<C>();
-    try { word(2, u16(val)); } catch (BusError &e) { e.upperWord = false; throw; }
-}
-
 template <Core C, AddrSpace AS, Size S, Flags F> u32
 Moira::read(u32 addr)
 {
@@ -845,6 +794,85 @@ Moira::read(u32 addr)
     }
 }
 
+template <Size S> bool
+Moira::crossesPage(u32 logical) const
+{
+    // The smallest page comprises 256 bytes (68030)
+    if ((logical & 0xFF) + S <= 0x100) return false;
+
+    return ((logical ^ (logical + S - 1)) & ~mmu.pageMask()) != 0;
+}
+
+template <Core C, bool W, Size S> u32
+Moira::translateAcrossPages(u32 logical, u32 &lo, u32 &hi, bool *ci)
+{
+    /* The operand starts in one page and ends in the next one. The two pages
+     * may be mapped anywhere, so each part is translated on its own. Both
+     * translations are carried out before the first bus cycle is started.
+     */
+    u8 fc = getFC();
+
+    // Number of bytes in the first page
+    u32 n = (0 - logical) & 3;
+
+    lo = translate<C, W, S>(logical, fc, ci);
+
+    try {
+
+        bool ci2;
+        hi = translate<C, W, S>(logical + n, fc, &ci2);
+        if (ci) *ci |= ci2;
+
+    } catch (BusError &e) {
+
+        // The 68030 reports the address of the faulted bus cycle. The 68040
+        // reports the address of the first byte and marks the access: "MA is
+        // set if an ATC fault occurs for second-page access that spans two
+        // pages in memory" (MC68040UM 8.4.6.2).
+        if (cpuModel >= CPUModel::M68EC040) {
+            e.stackFrame.addr = logical;
+            e.stackFrame.ssw |= SSW040::MA;
+        }
+        throw;
+    }
+
+    return n;
+}
+
+template <Core C, Size S, Flags F> u32
+Moira::readAcrossPages(u32 logical)
+{
+    u32 lo, hi;
+    u32 n = translateAcrossPages<C, false, S>(logical, lo, hi);
+
+    // Check if a watchpoint has been reached
+    if (flags & State::CHECK_WP) {
+        if (debugger.watchpointMatches(lo, Size(n))) didReachWatchpoint(lo, Size(n), false, false);
+        if (debugger.watchpointMatches(hi, Size(S - n))) didReachWatchpoint(hi, Size(S - n), false, false);
+    }
+
+    if constexpr (F & POLL) POLL_IPL;
+
+    // The transfer is split into aligned byte and word cycles (MC68040UM 7.3)
+    u32 result = 0;
+
+    for (u32 i = 0; i < S; ) {
+
+        u32 addr = (i < n ? lo + i : hi + i - n) & addrMask<C>();
+        u32 left = (i < n ? n : S) - i;
+
+        if ((addr & 1) || left == 1) {
+            result = result << 8 | read8(addr);
+            i += 1;
+        } else {
+            result = result << 16 | read16(addr);
+            i += 2;
+        }
+    }
+
+    return result;
+}
+
 template <Core C, Size S, Flags F> u32
 Moira::readBus(u32 logical)
 try
@@ -853,25 +881,17 @@ try
 
     u32 result;
 
+    // A misaligned operand may reside in two pages
+    if constexpr (C == Core::C68020 && S != Byte) {
+        if ((flags & State::MMU) && crossesPage<S>(logical)) return readAcrossPages<C, S, F>(logical);
+    }
+
     // Derive the physical address
     u32 addr = translate<C, false, S>(logical, getFC());
-
-    // A misaligned access may cross into a page that is mapped elsewhere.
-    // Pages are aligned and at least 256 bytes long, so only an access that
-    // runs past a 256-byte boundary can cross one (see translateAcross).
-    u32 next = 0, n = 0;
-    if constexpr (C == Core::C68020 && S != Byte) {
-        if ((logical & 0xFF) + S > 0x100 && mmu.isEnabled() &&
-            translateAcross<C, false, S>(logical, addr, next)) n = 4 - (logical & 3);
-    }
 
     // Check if a watchpoint has been reached
     if ((flags & State::CHECK_WP) && debugger.watchpointMatches(addr, S)) {
         didReachWatchpoint(addr, S, false, false);
-    }
-
-    if constexpr (C == Core::C68020 && S != Byte) {
-        if (n) return readAcross<C, S, F>(addr, next, n);
     }
 
     if constexpr (S == Byte) {
@@ -1113,25 +1133,17 @@ try
 {
     if constexpr (MOIRA_REPORT_BUS_ACCESS) willAccessBus(logical, S, true);
 
+    // A misaligned operand may reside in two pages
+    if constexpr (C == Core::C68020 && S != Byte) {
+        if ((flags & State::MMU) && crossesPage<S>(logical)) { writeAcrossPages<C, S, F>(logical, val, ci); return; }
+    }
+
     // Derive the physical address
     u32 addr = translate<C, true, S>(logical, getFC(), ci);
-
-    // A misaligned access may cross into a page that is mapped elsewhere.
-    // Pages are aligned and at least 256 bytes long, so only an access that
-    // runs past a 256-byte boundary can cross one (see translateAcross).
-    u32 next = 0, n = 0;
-    if constexpr (C == Core::C68020 && S != Byte) {
-        if ((logical & 0xFF) + S > 0x100 && mmu.isEnabled() &&
-            translateAcross<C, true, S>(logical, addr, next)) n = 4 - (logical & 3);
-    }
 
     // Check if a watchpoint has been reached
     if ((flags & State::CHECK_WP) && debugger.watchpointMatches(addr, S)) {
         didReachWatchpoint(addr, S, true, false);
-    }
-
-    if constexpr (C == Core::C68020 && S != Byte) {
-        if (n) { writeAcross<C, S, F>(addr, next, n, val); return; }
     }
 
     if constexpr (S == Byte) {
@@ -1183,7 +1195,41 @@ catch (BusError &e)
 {
     // Tell the fault handler whether the access was a read or a write and what data it carried
     if constexpr (C == Core::C68020) { e.stackFrame.write = true; e.stackFrame.data = val; completeBusError<S, true>(e, logical); }
+
+    // The 68040 keeps a write that the MMU has rejected, and the instruction goes on
+    if constexpr (C == Core::C68020) { if (holdWriteBack(e)) return; }
     throw;
+}
+
+
+template <Core C, Size S, Flags F> void
+Moira::writeAcrossPages(u32 logical, u32 val, bool *ci)
+{
+    u32 lo, hi;
+    u32 n = translateAcrossPages<C, true, S>(logical, lo, hi, ci);
+
+    // Check if a watchpoint has been reached
+    if (flags & State::CHECK_WP) {
+        if (debugger.watchpointMatches(lo, Size(n))) didReachWatchpoint(lo, Size(n), true, false);
+        if (debugger.watchpointMatches(hi, Size(S - n))) didReachWatchpoint(hi, Size(S - n), true, false);
+    }
+
+    if constexpr (F & POLL) POLL_IPL;
+
+    // The transfer is split into aligned byte and word cycles (MC68040UM 7.3)
+    for (u32 i = 0; i < S; ) {
+
+        u32 addr = (i < n ? lo + i : hi + i - n) & addrMask<C>();
+        u32 left = (i < n ? n : S) - i;
+
+        if ((addr & 1) || left == 1) {
+            write8(addr, u8(val >> 8 * (S - i - 1)));
+            i += 1;
+        } else {
+            write16(addr, u16(val >> 8 * (S - i - 2)));
+            i += 2;
+        }
+    }
 }
 
 

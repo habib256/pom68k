@@ -19,7 +19,7 @@
 // as in jit_lockstep_test; POM68K_JIT_LOCKSTEP_FINE_AT=N drops it to one
 // cycle (one instruction) per checkpoint from step N on.
 //
-// The reference runs WITHOUT the 68040 fetch window (queue patch 21) and the
+// The reference runs WITHOUT the 68040 fetch window (queue patch 20) and the
 // translated side with it (POM68K_JIT_FETCH decides, default on), so on the
 // 68040 boards the comparison proves the window as well as the engine: same
 // core bytes, ATC replacement counters included, at every checkpoint. The

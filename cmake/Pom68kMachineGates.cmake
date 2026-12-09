@@ -166,7 +166,7 @@ target_link_libraries(v8_raster_test PRIVATE pom68k_core)
 add_test(NAME v8_raster_test COMMAND v8_raster_test)
 
 # Q8 gate: MEMCjr DAFB stride register + Antelope RAMDAC depth modes.
-# Queue patch 21: the 68040 fetch window against no window, instruction by
+# Queue patch 20: the 68040 fetch window against no window, instruction by
 # instruction, on a test board and on the Quadra 605 map (asset-free).
 add_executable(fetch_window040_test tests/fetch_window040_test.cpp)
 target_link_libraries(fetch_window040_test PRIVATE pom68k_core)
