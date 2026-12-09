@@ -16,7 +16,19 @@
 //   jit_lockstep_board_test q630|q700|centris650|iici|lc3|iivx|pb170|pb180|duo230|se30|iifx [steps]
 //
 // POM68K_JIT_LOCKSTEP_BUDGET (default 50 cycles) is the checkpoint spacing,
-// as in jit_lockstep_test. The boot disk is attached in memory
+// as in jit_lockstep_test; POM68K_JIT_LOCKSTEP_FINE_AT=N drops it to one
+// cycle (one instruction) per checkpoint from step N on.
+//
+// The reference runs WITHOUT the 68040 fetch window (queue patch 21) and the
+// translated side with it (POM68K_JIT_FETCH decides, default on), so on the
+// 68040 boards the comparison proves the window as well as the engine: same
+// core bytes, ATC replacement counters included, at every checkpoint. The
+// digest is MoiraCompat::pomChecksumKeepingWindow, so a window outlives the
+// checkpoint as it would outlive no checkpoint at all, and the windowed side
+// must have received spans (MoiraCpu::pomFetchSpans). POM68K_JIT_LOCKSTEP_REF_WINDOW=1
+// gives the reference the window too (engine agreement alone).
+//
+// The boot disk is attached in memory
 // (writeBack = false) so both machines see identical media. Soft-skips
 // (exit 0) without the board's ROM or a boot disk.
 
@@ -74,7 +86,7 @@ struct State {
     bool halted;
 };
 
-State capture(const moira::Moira& cpu) {
+template <class Cpu> State capture(Cpu& cpu) {
     State s{};
     for (int i = 0; i < 8; i++) { s.d[i] = cpu.getD(i); s.a[i] = cpu.getA(i); }
     s.pc = cpu.getPC();
@@ -84,7 +96,7 @@ State capture(const moira::Moira& cpu) {
     s.vbr = cpu.getVBR();
     s.cacr = cpu.getCACR();
     s.tc040 = cpu.mmu.mmu040.tc;
-    s.core = cpu.checksum();
+    s.core = cpu.pomChecksumKeepingWindow();
     s.sr = cpu.getSR();
     s.clock = cpu.getClock();
     s.halted = cpu.isHalted();
@@ -123,6 +135,12 @@ int run(const char* name, std::function<std::unique_ptr<Mem>()> makeMem,
         std::function<bool(Mem&)> prepare = {}) {
     const std::vector<uint8_t> rom = readFile(romPath);
     static const jit::ResolvedConfig jitConfig = testjit::resolveFromEnvironment();
+    static const jit::ResolvedConfig refConfig = [] {
+        jit::ResolvedConfig c = jitConfig;
+        const char* w = std::getenv("POM68K_JIT_LOCKSTEP_REF_WINDOW");
+        if (!(w && *w == '1')) c.fetchWindow = false;
+        return c;
+    }();
     auto memRef = makeMem();
     auto memJit = makeMem();
     if (!memRef->loadRom(rom) || !memJit->loadRom(rom) ||
@@ -131,7 +149,7 @@ int run(const char* name, std::function<std::unique_ptr<Mem>()> makeMem,
         std::printf("FAIL: [jit_lockstep_board] %s: could not load ROM/disk\n", name);
         return 1;
     }
-    auto cpuRef = makeCpu(*memRef, jitConfig);
+    auto cpuRef = makeCpu(*memRef, refConfig);
     auto cpuJit = makeCpu(*memJit, jitConfig);
     memRef->setCpu(cpuRef.get());
     memJit->setCpu(cpuJit.get());
@@ -163,10 +181,14 @@ int run(const char* name, std::function<std::unique_ptr<Mem>()> makeMem,
     long jitter = 0;
     if (const char* j = std::getenv("POM68K_JIT_LOCKSTEP_JITTER")) jitter = std::atol(j);
     uint64_t rng = 0x9E3779B97F4A7C15ull;
+    long fineAt = -1;
+    if (const char* f = std::getenv("POM68K_JIT_LOCKSTEP_FINE_AT")) fineAt = std::atol(f);
     long fullEvery = 200000;
     if (const char* f = std::getenv("POM68K_JIT_LOCKSTEP_FULL_EVERY")) fullEvery = std::atol(f);
-    std::printf("[jit_lockstep_board] %s backend=%s steps=%ld budget=%ld jitter=%ld full-RAM every %ld\n",
-                name, cpuJit->jit().backendName(), steps, budget, jitter, fullEvery);
+    std::printf("[jit_lockstep_board] %s backend=%s steps=%ld budget=%ld jitter=%ld "
+                "fine from %ld full-RAM every %ld; fetch window: reference %s, translated %s\n",
+                name, cpuJit->jit().backendName(), steps, budget, jitter, fineAt, fullEvery,
+                refConfig.fetchWindow ? "on" : "off", jitConfig.fetchWindow ? "on" : "off");
 
     const uint32_t ramBytes = memRef->ramBytes();
     auto fullRamDiff = [&]() -> uint32_t {
@@ -175,16 +197,21 @@ int run(const char* name, std::function<std::unique_ptr<Mem>()> makeMem,
         return 0xFFFFFFFF;
     };
     uint32_t lastPc[8] = {};
+    // Checkpoints with 68040 translation on (TC.E): the windows that step
+    // the ATC replacement counter. The fine tail is counted apart.
+    long mmuOn = 0, mmuOnFine = 0;
     for (long i = 0; i < steps; i++) {
         lastPc[i & 7] = cpuJit->getPC();
         long b = budget;
-        if (jitter > 0) {
+        if (fineAt >= 0 && i >= fineAt) b = 1;
+        else if (jitter > 0) {
             rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17;
             b = 1 + long(rng % uint64_t(jitter));
         }
         cpuRef->runCycles(b);
         cpuJit->runCycles(b);
         const State r = capture(*cpuRef), j = capture(*cpuJit);
+        if (r.tc040 & 0x8000) { mmuOn++; if (fineAt >= 0 && i >= fineAt) mmuOnFine++; }
         std::string why = describe(r, j);
         uint32_t bad = 0xFFFFFFFF;
         if (why.empty()) {
@@ -213,6 +240,18 @@ int run(const char* name, std::function<std::unique_ptr<Mem>()> makeMem,
                     name, bad, steps);
         return 1;
     }
+    // The 68040 window must have opened on the windowed side, and never on
+    // a reference that runs without it.
+    if (cpuJit->getModel() >= moira::CPUModel::M68LC040 && !self) {
+        if (refConfig.fetchWindow != (cpuRef->pomFetchSpans > 0) ||
+            jitConfig.fetchWindow != (cpuJit->pomFetchSpans > 0)) {
+            std::printf("FAIL: [jit_lockstep_board] %s: fetch spans reference %llu, "
+                        "translated %llu, not what the configuration asks\n", name,
+                        (unsigned long long)cpuRef->pomFetchSpans,
+                        (unsigned long long)cpuJit->pomFetchSpans);
+            return 1;
+        }
+    }
     const auto st = cpuJit->jit().stats().snapshot();
     // The translated side must actually have run translated: blocks, or —
     // the threaded backend's default (POM68K_JIT_BLOCKS unset) — the fetch
@@ -222,8 +261,12 @@ int run(const char* name, std::function<std::unique_ptr<Mem>()> makeMem,
         return 1;
     }
     std::printf("[jit_lockstep_board] OK — %s: %ld steps identical (clock included), "
-                "%lld cycles, full RAM identical; blocks compiled=%llu run=%llu window instrs=%llu\n",
+                "%lld cycles, full RAM identical; fetch spans ref=%llu jit=%llu; "
+                "checkpoints with 040 TC.E %ld (fine tail %ld); "
+                "blocks compiled=%llu run=%llu window instrs=%llu\n",
                 name, steps, (long long)cpuRef->getClock(),
+                (unsigned long long)cpuRef->pomFetchSpans, (unsigned long long)cpuJit->pomFetchSpans,
+                mmuOn, mmuOnFine,
                 (unsigned long long)st.blocksCompiled, (unsigned long long)st.blocksRun,
                 (unsigned long long)st.windowInstrs);
     // Flush causes: a backend whose compile count runs far ahead of its

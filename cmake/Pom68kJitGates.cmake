@@ -235,7 +235,11 @@ set_tests_properties(jit_lockstep_68000_test PROPERTIES
 # The boards with no lockstep of their own (68040: Quadra 630, Quadra 700,
 # Centris 650; 68030: IIci, LC III, IIvx): architectural state + system
 # globals at every checkpoint,
-# the whole of RAM periodically (tests/jit_lockstep_board_test.cpp).
+# the whole of RAM periodically (tests/jit_lockstep_board_test.cpp). The
+# reference runs without the 68040 fetch window (queue patch 21), so on the
+# 68040 boards the comparison proves the window too; the last 100 000
+# checkpoints of the three 68040 gates are one instruction apart (still in
+# the POST, translation off: the MMU-on fine tail is the q630 jitter gate's).
 add_executable(jit_lockstep_board_test tests/jit_lockstep_board_test.cpp)
 target_link_libraries(jit_lockstep_board_test PRIVATE pom68k_core)
 foreach(board IN ITEMS q630 q700 centris650)
@@ -243,6 +247,7 @@ foreach(board IN ITEMS q630 q700 centris650)
              COMMAND jit_lockstep_board_test ${board} 2000000
              WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
     set_tests_properties(jit_lockstep_board_${board}_test PROPERTIES
+                         ENVIRONMENT "POM68K_JIT_LOCKSTEP_FINE_AT=1900000"
                          LABELS "jit;m040" TIMEOUT 1800)
 endforeach()
 # Jittered checkpoints (1..600 cycles apart): the translator's exits fall at
@@ -255,6 +260,12 @@ foreach(board IN ITEMS q630 iici)
                          ENVIRONMENT "POM68K_JIT_LOCKSTEP_JITTER=600"
                          LABELS "jit" TIMEOUT 1800)
 endforeach()
+# The 2 000 000 checkpoints of the gates above end in the ROM's POST, with
+# translation off; this one reaches Mac OS with the 68040 MMU on, so its
+# last 100 000 checkpoints are one instruction apart: the fetch window
+# (queue patch 21) against no window with the ATC replacement counter live.
+set_property(TEST jit_lockstep_board_q630_jitter_test APPEND PROPERTY
+             ENVIRONMENT "POM68K_JIT_LOCKSTEP_FINE_AT=1400000")
 # The threaded backend — the Windows x64 default — on real boards: its
 # default window mode on a 68040 board, its block path on a 68030 board.
 add_test(NAME jit_lockstep_board_q630_threaded_test

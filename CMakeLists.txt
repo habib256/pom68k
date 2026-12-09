@@ -330,10 +330,14 @@ target_link_libraries(moira PUBLIC softfloat68k)
 # compiled into every wrapper, and the class layout depends on them.
 # Mac software relies on address and bus errors (NuBus slot probing, the
 # ROMs' RAM sizing); the compact Macs need the 68000's exact timing.
+# MOIRA_FETCH_WINDOW compiles queue patch 21 in: the 68040 reads its
+# instruction words from the RAM/ROM spans the boards declare (fetchSpan(),
+# src/MoiraCpu.h), armed by Moira040Cpu, off by POM68K_JIT_FETCH=0.
 set(POM68K_MOIRA_DEFS
     MOIRA_PRECISE_TIMING=true
     MOIRA_EMULATE_ADDRESS_ERROR=true
-    MOIRA_EMULATE_BUS_ERROR=true)
+    MOIRA_EMULATE_BUS_ERROR=true
+    MOIRA_FETCH_WINDOW=true)
 target_compile_definitions(moira PUBLIC ${POM68K_MOIRA_DEFS})
 if(EMSCRIPTEN)   # bus/MMU faults are C++ exceptions; default wasm drops `catch`
     target_compile_options(moira PUBLIC -fwasm-exceptions)

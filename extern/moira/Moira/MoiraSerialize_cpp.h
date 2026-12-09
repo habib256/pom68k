@@ -76,6 +76,9 @@ Moira::serialize(A &ar)
     // Completed data cycle (68020, 68030)
     ar << dataCycle.completed << dataCycle.pc << dataCycle.addr << dataCycle.ssw << dataCycle.data;
 
+    // The fetch window is not part of the state. It may not match the restored MMU.
+    closeFetchWindow();
+
     // Subcomponents
     iCache.serialize(ar);
     dCache.serialize(ar);

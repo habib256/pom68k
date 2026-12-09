@@ -17,6 +17,13 @@
 // (nothing in Q605Memory/CudaLle reads the wall clock), so two instances in
 // one process are bit-for-bit reproducible; the ROM alone drives them.
 //
+// The interpreter reference runs WITHOUT the 68040 fetch window (queue patch
+// 21) and the JIT side with it (POM68K_JIT_FETCH, default on): the core
+// digest at every boundary (MoiraCompat::pomChecksumKeepingWindow, ATC
+// replacement counters included) then proves the window on the MEMCjr map
+// as well as the engine. POM68K_JIT_LOCKSTEP_REF_WINDOW=1 gives the
+// reference the window too.
+//
 // Soft-skips (exit 0) when the user-provided ROM is absent.
 
 #include "AssetFingerprint.h"
@@ -179,7 +186,13 @@ int main(int argc, char** argv) {
         testjit::resolveFromEnvironment();
     static Q605Memory memRef(q605Core());
     static Q605Memory memJit(q605Core());
-    static Cpu040 cpuRef(memRef, jitConfig, q605Core().cpu,
+    static const jit::ResolvedConfig refConfig = [] {
+        jit::ResolvedConfig c = jitConfig;
+        const char* w = std::getenv("POM68K_JIT_LOCKSTEP_REF_WINDOW");
+        if (!(w && *w == '1')) c.fetchWindow = false;
+        return c;
+    }();
+    static Cpu040 cpuRef(memRef, refConfig, q605Core().cpu,
                          q605Core().diagnostics);
     static Cpu040 cpuJit(memJit, jitConfig, q605Core().cpu,
                          q605Core().diagnostics);
@@ -317,13 +330,14 @@ int main(int argc, char** argv) {
         // everything his serialize() passes (prefetch queue, cycle budget,
         // interrupt state, restart record, both ATCs with their history
         // bits, the FPU).
-        const bool coreSame = cpuRef.checksum() == cpuJit.checksum();
+        const bool coreSame =
+            cpuRef.pomChecksumKeepingWindow() == cpuJit.pomChecksumKeepingWindow();
         if (same(r, j) && bad == 0xFFFFFFFF && hiddenSame && coreSame) continue;
         if (!coreSame)
             std::printf("[jit_lockstep] core state diverged (checksum "
                         "interp=%016llX jit=%016llX) at interp pc=$%08X\n",
-                        (unsigned long long)cpuRef.checksum(),
-                        (unsigned long long)cpuJit.checksum(), cpuRef.getPC());
+                        (unsigned long long)cpuRef.pomChecksumKeepingWindow(),
+                        (unsigned long long)cpuJit.pomChecksumKeepingWindow(), cpuRef.getPC());
         if (!hiddenSame) {
             std::printf("[jit_lockstep] first hidden CPU/device divergence\n");
             printHiddenDiff(cr, cj, mr, mj);
@@ -359,7 +373,15 @@ int main(int argc, char** argv) {
     // must have retired real instructions AND replayed real blocks, or the
     // comparison above proved only that the interpreter equals itself.
     const jit::Stats::Snapshot s = cpuJit.jit().stats().snapshot();
-    std::printf("[jit_lockstep] OK — %ld steps identical\n", steps);
+    std::printf("[jit_lockstep] OK — %ld steps identical; fetch window reference %s "
+                "(%llu spans), JIT %s (%llu spans)\n", steps,
+                refConfig.fetchWindow ? "on" : "off", (unsigned long long)cpuRef.pomFetchSpans,
+                jitConfig.fetchWindow ? "on" : "off", (unsigned long long)cpuJit.pomFetchSpans);
+    if (refConfig.fetchWindow != (cpuRef.pomFetchSpans > 0) ||
+        jitConfig.fetchWindow != (cpuJit.pomFetchSpans > 0)) {
+        std::printf("[jit_lockstep] FAIL: the fetch window did not run as configured\n");
+        return 1;
+    }
     std::printf("  jit instrs %llu · interp fallback %llu · blocks %llu compiled"
                 " / %llu replayed · window %llu armed (%llu refused)"
                 " · dtlb %llu filled\n",

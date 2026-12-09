@@ -16,25 +16,31 @@
 //     trace, interrupts, restart record, cycle budget). The engine decides
 //     only how many of them to run and when to look again, so it is the
 //     interpreter by construction and the lockstep gates prove it.
-//   * The CODE WINDOW is a view, not a fetch path. In the fork an armed
-//     window served the interpreter's instruction fetches from a host
-//     pointer. Here nothing in his core reads it: his readInstr still
-//     translates and reads the bus for every word. The engine uses the
-//     window to PEEK the words it is about to trace (opcode class, branch
+//   * The CODE WINDOW below is a view, not a fetch path. The engine uses
+//     it to PEEK the words it is about to trace (opcode class, branch
 //     length, the block's embedded copy) and to pin a recorded block to a
-//     (logical page, physical page, length) triple. A stale window can
+//     (logical page, physical page, length) triple. A stale view can
 //     therefore misclassify a trace, never change what is executed.
+//   * The FETCH path of a 68040 is the core's own window since stage S2b:
+//     queue patch 21 (Moira::setFetchWindow, the fetchSpan() delegate in
+//     src/MoiraCpu.h, armed by Moira040Cpu under both engines) serves his
+//     readInstr from the board's RAM/ROM spans while the MMU epoch
+//     (MMU040::epoch) and the supervisor bit hold, advancing the ATC
+//     replacement counter as translate() would. The view below checks the
+//     same epoch.
 //   * No data window, no access thunk (owner's ruling Q7, 2026-12-04):
 //     pomJitProbeData refuses, so an engine that asks gets "not plain
 //     memory" and the instruction stays whole on the interpreter.
-//   * No 68040 cache model (his core has none) and no interpreter-side
-//     window: the constants below say so in the engine's own vocabulary.
+//   * No 68040 cache model (his core has none): the constants below say so
+//     in the engine's own vocabulary.
 //
-// [F] Translation changes are seen at the instruction that makes them
-// (mayMoveMap, below) and at the Mac layer's own map moves (pomJitMapMoved).
-// A guest that rewrites a live page descriptor and relies on the ATC entry
-// being replaced, without PFLUSH, is not seen. Settled by: the MMU epoch
-// in the core, a queue patch of stage S2b (ruling Q2).
+// Translation changes are seen at the instruction that makes them
+// (mayMoveMap, below), at the Mac layer's own map moves (pomJitMapMoved)
+// and, on the 68040, by the MMU epoch of queue patch 21, which also moves
+// when an instruction-ATC entry is replaced (a descriptor rewritten under a
+// live entry without PFLUSH takes effect exactly then, on his core as on
+// the silicon, MC68040UM 3.1.1, 3.3). The 68030 has no epoch: its window
+// is not rebuilt (stage S2c).
 
 #pragma once
 #include "Moira.h"
@@ -97,6 +103,7 @@ public:
         u32  phys = 0;              // physical address of `base`
         u32  len  = 0;              // >= 4 whenever armed
         u32  gen  = 0;              // pomJitMmuGen at validation time
+        u32  epoch = 0;             // MMU040::epoch at validation time
         bool armed = false;
         bool super = false;         // sr.s the translation was proved for
     };
@@ -113,17 +120,20 @@ public:
         pomJitWindow.phys  = phys;
         pomJitWindow.len   = len;
         pomJitWindow.gen   = pomJitMmuGen;
+        pomJitWindow.epoch = mmu.mmu040.epoch;
         pomJitWindow.super = super;
         pomJitWindow.armed = host != nullptr && len >= 4;
     }
     void pomJitDisarm() { pomJitWindow.armed = false; pomJitWindow.host = nullptr; }
 
     // Two words from `addr` lie inside the proved page, under the mapping
-    // and the privilege it was proved for.
+    // and the privilege it was proved for. The 68040's epoch (queue patch
+    // 21) moves on any change to the instruction translation; on the other
+    // models it stands still and the generation alone decides.
     bool pomJitCovers(u32 addr) const {
         const PomJitWindow& w = pomJitWindow;
-        return w.armed && w.gen == pomJitMmuGen && w.super == bool(reg.sr.s) &&
-               u32(addr - w.base) <= w.len - 4;
+        return w.armed && w.gen == pomJitMmuGen && w.epoch == mmu.mmu040.epoch &&
+               w.super == bool(reg.sr.s) && u32(addr - w.base) <= w.len - 4;
     }
     // The caller must have established pomJitCovers(addr).
     u16 pomJitPeek(u32 addr) const {
@@ -184,8 +194,10 @@ public:
     bool pomJitAtcBacked040(u32, bool, bool) const { return false; }
 
     // ── What his core does not have ─────────────────────────────────────
-    // No architectural 68040 cache model, no interpreter-side fetch window,
-    // no post-PMOVE fetch pipe, no per-instruction timing probe. (The
+    // No architectural 68040 cache model, no post-PMOVE fetch pipe, no
+    // per-instruction timing probe. The fork's interpreter-side window
+    // (pomSetInterpWindow) is the core's own since stage S2b, armed by
+    // Moira040Cpu for both engines, so the engine's call is a no-op. (The
     // 68000's bus-stall hook left with stage S2a: its fetches never leave
     // the bus, so the wrapper's read16 charges them.)
     bool pomJitCache040Consumer = false;

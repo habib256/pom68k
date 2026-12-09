@@ -969,10 +969,28 @@ Moira::readInstr(u32 addr)
 
             } else {
 
+                // The fetch window stands in for the MMU and the bus (68040, see setFetchWindow())
+                bool inWindow = MOIRA_FETCH_WINDOW && inFetchWindow(addr);
+
+                if (inWindow && fetchWindow.host) {
+
+                    auto *p = fetchWindow.host + (addr - fetchWindow.base);
+
+                    // The MMU would have found the ATC entry, which counts as an access (MC68040UM 3.3)
+                    if (fetchWindow.atc) mmu.mmu040.atcAccess(FC::USER_PROG);
+                    if (fetchWindow.narrow) budget.penalty += 4;
+
+                    return u16(p[0] << 8 | p[1]);
+                }
+
                 // Without a cache, every fetch is a bus access. The 68020 and 68030 fetch longwords.
                 phys = translate<C, false, Word>(addr & addrMask<C>(), getFC()) & addrMask<C>();
                 result = read16(phys);
                 fill = cpuModel < CPUModel::M68EC040 && iCache.trackFetch(addr & addrMask<C>());
+
+                if constexpr (MOIRA_FETCH_WINDOW) {
+                    if (!inWindow && fetchWindowEnabled) openFetchWindow(addr & addrMask<C>(), phys);
+                }
             }
 
         } catch (BusError &e) {

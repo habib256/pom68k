@@ -204,6 +204,20 @@ public:
         mmu.mmu040.atcFlush();
     }
 
+    // His checksum(), for a gate that digests the core at every checkpoint.
+    // checksum() passes the state through serialize(), which closes the
+    // 68040's fetch window (queue patch 21), so a lockstep digesting every
+    // instruction would never compare a window that outlived one. The window
+    // is a cache of a translation, not state: restored after the digest, it
+    // is what the CPU would hold had nobody asked. Gates:
+    // fetch_window040_test, jit_lockstep_board_test, jit_lockstep_test.
+    moira::u64 pomChecksumKeepingWindow() {
+        const moira::FetchWindow window = fetchWindow;
+        const moira::u64 sum = checksum();
+        fetchWindow = window;
+        return sum;
+    }
+
     // ── Save states ─────────────────────────────────────────────────────
     // The CPU payload is Dirk's Moira::serialize() (1713d64, 1805397): his
     // version, his configuration (CPU, disassembler and coprocessor models)

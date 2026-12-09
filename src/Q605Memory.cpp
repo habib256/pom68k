@@ -627,6 +627,10 @@ void Q605Memory::jitMapChanged() {
     // to reach the CPU's DTLB directly — the guard above is only serviced
     // by the JIT engine's own loop, which the interpreter never enters.
     if (cpu_) cpu_->pomJitDtlbFlush();
+    // The 68040's fetch window (queue patch 21) holds a host pointer for a
+    // logical page; an overlay flip moves the bytes behind the physical page
+    // without touching the MMU, so its epoch cannot see it.
+    if (cpu_) cpu_->closeFetchWindow();
 }
 
 const uint8_t* Q605Memory::codeSpan(uint32_t phys, uint32_t& len) const {

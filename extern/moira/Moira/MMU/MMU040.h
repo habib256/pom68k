@@ -109,6 +109,15 @@ public:
     u8 icounter = 0;
     u8 dcounter = 0;
 
+    /// Changes whenever the translation of an instruction fetch may change:
+    /// a write to TC, ITT0 or ITT1, a new entry in the instruction ATC, a flush
+    /// of the ATCs, or a reset. A new root pointer does not change it: the ATC
+    /// entries stay valid until they are flushed (MC68040UM 3.1.1). The value
+    /// has no meaning of its own, and it is not part of a snapshot. It tells
+    /// the CPU whether a translation it has kept is still the one the MMU
+    /// would return (see FetchWindow).
+    u32 epoch = 0;
+
 
     //
     // Constructing
@@ -196,6 +205,9 @@ public:
     /// if all are valid, the entry the replacement counter points to.
     Atc040Entry &atcInsert(u32 addr, u8 fc, u32 physical, u32 status, Atc040Entry *line = nullptr);
 
+    /// Counts an ATC access (advances the replacement counter)
+    void atcAccess(u8 fc) { auto &c = counter(fc); c = (c + 1) & 3; }
+
     /// Invalidates all ATC entries
     void atcFlush();
     /// Invalidates all ATC entries. Global entries are only affected if `global` is set.
@@ -214,9 +226,6 @@ private:
 
     // Returns the first line of the set a logical address belongs to
     int atcSet(u32 addr) const { return int((addr >> ((tc & TC040_PAGE_8K) ? 13 : 12)) & 0xF) * ATC040_WAYS; }
-
-    // Counts an ATC access (advances the replacement counter)
-    void atcAccess(u8 fc) { auto &c = counter(fc); c = (c + 1) & 3; }
 
     // Handles everything translate() does not handle inline
     std::optional<u32> translateSlow(u32 addr, u8 fc, bool write, bool *ci, Atc040Entry *hit);

@@ -145,6 +145,26 @@ protected:
     moira::u8 dsack(moira::u32 phys) const override { return boardBusPort<Memory>(phys).dsack; }
     moira::u8 sterm(moira::u32 phys) const override { return boardBusPort<Memory>(phys).sterm; }
 
+    // Queue patch 21's delegate: the host bytes behind a physical page, for
+    // the 68040's instruction-fetch window (Moira::setFetchWindow, armed by
+    // Moira040Cpu). codeSpan() is the contract the delegate asks for: plain
+    // RAM or ROM only, read exactly as read16() reads it, no side effect,
+    // nothing while a ROM overlay is up. The core asks once per page and
+    // MMU epoch, on a 68LC040/68040 only; each map's jitMapChanged() closes
+    // the window when the bytes behind a physical address change meaning.
+    // pomFetchSpans counts the spans served, so a differential gate can tell
+    // a window that ran from one that never opened.
+    const moira::u8* fetchSpan(moira::u32 phys, moira::u32& len) const override {
+        const moira::u8* p = mem_.codeSpan(phys, len);
+        if (p) ++pomFetchSpans;
+        return p;
+    }
+
+public:
+    mutable moira::u64 pomFetchSpans = 0;
+
+protected:
+
     // Moira's disassembler falls back to read16() unless this is overridden,
     // which sent every disassembly read through the LIVE bus: device registers
     // with read side effects (SCC status latches, IWM state lines) and, on

@@ -60,10 +60,10 @@ ses gates enregistrés absents dans `cmake/pom68k_jit_gates.tsv`. Bascule et
 Tout le reste (jalons produit, vitesse hors CPU, NeoST, dépôt) est après les
 deux phases, hors du chemin principal.
 
-**Reprendre ici (état au 2026-12-08, sur l'hôte x86-64).**
-La base de Moira est `6fe8598` avec 20 correctifs locaux, appliqués sans
-changement (branche `moira/rebase-6fe85982`, palier machines à jouer avant
-la fusion). Ses ATC 68040 sont désormais 16 ensembles de 4 voies avec un
+**Reprendre ici (état au 2026-12-09, sur l'hôte x86-64).**
+La base de Moira est `6fe8598` avec 21 correctifs locaux : les 20
+précédents appliqués sans changement (palier machines x86-64 vert le
+2026-12-08, 375 gates, `STATUS.md`) et le correctif 21 de l'étape S2b. Ses ATC 68040 sont désormais 16 ensembles de 4 voies avec un
 compteur de remplacement par ATC (format de sauvegarde v44,
 `CHANGELOG.md` 2026-12-08). Dirk avait fusionné la PR #60 le 2026-12-05 :
 elle remplace l'ancien correctif 21 et fait terminer par RTE l'instruction
@@ -84,9 +84,11 @@ son palier complet et se compare au précédent par `run_tier.py diff`
    `build/` et `hdv/work/` de Time Machine (`tools/run_tier.py host` les
    nomme). (b) La mesure de vitesse AArch64 sur hôte au repos — celle du
    2026-11-29 est provisoire (`HOST BUSY`). (c) L'empreinte de `jit_bench`
-   (Quadra 605) diffère entre les hôtes — comparer le SHA-256 de
-   `hdv/MacOS-8.1-boot.vhd` sur l'hôte x86-64 réel avec `b0553e21…` (M4)
-   (`CHANGELOG.md` 2026-11-29, second). (d) Les quatre planchers de
+   (Quadra 605) diffère entre les hôtes — le SHA-256 de
+   `hdv/MacOS-8.1-boot.vhd` sur l'hôte x86-64 réel est `3902f37e…`
+   (mesuré le 2026-12-08), différent du `b0553e21…` du M4 : les deux
+   hôtes n'ont pas la même image, à aligner avant de comparer les
+   empreintes (`CHANGELOG.md` 2026-11-29, second). (d) Les quatre planchers de
    `sst68030_solo` relevés le 2026-12-03 à 189, 219, 265, 275 : le commit
    qui apporte le gain n'est pas identifié. Recette d'un palier :
    `cmake --build build --parallel 4`, `asset-none`, `moira_queue.py
@@ -102,21 +104,28 @@ son palier complet et se compare au précédent par `run_tier.py diff`
    68000 : le cœur la fait à l'adresse de l'opérande avant les registres,
    SingleStepTests et MAME après le dernier ; le manuel ne fixe que le
    nombre. À trancher par une capture de bus sur 68000.
-4. **JIT : étape S2b** (§ Phase 2 ; S1 et S2a sont faites ; S0, l'inventaire de la couture, est
-   fait : `extern/moira/POM68K_VENDOR.md` § The JIT seam on Dirk's core).
-   S0 et S1 sont accordées par le propriétaire
-   le 2026-12-04 avec ses réponses aux questions du plan
-   `scratchpad/2026-11-25/JIT_PLAN.md` : Q1 le 68030 reste d'abord sur
-   l'interpréteur (JIT natif 030 décidé plus tard sur mesures) ; Q2 toutes
-   les accroches du cœur vivent dans notre file, rien n'est demandé à Dirk
-   pour le JIT ; Q3 le 68040 d'abord (la fenêtre 68000 passe à la couche
-   Mac) ; Q4 les sauvegardes restent indépendantes du moteur (format v43
-   inchangé, aucun état JIT sérialisé) ; Q5 AArch64 premier backend natif,
-   x86-64 second ; Q6 S1 est un échafaudage de justesse, `POM68K_JIT`
-   reste OFF par défaut ; Q7 pas de fenêtre de données ni de thunk d'accès
-   exact au début (repli sur l'instruction entière) ; Q8 sans objet.
-   S2 est accordée le 2026-12-05 ; le correctif `readInstr` de S2b est
-   montré au propriétaire avant d'entrer dans `extern/moira`.
+4. **JIT : étape S3** (§ Phase 2 ; S0, S1, S2a et S2b sont faites ; S0,
+   l'inventaire de la couture, est dans `extern/moira/POM68K_VENDOR.md`
+   § The JIT seam on Dirk's core). Décisions du propriétaire du
+   2026-12-04 sur les questions du plan `scratchpad/2026-11-25/JIT_PLAN.md` :
+   Q1 le 68030 reste d'abord sur l'interpréteur ; Q2 toutes les accroches
+   du cœur vivent dans notre file, rien n'est demandé à Dirk pour le JIT ;
+   Q3 le 68040 d'abord ; Q4 les sauvegardes restent indépendantes du
+   moteur (aucun état JIT sérialisé) ; Q5 AArch64 premier backend natif,
+   x86-64 second ; Q6 `POM68K_JIT` reste OFF par défaut ; Q7 pas de
+   fenêtre de données ni de thunk d'accès exact au début ; Q8 sans objet.
+   S2b (2026-12-09, branche `jit/s2b`, `CHANGELOG.md` 2026-12-09) : le
+   correctif 21 de la file, accordé le 2026-12-08, sert les mots
+   d'instruction du 68040 depuis la mémoire hôte ; −44 % sur `jit_bench`
+   (Quadra 605) sous l'interpréteur comme sous `threaded`. Paliers joués le 2026-12-09 sur l'hôte x86-64 (`STATUS.md`) :
+   interprété 376 gates verts, verdicts égaux à ceux du palier du rebase
+   (24 gates sautés faute de liens d'assets dans le worktree, rejoués
+   seuls : 24 exécutés, verts) ; sous `POM68K_CPU_ENGINE=jit` 406 gates
+   verts, 398 exécutés. Ouvert : dans un build `-DPOM68K_JIT=ON`,
+   `gui_smoke_test` est rouge (le changement de moteur est refusé pour
+   le 68000) ; non rejoué sur l'arbre d'avant S2b. La jambe AArch64 de
+   S2b reste à jouer. Ensuite : S2c (profiler le 68030 d'abord) ou S3
+   (`threaded` admis, blocs sur la fenêtre du cœur, sonde ATC seule).
 5. En parallèle, sans bloquer : le seul point encore ouvert de la note de
    passation `scratchpad/2026-11-25/HANDOVER.md` est la limite FCL [F]
    (§ Phase 1 › Boucle amont, « Mesurer sur un vrai 68030 ») ; les autres
@@ -919,9 +928,27 @@ depuis l'image ROM (−12,9 % sur `jit_bench_plus`, plancher 1,1 %).
 `jit_lockstep_68000_test` est admis (83/106) ; l'accroche inerte
 `pomJitSetBusStall` est supprimée. Non fait : la même lecture directe sur
 le Portable et le PB100 (`PortableMemory`), à mesurer d'abord.
-Suite : S2b (68040), fenêtre dans `readInstr` et époque MMU, par un
-correctif de la file ; le correctif est montré au propriétaire avant
-d'entrer dans `extern/moira`.
+**Étape S2b (2026-12-09), 68040.** Le correctif 21 de la file (accordé
+par le propriétaire le 2026-12-08) rend au cœur une fenêtre de fetch :
+après un fetch passé par `translate()` et `read16()`, les mots suivants
+de la même page logique viennent de la mémoire que la carte déclare
+(`fetchSpan()` → `codeSpan()`), tant que l'époque MMU (`MMU040::epoch`)
+et le bit S tiennent ; chaque mot garde son `SYNC(2)`, l'échantillonnage
+IPL, la pénalité de port étroit et le pas du compteur de remplacement de
+l'ATC. Option `MOIRA_FETCH_WINDOW` (fausse chez Dirk, vraie dans
+POM68K) ; armée par `Moira040Cpu` sous les deux moteurs,
+`POM68K_JIT_FETCH=0` la coupe ; chaque `jitMapChanged()` des quatre
+cartes 68040 la ferme. Preuve : `fetch_window040_test` (sans asset, avec
+et sans fenêtre instruction par instruction, 14 cas, 13 mutations
+attrapées), et `jit_lockstep_test`, `jit_lockstep_board_test` et les
+fuzz 68040 dont la référence tourne désormais sans la fenêtre. Mesure :
+`jit_bench` (Quadra 605, 3000 trames, ABBA ×5) −44,3 % sous
+l'interpréteur, −45,8 % sous `threaded`, empreinte égale. Aucun gate JIT
+nouveau n'est admis (tous l'étaient en S1). Non fait : la sonde ATC seule
+de `pomJitProbeCode` (utile quand le moteur fetchera lui-même, S3/S4) ;
+les gates `sst68040*`/`cpu_vectors040*` tournent sur un CPU nu, sans la
+fenêtre. Paliers complets joués sur x86-64 le 2026-12-09 (interprété et
+`POM68K_CPU_ENGINE=jit`), verts. Suite : S2c ou S3.
 
 Le plan par étapes (S0-S8 ; décisions Q1-Q8 du propriétaire le
 2026-12-04, § Reprendre ici, point 5) est dans

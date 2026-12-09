@@ -103,6 +103,20 @@
 #define MOIRA_NOTIFY_PC false
 #endif
 
+/* Set to true to let the 68040 fetch instructions from host memory.
+ *
+ * If enabled, the application can let the 68LC040 and the 68040 read their
+ * instruction words directly from host memory, without passing the MMU and
+ * the bus (see Moira::setFetchWindow() and fetchSpan()). The option compiles
+ * the fetch window in. It is used only after setFetchWindow(true) and does
+ * not change the behavior of the CPU.
+ *
+ * Enable to gain speed if the application provides fetchSpan().
+ */
+#ifndef MOIRA_FETCH_WINDOW
+#define MOIRA_FETCH_WINDOW false
+#endif
+
 /* Set to true to emulate function code pins FC0 - FC2.
  *
  * Whenever memory is accessed, the function code pins enable external hardware
