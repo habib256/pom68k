@@ -69,7 +69,8 @@ la MMU attend en tampon de write-back, l'instruction se termine ; format de
 sauvegarde v45). Le correctif 21, nouveau, fait redémarrer MOVEM (MC68040UM
 §8.4.6.2 CM, décision du propriétaire du 2026-12-09) ; BFSET, le push de JSR
 et MOVEP suivent #61. Vérifié sur le M4 : `asset-none` et les gates CPU ;
-le palier machines de ce rebase reste à jouer. Les ATC 68040 sont 16
+palier machines `m040|m030|etalon` vert sur AArch64 (376/376, 1 saut sans
+disque pressé), fusionné et poussé le 2026-12-09 ; la jambe x86-64 reste à jouer. Les ATC 68040 sont 16
 ensembles de 4 voies avec un compteur de remplacement par ATC
 (`CHANGELOG.md` 2026-12-08). Dirk avait fusionné la PR #60 le 2026-12-05 :
 elle remplace l'ancien correctif 21 et fait terminer par RTE l'instruction
