@@ -22,7 +22,7 @@
 //     (logical page, physical page, length) triple. A stale view can
 //     therefore misclassify a trace, never change what is executed.
 //   * The FETCH path of a 68040 is the core's own window since stage S2b:
-//     queue patch 21 (Moira::setFetchWindow, the fetchSpan() delegate in
+//     queue patch 20 (Moira::setFetchWindow, the fetchSpan() delegate in
 //     src/MoiraCpu.h, armed by Moira040Cpu under both engines) serves his
 //     readInstr from the board's RAM/ROM spans while the MMU epoch
 //     (MMU040::epoch) and the supervisor bit hold, advancing the ATC
@@ -36,7 +36,7 @@
 //
 // Translation changes are seen at the instruction that makes them
 // (mayMoveMap, below), at the Mac layer's own map moves (pomJitMapMoved)
-// and, on the 68040, by the MMU epoch of queue patch 21, which also moves
+// and, on the 68040, by the MMU epoch of queue patch 20, which also moves
 // when an instruction-ATC entry is replaced (a descriptor rewritten under a
 // live entry without PFLUSH takes effect exactly then, on his core as on
 // the silicon, MC68040UM 3.1.1, 3.3). The 68030 has no epoch: its window

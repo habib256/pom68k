@@ -76,6 +76,10 @@ Moira::serialize(A &ar)
     // Completed data cycle (68020, 68030)
     ar << dataCycle.completed << dataCycle.pc << dataCycle.addr << dataCycle.ssw << dataCycle.data;
 
+    // Pending write-backs (68040)
+    ar << writeBacks.count;
+    for (auto &wb : writeBacks.wb) ar << wb.addr << wb.ssw << wb.data;
+
     // The fetch window is not part of the state. It may not match the restored MMU.
     closeFetchWindow();
 

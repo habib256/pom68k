@@ -1,7 +1,7 @@
-From a763f1909f9848e6622255f98d0da9bbb2302260 Mon Sep 17 00:00:00 2001
+From 8a7a3f19b035f094427c3820c3f495125d934ff6 Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Tue, 8 Dec 2026 18:29:23 +0400
-Subject: [PATCH] 68040: serve instruction fetches from host memory
+Subject: [PATCH 20/20] 68040: serve instruction fetches from host memory
 
 A host that knows which physical pages are plain RAM or ROM can let the
 68040 read its instruction words from them directly, instead of passing
@@ -164,7 +164,7 @@ index 22d9017..9e825b1 100644
      std::optional<u32> translateSlow(u32 addr, u8 fc, bool write, bool *ci, Atc040Entry *hit);
  
 diff --git a/Moira/Moira.cpp b/Moira/Moira.cpp
-index 24fd582..c2c73a2 100644
+index c653815..e3c3765 100644
 --- a/Moira/Moira.cpp
 +++ b/Moira/Moira.cpp
 @@ -119,6 +119,7 @@ Moira::setModel(CPUModel cpu, CPUModel dasm)
@@ -219,19 +219,19 @@ index 24fd582..c2c73a2 100644
  void
  Moira::setDasmStyle(const DasmStyle &style)
  {
-@@ -219,6 +257,7 @@ Moira::clearState()
-     restart = { };
+@@ -220,6 +258,7 @@ Moira::clearState()
      dataCycle = { };
+     writeBacks = { };
      rmwCycle = false;
 +    closeFetchWindow();
  
      iCache.clear();
      dCache.clear();
 diff --git a/Moira/Moira.h b/Moira/Moira.h
-index 1020cee..a128d91 100644
+index fd1e340..56d56f4 100644
 --- a/Moira/Moira.h
 +++ b/Moira/Moira.h
-@@ -175,6 +175,10 @@ protected:
+@@ -178,6 +178,10 @@ protected:
          ~RmwGuard() { flag = false; }
      };
  
@@ -242,7 +242,7 @@ index 1020cee..a128d91 100644
      
      //
      // Lookup tables
-@@ -307,7 +311,37 @@ public:
+@@ -310,7 +314,37 @@ public:
       * @param model  The coprocessor to connect, or CPModel::NONE
       */
      void setCPModel(CPModel model);
@@ -281,9 +281,9 @@ index 1020cee..a128d91 100644
      /** @brief Returns the visual style of the disassembler output
       *
       * The style controls the syntax (Moira, MIT, GNU, ...), the letter case
-@@ -1237,6 +1271,16 @@ private:
-     // it does not follow the first one physically (the access crosses pages).
-     template <Core C, bool write, Size S> bool translateAcross(u32 addr, u32 phys, u32 &next);
+@@ -1236,6 +1270,16 @@ private:
+     // Translates a logical address to a physical address
+     template <Core C, bool write, Size S> u32 translate(u32 addr, u8 fc, bool *ci = nullptr);
  
 +    // Checks whether the fetch window holds the translation of an instruction fetch
 +    bool inFetchWindow(u32 addr) const {
@@ -324,10 +324,10 @@ index 5075b03..29f2a71 100644
   *
   * Whenever memory is accessed, the function code pins enable external hardware
 diff --git a/Moira/MoiraDataflow_cpp.h b/Moira/MoiraDataflow_cpp.h
-index ba4f01f..cae3b9c 100644
+index d59676e..b735ba4 100644
 --- a/Moira/MoiraDataflow_cpp.h
 +++ b/Moira/MoiraDataflow_cpp.h
-@@ -969,10 +969,28 @@ Moira::readInstr(u32 addr)
+@@ -989,10 +989,28 @@ Moira::readInstr(u32 addr)
  
              } else {
  
@@ -390,12 +390,12 @@ index 5f856e7..03faa65 100644
   *  @param addr  The address (see read8())
   *  @param val   The value to write
 diff --git a/Moira/MoiraSerialize_cpp.h b/Moira/MoiraSerialize_cpp.h
-index fccae99..8134a0a 100644
+index ddb16a2..a8a7233 100644
 --- a/Moira/MoiraSerialize_cpp.h
 +++ b/Moira/MoiraSerialize_cpp.h
-@@ -76,6 +76,9 @@ Moira::serialize(A &ar)
-     // Completed data cycle (68020, 68030)
-     ar << dataCycle.completed << dataCycle.pc << dataCycle.addr << dataCycle.ssw << dataCycle.data;
+@@ -80,6 +80,9 @@ Moira::serialize(A &ar)
+     ar << writeBacks.count;
+     for (auto &wb : writeBacks.wb) ar << wb.addr << wb.ssw << wb.data;
  
 +    // The fetch window is not part of the state. It may not match the restored MMU.
 +    closeFetchWindow();
@@ -404,10 +404,10 @@ index fccae99..8134a0a 100644
      iCache.serialize(ar);
      dCache.serialize(ar);
 diff --git a/Moira/MoiraTypes.h b/Moira/MoiraTypes.h
-index a264290..3a51722 100644
+index e53f0ca..c2a1628 100644
 --- a/Moira/MoiraTypes.h
 +++ b/Moira/MoiraTypes.h
-@@ -560,6 +560,26 @@ struct CycleBudget {
+@@ -577,6 +577,26 @@ struct CycleBudget {
      int stalled;
  };
  
@@ -435,5 +435,5 @@ index a264290..3a51722 100644
  struct InstrInfo
  {
 -- 
-2.53.0
+2.54.0 (Apple Git-157)
 

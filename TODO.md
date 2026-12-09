@@ -61,11 +61,17 @@ Tout le reste (jalons produit, vitesse hors CPU, NeoST, dépôt) est après les
 deux phases, hors du chemin principal.
 
 **Reprendre ici (état au 2026-12-09, sur l'hôte x86-64).**
-La base de Moira est `6fe8598` avec 21 correctifs locaux : les 20
-précédents appliqués sans changement (palier machines x86-64 vert le
-2026-12-08, 375 gates, `STATUS.md`) et le correctif 21 de l'étape S2b. Ses ATC 68040 sont désormais 16 ensembles de 4 voies avec un
-compteur de remplacement par ATC (format de sauvegarde v44,
-`CHANGELOG.md` 2026-12-08). Dirk avait fusionné la PR #60 le 2026-12-05 :
+La base de Moira est `8668f3d` (2026-12-09, `CHANGELOG.md` 2026-12-09
+(second)) avec 21 correctifs locaux. Dirk y a fusionné les PR #62 (accès
+mal aligné à cheval sur deux pages, remplace l'ancien correctif 15 ; les
+correctifs 16-21 sont devenus 15-20) et #61 (une écriture 68040 refusée par
+la MMU attend en tampon de write-back, l'instruction se termine ; format de
+sauvegarde v45). Le correctif 21, nouveau, fait redémarrer MOVEM (MC68040UM
+§8.4.6.2 CM, décision du propriétaire du 2026-12-09) ; BFSET, le push de JSR
+et MOVEP suivent #61. Vérifié sur le M4 : `asset-none` et les gates CPU ;
+le palier machines de ce rebase reste à jouer. Les ATC 68040 sont 16
+ensembles de 4 voies avec un compteur de remplacement par ATC
+(`CHANGELOG.md` 2026-12-08). Dirk avait fusionné la PR #60 le 2026-12-05 :
 elle remplace l'ancien correctif 21 et fait terminer par RTE l'instruction
 reprise sur le 68030. Faits le
 2026-12-03 (`CHANGELOG.md`, entrées de ce jour) : sauvegardes par son
@@ -129,7 +135,17 @@ son palier complet et se compare au précédent par `run_tier.py diff`
    interprété, `20261209-074817-2ca29dd7-jit`), base du prochain
    `run_tier.py diff`. Ensuite : S2c (profiler le 68030 d'abord) ou S3
    (`threaded` admis, blocs sur la fenêtre du cœur, sonde ATC seule).
-5. En parallèle, sans bloquer : le seul point encore ouvert de la note de
+5. **Suite de la PR #61 chez Dirk.** Le correctif 21 (MOVEM redémarre,
+   MC68040UM §8.4.6.2, §8.4.6.7) est à proposer en PR ; elle doit modifier
+   ses sous-cas « Two faulted writes » et « Three faulted writes »
+   (`Tests/Unit/MmuExecTests.cpp`), qui terminent MOVEM avec des
+   write-backs. Le propriétaire lit le texte exact avant tout envoi. [F] :
+   BFSET/BFCHG, le push de JSR et MOVEP suivent #61 alors que WinUAE les
+   redémarre (une écriture qui n'est pas la dernière de l'instruction) ; le
+   manuel ne dit rien, une capture sur un vrai 68040 tranchera
+   (`moira_rules_test` `nonLastStoreFollowsPr61_040`,
+   `movepFaultRestarts040`).
+6. En parallèle, sans bloquer : le seul point encore ouvert de la note de
    passation `scratchpad/2026-11-25/HANDOVER.md` est la limite FCL [F]
    (§ Phase 1 › Boucle amont, « Mesurer sur un vrai 68030 ») ; les autres
    sont faits (adresse de faute 68040 : correctif 11, PR #53 ; FMOVE vers la
@@ -265,7 +281,7 @@ défaut CPU, dans cet ordre :
   deux fois (38 lignes de `fault_transparency_test.txt`).
 - [ ] **Bit LK du SSW 68040 pour TAS/CAS/CAS2** (MC68040UM §8.4.6.2 ;
   `SSW040::LK` défini, jamais posé). Le 68020/68030 pose RM depuis le
-  correctif 17 (`CHANGELOG` 2026-11-27 (second)) ; le 68040 attend sa
+  correctif 15 (`CHANGELOG` 2026-11-27 (second)) ; le 68040 attend sa
   propre lecture du §8.4.6 (continuation après RTE comprise).
 - [ ] **Faute de donnée relative au PC (PR #42).** Son commentaire cite
   MC68020UM §6.2.1 pour la faute de donnée relative au PC, ce qui est une
@@ -436,7 +452,7 @@ Chaque ligne d'une liste se corrige (correctif de la file), se tranche
   Developer Note qui nomme la broche) ; la Duo EVT et la feuille de rappel du
   SE/30 d'origine sont à relire.
 - [ ] **/CDIS : ce qui reste [F] et la proposition amont.** Modélisé le
-  2026-12-03 (correctif 18 de la file, relais VIA2 PB0 de `MacIIMemory`,
+  2026-12-03 (correctif 16 de la file, relais VIA2 PB0 de `MacIIMemory`,
   `icache020_test` § `checkCdis`, `glue_cdis_test`). Restent : le niveau de
   la broche quand PB0 est une entrée (pris comme relâché ; *se règle par* le
   niveau d'entrée du 65C22 sur ce net, un voltmètre sur une vraie carte), la
@@ -467,7 +483,7 @@ Chaque ligne d'une liste se corrige (correctif de la file), se tranche
   délibéré de sa part : à lui soumettre en discussion avant tout correctif ;
   vérifier d'abord ce que les ROM Macintosh attendent après un RESET.
 - [ ] **Terminaison de bus par région : basculer chaque carte.** Le cœur
-  sait le dire depuis le 2026-12-03 (correctif 19 de la file, délégué
+  sait le dire depuis le 2026-12-03 (correctif 17 de la file, délégué
   `sterm()`), et chaque `*Memory` 68030 répond par son `busPort()` statique,
   relayé par `pom68k::boardBusPort` (`src/MoiraCpu.h`) ; toutes rendent
   encore la réponse d'avant. `tests/bus_port_board.tsv` porte, par carte et
@@ -504,7 +520,7 @@ Chaque ligne d'une liste se corrige (correctif de la file), se tranche
      `duo_persist`, `duo_soak`, `msc_parity_test`, agents, cimap. Les Duo
      280/280c (68040 sur `MscMemory`) relèvent du recalibrage 68040.
   Les budgets de trame d'agent et les `*_cimap*` suivent chaque bascule.
-- [ ] **Terminaison : ce que le correctif 19 laisse au cœur** (correctifs
+- [ ] **Terminaison : ce que le correctif 17 laisse au cœur** (correctifs
   séparés, chacun avec sa preuve manuel et son test) : une erreur de bus sur
   un mot suiveur de rafale ne prend pas d'exception, l'entrée reste
   invalide (MC68030UM § 6.1.3.2, p. 319 ; `burstFill()` laisse filer la
@@ -717,8 +733,9 @@ de liste connue ou capture attendue.
   MC68040UM-1993 ne dit rien du bit 5. *Tranche : FBcc `$F2A1` sur un
   vrai 68040.*
 - [ ] **[F] Cadre 68030 d'une faute sur la seconde page d'un accès mal
-  aligné.** Le correctif 16 empile l'adresse logique du premier octet de
-  la seconde page et la taille d'origine (MC68030UM §8.2 muet) ; la Figure
+  aligné.** Depuis la PR #62 de Dirk (`d34a1b6`, 2026-12-09, qui remplace
+  l'ancien correctif 15), le 68030 empile l'adresse du cycle fautif
+  (MC68030UM §8.2 muet) ; la Figure
   8-9 (« Size Code for Data Cycle ») peut se lire comme les 1 à 3 octets
   restants du cycle fautif, comme le lit le correctif 10 (SIZ 3 octets =
   %11 n'a pas de constante SSW030 dans Moira). Si un gestionnaire termine
@@ -751,7 +768,7 @@ de liste connue ou capture attendue.
   cadre — cadre IDLE de FSAVE (212 `fpuh`, ligne ci-dessous), Line-F sur
   les bits k inutilisés (14 `fpuraw`), bit U de la page du gestionnaire
   (10), OPERR que l'oracle pose sur un FMOVE.W d'un SNaN (6 `fpu2`,
-  tranché pour le manuel, correctif 15). (2) Le MC68882
+  tranché pour le manuel, correctif 14). (2) Le MC68882
   reprend l'exception après un gestionnaire sans FSAVE (MC68881UM §7.5.4.2,
   Figure 7-34 — documenté, plus [F]) ; le cœur la prend une fois sur les
   deux FPU. Divergence connue et voulue, à implanter seulement si une
@@ -796,7 +813,7 @@ Les lignes de cache attendent la décision sur `cache040_test`.
 - [ ] **[F] OPERR d'un FMOVE d'un SNaN vers B/W/L sur 68040.** MC68040UM
   Table 9-11 (p. 273) ne cite que le NaN non signalant, §9.7.3.2 (p. 274)
   « NAN » ; le cœur garde SNAN + OPERR, non masquables (correctif 7), le
-  6888x ne pose plus que SNAN (correctif 15, `CHANGELOG` 2026-11-26). Le
+  6888x ne pose plus que SNAN (correctif 14, `CHANGELOG` 2026-11-26). Le
   vecteur pris (SNAN) ne change pas. *Tranche : FPSR après FMOVE.L FP0,D0
   d'un SNaN sur un vrai 68040, via le FPSP.*
 - [ ] **[F] Trame FSAVE après l'exception non masquable d'un FMOVE vers
@@ -935,7 +952,8 @@ depuis l'image ROM (−12,9 % sur `jit_bench_plus`, plancher 1,1 %).
 `jit_lockstep_68000_test` est admis (83/106) ; l'accroche inerte
 `pomJitSetBusStall` est supprimée. Non fait : la même lecture directe sur
 le Portable et le PB100 (`PortableMemory`), à mesurer d'abord.
-**Étape S2b (2026-12-09), 68040.** Le correctif 21 de la file (accordé
+**Étape S2b (2026-12-09), 68040.** Le correctif 21 de la file (20 depuis le
+rebase du même jour ; accordé
 par le propriétaire le 2026-12-08) rend au cœur une fenêtre de fetch :
 après un fetch passé par `translate()` et `read16()`, les mots suivants
 de la même page logique viennent de la mémoire que la carte déclare

@@ -1,7 +1,7 @@
-From c1262bdbf5628c194a8ff7c9ecd15bacafba2e20 Mon Sep 17 00:00:00 2001
+From 8ec3433600c809de3f0c8a1e0c675a84deabe062 Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Thu, 3 Dec 2026 15:04:57 +0400
-Subject: [PATCH 18/21] 68030: a burst fill needs STERM and CBACK
+Subject: [PATCH 17/20] 68030: a burst fill needs STERM and CBACK
 
 A 32-bit port of a 68030 system terminates a bus cycle either
 asynchronously with DSACK0/DSACK1 or synchronously with STERM. Only the
@@ -122,10 +122,10 @@ index 88aaa35..061b958 100644
      
      //
 diff --git a/Moira/MoiraDataflow_cpp.h b/Moira/MoiraDataflow_cpp.h
-index 49a9951..ba4f01f 100644
+index 5d446c3..d59676e 100644
 --- a/Moira/MoiraDataflow_cpp.h
 +++ b/Moira/MoiraDataflow_cpp.h
-@@ -985,7 +985,19 @@ Moira::readInstr(u32 addr)
+@@ -1005,7 +1005,19 @@ Moira::readInstr(u32 addr)
          // Charge the fill of a longword that misses the cache, plus the narrow-port penalty.
          // Without cache emulation, every new longword is a miss.
          if (fill) budget.penalty += 2;
@@ -183,7 +183,7 @@ index 1adfb29..5f856e7 100644
   *
   * TAS reads a byte, sets bit 7 and writes the byte back in an indivisible
 diff --git a/Moira/MoiraTypes.h b/Moira/MoiraTypes.h
-index bcc362c..a264290 100644
+index f9cb75c..e53f0ca 100644
 --- a/Moira/MoiraTypes.h
 +++ b/Moira/MoiraTypes.h
 @@ -80,6 +80,24 @@ static constexpr int portSize(u8 dsack)

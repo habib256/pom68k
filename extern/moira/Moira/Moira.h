@@ -167,8 +167,14 @@ protected:
     // A faulted data cycle that the bus error handler has completed (68020, 68030)
     DataCycle dataCycle {};
 
+    // Faulted writes that are reported at the next instruction boundary (68040)
+    WriteBacks writeBacks {};
+
     // Set while CAS, CAS2, or TAS accesses its operand (read-modify-write cycle)
     bool rmwCycle {};
+
+    // Set while MOVEM writes registers to memory (see holdWriteBack())
+    bool movemCycle {};
     struct RmwGuard {
         bool &flag;
         explicit RmwGuard(bool &f) : flag(f) { flag = true; }
@@ -1266,10 +1272,6 @@ private:
 
     // Translates a logical address to a physical address
     template <Core C, bool write, Size S> u32 translate(u32 addr, u8 fc, bool *ci = nullptr);
-
-    // Translates the second long word of a misaligned access. Returns true if
-    // it does not follow the first one physically (the access crosses pages).
-    template <Core C, bool write, Size S> bool translateAcross(u32 addr, u32 phys, u32 &next);
 
     // Checks whether the fetch window holds the translation of an instruction fetch
     bool inFetchWindow(u32 addr) const {

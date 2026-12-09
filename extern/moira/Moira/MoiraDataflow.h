@@ -107,6 +107,9 @@ template <Core C, AddrSpace AS, Size S, Flags F = 0> u32 read(u32 addr);
 // Reads from memory without consulting the data cache
 template <Core C, Size S, Flags F = 0> u32 readBus(u32 logical);
 
+// Reads a misaligned operand that resides in two pages (68030, 68040)
+template <Core C, Size S, Flags F = 0> u32 readAcrossPages(u32 logical);
+
 // Reads data via the data cache (68030)
 template <Core C, Size S, Flags F = 0> u32 readDataCache(u32 addr);
 
@@ -125,6 +128,15 @@ template <Core C, AddrSpace AS, Size S, Flags F = 0> void write(u32 addr, u32 va
 
 // Writes to memory without updating the data cache
 template <Core C, Size S, Flags F = 0> void writeBus(u32 logical, u32 val, bool *ci = nullptr);
+
+// Writes a misaligned operand that resides in two pages (68030, 68040)
+template <Core C, Size S, Flags F = 0> void writeAcrossPages(u32 logical, u32 val, bool *ci = nullptr);
+
+// Checks whether an operand crosses a page boundary of the MMU
+template <Size S> bool crossesPage(u32 logical) const;
+
+// Translates both parts of an operand that crosses a page boundary
+template <Core C, bool W, Size S> u32 translateAcrossPages(u32 logical, u32 &lo, u32 &hi, bool *ci = nullptr);
 
 // Writes data via the data cache (68030)
 template <Core C, Size S, Flags F = 0> void writeDataCache(u32 addr, u32 val);
@@ -146,11 +158,6 @@ template <Core C, Flags F = 0> void write2x8(u32 addr, u32 val);
 // Reads/writes a longword through an 8 bit port (four byte-sized bus cycles)
 template <Core C, Flags F = 0> u32 read4x8(u32 addr);
 template <Core C, Flags F = 0> void write4x8(u32 addr, u32 val);
-
-// Reads/writes a misaligned word or longword whose first n bytes lie at lo
-// on one page and the others at hi on the next
-template <Core C, Size S, Flags F = 0> u32 readAcross(u32 lo, u32 hi, u32 n);
-template <Core C, Size S, Flags F = 0> void writeAcross(u32 lo, u32 hi, u32 n, u32 val);
 
 // Reads/writes an aligned longword, dispatching on the addressed port width
 template <Core C, Flags F = 0> u32 readLongSplit(u32 addr);

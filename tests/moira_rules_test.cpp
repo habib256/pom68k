@@ -672,9 +672,15 @@ void fpuStoreFaultRestarts040()
           c.getPC0(), kHandler, c.getA(0), kHole, g32(c, c.getSP() + 2), kCode);
 }
 
-// [D] WinUAE cpuemu_31.c op_0188/op_01c8 @ Hatari e77819f7:
-// no gen_set_fault_pc/mmu_restart=false on ANY MOVEP output byte.
-// [F] The manual's generic format-$7 PC does not specify this partial
+// A MOVEP store whose bytes the MMU rejects follows Dirk's PR #61: up to
+// two failed bytes wait in write-back buffers, the instruction ends and the
+// access error is taken at the boundary (stacked PC behind the MOVEP); a
+// third failed byte, a /BERR from the board or a load restart it.
+// [B] MC68040UM-1993 §8.4.6: the frame "contains pending write-backs that
+// the access error exception handler must complete".
+// [D] WinUAE cpuemu_31.c op_0188/op_01c8 @ Hatari e77819f7 restarts on ANY
+// MOVEP output byte (no gen_set_fault_pc); not followed, owner's ruling of
+// 2026-12-09 (CHANGELOG). [F] The manual does not describe this partial
 // peripheral transfer. Settled by: a faulting MOVEP on a real 68040.
 void movepFaultRestarts040()
 {
@@ -736,25 +742,50 @@ void movepFaultRestarts040()
                 e.host = c.mem.data() + (pa & ~0xFFFu);
             }
 #endif
+            // PR #61: an MMU-rejected store waits in a write-back buffer and
+            // the instruction ends; up to two are kept, a third aborts it.
+            // A /BERR from the board (mmu == 0) and a load still restart.
+            const unsigned faulted = fails ? bytes - fault : 0;
+            const bool deferred = mmu && !load && fails && faulted <= 2;
             CHECK(executeContained(c), "MOVEP fault escaped execute()");
+            if (deferred) {
+                CHECK(c.getPC0() == kCode + 4,
+                      "MOVEP with %u held write(s) did not end: PC0=%08X (want %08X)",
+                      faulted, c.getPC0(), kCode + 4);
+                CHECK(executeContained(c), "MOVEP access error escaped execute()");
+            }
+            const uint32_t stackedPc = deferred ? kCode + 4 : kCode;
+            const auto byteOf = [&](unsigned i) { return (source >> (8 * (bytes - i - 1))) & 0xFF; };
+            // The third MMU-rejected store aborts MOVEP.L and drops the two
+            // held ones: the frame describes that third byte (PR #61's model,
+            // [F] on hardware), and the restart repeats all of them.
+            const unsigned failed = (mmu && !load && faulted > 2) ? fault + 2 : fault;
+            const uint32_t badByte = bad + 2 * (failed - fault);
             CHECK(c.getA(1) == an && (c.getSR() & 31) == 0x1F && !c.isHalted(),
                   "MOVEP changed An/CCR or halted");
             if (fails) {
                 const auto sp = c.getSP();
                 CHECK(c.getPC0() == kHandler && sp == 0x8000 - 60 &&
-                      g16(c, sp + 6) == 0x7008 && g32(c, sp + 2) == kCode,
+                      g16(c, sp + 6) == 0x7008 && g32(c, sp + 2) == stackedPc,
                       "MOVEP.%c %s model=%u mmu=%u path=%u byte=%u: "
                       "PC=%08X SP=%08X format=%04X stacked PC=%08X (want %08X)",
                       bytes == 2 ? 'W' : 'L', load ? "load" : "store",
                       unsigned(model), mmu, path, fault, c.getPC0(), sp,
-                      g16(c, sp + 6), g32(c, sp + 2), kCode);
-                CHECK(g32(c, sp + 20) == bad &&
+                      g16(c, sp + 6), g32(c, sp + 2), stackedPc);
+                CHECK(g32(c, sp + 20) == badByte &&
                       g16(c, sp + 12) == ((mmu ? 0x400 : 0) | (load ? 0x125 : 0x25)),
-                      "MOVEP fault address/SSW do not describe its failed byte");
-                if (!load)
-                    CHECK(g32(c, sp + 24) == bad &&
-                          g32(c, sp + 28) == ((source >> (8 * (bytes - fault - 1))) & 0xFF),
-                          "MOVEP writeback does not contain the failed byte");
+                      "MOVEP fault address/SSW do not describe its failed byte: "
+                      "bytes=%u fault=%u mmu=%u load=%d FA %08X (want %08X) SSW %04X",
+                      bytes, fault, mmu, load, g32(c, sp + 20), badByte, g16(c, sp + 12));
+                if (!load && !(deferred && faulted == 2))
+                    CHECK(g32(c, sp + 24) == badByte && g32(c, sp + 28) == byteOf(failed),
+                          "MOVEP writeback does not contain the failed byte: "
+                          "bytes=%u fault=%u mmu=%u WB3A %08X (want %08X) WB3D %08X (want %02X)",
+                          bytes, fault, mmu, g32(c, sp + 24), badByte, g32(c, sp + 28), byteOf(failed));
+                if (deferred && faulted == 2)   // the earlier write in WB2, the latest in WB3
+                    CHECK(g32(c, sp + 32) == bad && g32(c, sp + 36) == byteOf(fault) &&
+                          g32(c, sp + 24) == bad + 2 && g32(c, sp + 28) == byteOf(fault + 1),
+                          "MOVEP write-backs 2 and 3 do not hold the two failed bytes");
                 CHECK(c.getD(3) == source && (mmu || c.holeTrips == 1),
                       "MOVEP source/destination changed early or /BERR did not fire once");
 #if MOIRA_ENABLE_JIT
@@ -783,10 +814,19 @@ void movepFaultRestarts040()
                 if (mmu)
                     CHECK(executeContained(c) && c.getPC0() == kHandler + 2,
                           "MOVEP repair handler did not execute PFLUSHA");
-                CHECK(executeContained(c) && c.getPC() == kCode,
-                      "MOVEP RTE skipped the unfinished instruction");
-                CHECK(executeContained(c) && c.getPC() == kCode + 4,
-                      "MOVEP did not complete on retry");
+                if (deferred) {
+                    // The handler completes the pending write-backs (MC68040UM
+                    // 8.4.6.7); RTE continues behind the MOVEP.
+                    for (unsigned i = fault; i < bytes; ++i)
+                        c.mem[physicalPage + pageBytes + 2 * (i - fault)] = uint8_t(byteOf(i));
+                    CHECK(executeContained(c) && c.getPC() == kCode + 4,
+                          "MOVEP RTE did not continue behind the completed instruction");
+                } else {
+                    CHECK(executeContained(c) && c.getPC() == kCode,
+                          "MOVEP RTE skipped the unfinished instruction");
+                    CHECK(executeContained(c) && c.getPC() == kCode + 4,
+                          "MOVEP did not complete on retry");
+                }
                 const uint32_t loaded = bytes == 2 ? 0x89AB1011 : 0x10111213;
                 CHECK(c.getD(3) == (load ? loaded : source), "MOVEP retry register result");
                 for (unsigned i = 0; i < bytes; ++i)
@@ -1028,13 +1068,16 @@ void tableSearchBusError040()
         c.setTC040(0x8000);
         c.holeAt = kPageDescriptor;
         c.holeArmed = true;
-        const bool contained = executeContained(c);
+        bool contained = executeContained(c);
+        // The write is held and the access error taken at the boundary (PR #61)
+        if (write) contained &= executeContained(c);
         const uint32_t sp = c.getSP();
         const uint16_t format = g16(c, sp + 6), ssw = g16(c, sp + 0x0C);
         const uint32_t fa = g32(c, sp + 0x14);
         const uint16_t wantSsw = write ? 0x0405 : 0x0505;  // ATC, TM=5, long
         CHECK(contained && c.holeTrips == 1 && c.getPC0() == kHandler &&
-              format == 0x7008 && ssw == wantSsw && fa == kLogical,
+              format == 0x7008 && ssw == wantSsw && fa == kLogical &&
+              g32(c, sp + 2) == (write ? kCode + 2 : kCode),
               "68040 model=%u %s, /BERR on the page descriptor fetch: format %04X "
               "SSW %04X (want %04X, ATC), fault address %08X (want the logical "
               "%08X), %u trip(s)",
@@ -1147,7 +1190,8 @@ void traceFrameFault()
 }
 
 // A misaligned access that crosses into the next page reaches that page
-// through its own translation. Logical page 0 maps to physical $33000 and
+// through its own translation (queue patch 15 until 2026-12-09, Dirk's
+// readAcrossPages()/writeAcrossPages() since his PR #62, d34a1b6). Logical page 0 maps to physical $33000 and
 // page 1 to $35000, so the bytes after the boundary are not at phys + n.
 // [B] MC68040UM-1993 §8.4.6.2: MA "is set if an ATC fault occurs for
 // second-page access that spans two pages in memory", SIZE "corresponds to
@@ -1241,7 +1285,12 @@ void misalignedAccessAcrossPages()
         stage(f, opcode, 0);
         map(f, s, false);
         f.setA(0, logical); f.setD(1, 0x89ABCDEF);
-        const bool faultContained = executeContained(f);
+        bool faultContained = executeContained(f);
+        // A 68040 write the MMU rejects waits in a write-back buffer; the
+        // instruction ends and the access error is taken at the boundary,
+        // with the next instruction's PC (see faultedWriteEndsInstruction040).
+        const bool deferred = write && s.model >= moira::CPUModel::M68EC040;
+        if (deferred) faultContained &= executeContained(f);
         const uint32_t sp = f.getSP();
         const uint16_t format = g16(f, sp + 6);
         if (s.model >= moira::CPUModel::M68EC040) {
@@ -1249,12 +1298,15 @@ void misalignedAccessAcrossPages()
             const uint32_t fa = g32(f, sp + 0x14);
             const uint16_t wantSsw = uint16_t(0x0C05 | (write ? 0 : 0x0100) |
                                               (longSize ? 0 : 0x0040));  // MA ATC, TM=5
+            const uint32_t wantPc = deferred ? kCode + 2 : kCode;
             CHECK(faultContained && f.getPC0() == kHandler && format == 0x7008 &&
-                  ssw == wantSsw && fa == logical,
+                  ssw == wantSsw && fa == logical && g32(f, sp + 2) == wantPc,
                   "%s %s.%c across into an invalid page at %08X: PC0=%08X format %04X "
-                  "SSW %04X (want %04X, MA), fault address %08X (want the first byte %08X)",
+                  "SSW %04X (want %04X, MA), fault address %08X (want the first byte %08X), "
+                  "stacked PC %08X (want %08X)",
                   s.name, write ? "MOVE D1,(A0)" : "MOVE (A0),D1", longSize ? 'L' : 'W',
-                  logical, f.getPC0(), format, ssw, wantSsw, fa, logical);
+                  logical, f.getPC0(), format, ssw, wantSsw, fa, logical,
+                  g32(f, sp + 2), wantPc);
         } else {
             const uint16_t ssw = g16(f, sp + 0x0A);
             const uint32_t fa = g32(f, sp + 0x10);
@@ -1272,10 +1324,12 @@ void misalignedAccessAcrossPages()
 // Siblings of misalignedAccessAcrossPages: what must not change.
 // (a) A misaligned long word inside one page reads and writes the same bytes
 //     and walks the tables exactly as an aligned access to the same page
-//     does: no lookup of the next page (queue patch 15 only translates an
-//     access that runs past a 256-byte boundary).
-// (b) A crossing into a page that follows the first one physically keeps
-//     the old bus path: two word cycles at phys and phys + 2.
+//     does: no lookup of the next page (Dirk's crossesPage(), PR #62,
+//     translates only an access that runs past a 256-byte boundary).
+// (b) A crossing into a page that follows the first one physically takes
+//     the crossing path too: at offset $FFD a long word is a byte, a word
+//     and a byte (MC68040UM-1993 §7.3, aligned byte and word cycles; for
+//     the 68030 this order is the core's model, [F]).
 // (c) A crossing write into a write-protected page on the 68040 is an ATC
 //     fault with MA. [B] MC68040UM-1993 §8.4.6.2: ATC is set for a
 //     "privilege violation (write protected or supervisor only)", MA for a
@@ -1339,15 +1393,15 @@ void misalignedAccessUnchangedPaths()
                   s.name, write ? "D1,(A0)" : "(A0),D1", offset, c.getPC0(), got,
                   want, c.bus.c_str(), ref.bus.c_str());
         }
-        // (b) crossing into the physically next page: the old two-word path
+        // (b) crossing into the physically next page: byte, word, byte
         {
             TestCpu c(s.model);
             const bool contained = run(c, s, kPage0 + 0x1000, opcode, s.base + 0xFFD,
-                                       kPage0 + 0xFF0);
+                                       kPage0 + 0xFF8);
             uint32_t want = 0;
             for (unsigned i = 0; i < 4; i++) want = want << 8 | c.mem[kPage0 + 0xFFD + i];
             const uint32_t got = write ? 0x89ABCDEF : c.getD(1);
-            const char* wantBus = write ? "W13 W15" : "w13 w15";
+            const char* wantBus = write ? "B5 W6 B8" : "b5 w6 b8";
             CHECK(contained && c.getPC0() == kCode + 2 && got == want && c.bus == wantBus,
                   "%s MOVE.L %s across into the contiguous page: PC0=%08X, %08X "
                   "(want %08X), bus \"%s\" (want \"%s\")",
@@ -1357,13 +1411,14 @@ void misalignedAccessUnchangedPaths()
         // (c) a crossing write into a write-protected page (68040)
         if (write && s.model >= moira::CPUModel::M68EC040) {
             TestCpu c(s.model);
-            const bool contained = run(c, s, 0x35000 | 0x04, opcode, s.base + 0xFFE,
-                                       kPage0 + 0xFF0);
+            bool contained = run(c, s, 0x35000 | 0x04, opcode, s.base + 0xFFE,
+                                 kPage0 + 0xFF0);
+            contained &= executeContained(c);   // the held write is taken at the boundary
             const uint32_t sp = c.getSP();
             const uint16_t ssw = g16(c, sp + 0x0C);
             const uint32_t fa = g32(c, sp + 0x14);
             CHECK(contained && c.getPC0() == kHandler && g16(c, sp + 6) == 0x7008 &&
-                  ssw == 0x0C05 && fa == s.base + 0xFFE &&
+                  ssw == 0x0C05 && fa == s.base + 0xFFE && g32(c, sp + 2) == kCode + 2 &&
                   c.mem[kPage0 + 0xFFE] == 0xAE && c.mem[kPage0 + 0xFFF] == 0xAF,
                   "%s MOVE.L D1,(A0) across into a write-protected page: PC0=%08X "
                   "SSW %04X (want 0C05: MA, ATC, write, long), fault address %08X "
@@ -3704,18 +3759,24 @@ void bkptMakesNoDataAccess()
           kHandler, g16(c, sp + 6), g32(c, sp + 2), kCode);
 }
 
-void bitfieldStoreRestarts040()
+void nonLastStoreFollowsPr61_040()
 {
-    // A 68040 store that is not the instruction's marked last write
-    // restarts it: the frame holds the instruction's own PC and the flags
-    // it started with. BFCHG/BFCLR/BFSET/BFINS store through
-    // x_put_bitfield with mmu_restart still true, as do JSR's push, MOVEM
-    // to memory and MOVEP; the fork took a bit-field store fault as a last
-    // write (next PC, field flags kept). [D] WinUAE cpuemu_31.c op_eed0,
-    // op_4e90 and m68k_run_mmu040 @ Hatari e77819f7 ("040 random/ttvar
-    // seed=79012 #1850", fresh-seed sweep 2026-11-14).
+    // A 68040 store that is not the instruction's last write, refused by the
+    // MMU (write-protected page), waits in write-back buffer 3; the
+    // instruction ends and the access error is taken at the boundary with
+    // the next instruction's PC (Dirk's PR #61, 773ca42). [B] MC68040UM-1993
+    // §8.4.6: the frame "contains pending write-backs that the access error
+    // exception handler must complete"; §8.2.1: "The saved PC value is the
+    // logical address of the instruction executing at the time the fault
+    // was detected. This instruction is not necessarily the one that
+    // initiated the bus cycle". [D] WinUAE cpuemu_31.c op_eed0, op_4e90 and
+    // m68k_run_mmu040 @ Hatari e77819f7 restart these (mmu_restart still
+    // true; "040 random/ttvar seed=79012 #1850"); not followed, owner's
+    // ruling of 2026-12-09. [F] Settled by: a faulting BFSET on a real 68040.
+    // MOVEM is the exception the manual names: movemWriteFaultRestarts040.
     constexpr uint32_t kRoot = 0x4000, kPtr = 0x4200, kPages = 0x6000;
     constexpr uint32_t kRo = 0x21000;               // a write-protected page
+    constexpr uint32_t kTarget = 0x3000;
     struct Case { uint16_t opcode, ext; bool user; const char* what; };
     for (const Case& k : { Case{ 0xeed0, 0x0008, false, "BFSET (A0){0:8}" },
                            Case{ 0x4e90, kNop,   true,  "JSR (A0) from user mode, push faulting" } }) {
@@ -3727,26 +3788,80 @@ void bitfieldStoreRestarts040()
         p32(c, kPages + (kRo >> 12) * 4, kRo | 4 | 1);  // W: write-protected
         p32(c, 2 * 4, kHandler);
         p16(c, kHandler, kNop);
+        p16(c, kTarget, kNop); p16(c, kTarget + 2, kNop);
         stage(c, k.opcode, 0x1b);                   // X N V C set
         p16(c, kCode + 2, k.ext); c.setIRC(k.ext);
+        p16(c, kCode + 4, kNop); p16(c, kCode + 6, kNop);
         c.setURP040(kRoot); c.setSRP040(kRoot);
         c.setTC040(0x8000);
         if (k.user) {
-            c.setA(0, 0x3000);
+            c.setA(0, kTarget);
             c.setSR(0x001b);
             c.setUSP(kRo + 0x10); c.setSP(kRo + 0x10);
         } else {
             c.setA(0, kRo);
         }
-        const bool contained = executeContained(c);
+        bool contained = executeContained(c);
+        const uint32_t next = k.user ? kTarget : kCode + 4;
+        const uint32_t pc0 = c.getPC0();
+        contained &= executeContained(c);           // the access error, at the boundary
         const uint32_t sp = c.getSP();
-        const uint16_t sr = g16(c, sp), format = g16(c, sp + 6);
-        const uint32_t pc = g32(c, sp + 2);
-        CHECK(contained && c.getPC0() == kHandler && format == 0x7008 && pc == kCode &&
-              (sr & 0x1f) == 0x1b && (!k.user || c.getUSP() == kRo + 0x10),
-              "68040 %s: format %04X (want 7008), stacked PC %08X (want %08X), "
-              "CCR %02X (want 1B), USP %08X", k.what, format, pc, kCode, sr & 0x1f,
-              c.getUSP());
+        const uint16_t format = g16(c, sp + 6), wb3s = g16(c, sp + 0x0E);
+        const uint32_t pc = g32(c, sp + 2), wb3a = g32(c, sp + 0x18);
+        const uint32_t wantWb3a = k.user ? kRo + 0x0C : kRo;
+        CHECK(contained && pc0 == next && c.getPC0() == kHandler && format == 0x7008 &&
+              pc == next && (wb3s & 0x80) && wb3a == wantWb3a &&
+              (!k.user || (c.getUSP() == kRo + 0x0C && g32(c, sp + 0x1C) == kCode + 2)),
+              "68040 %s: instruction ended at %08X (want %08X), format %04X (want 7008), "
+              "stacked PC %08X (want %08X), WB3S %04X WB3A %08X (want %08X), USP %08X",
+              k.what, pc0, next, format, pc, next, wb3s, wb3a, wantWb3a, c.getUSP());
+    }
+}
+
+void movemWriteFaultRestarts040()
+{
+    // Queue patch 21. A 68040 MOVEM whose write the MMU refuses is restarted,
+    // not completed with write-backs: [B] MC68040UM-1993 §8.4.6.2 "CM is set
+    // if a data access encounters a bus error for a MOVEM"; §8.4.6.7 RTE
+    // "restarts the MOVEM instruction at a point after the effective address
+    // calculation. All operand accesses for the MOVEM that occurred before
+    // the faulted access are repeated." The core restarts the whole
+    // instruction; the CM bit and the saved effective address are not
+    // modelled ([F]). Control: MOVE.L to the same page is held (PR #61).
+    constexpr uint32_t kRoot = 0x4000, kPtr = 0x4200, kPages = 0x6000;
+    constexpr uint32_t kRo = 0x21000;
+    for (bool movem : {true, false}) {
+        TestCpu c(moira::CPUModel::M68040);
+        p32(c, kRoot, kPtr | 2);
+        p32(c, kPtr, kPages | 2);
+        for (uint32_t page = 0; page < 64; page++)
+            p32(c, kPages + page * 4, page << 12 | 1);
+        p32(c, kPages + (kRo >> 12) * 4, kRo | 4 | 1);  // W: write-protected
+        p32(c, 2 * 4, kHandler);
+        p16(c, kHandler, kNop);
+        if (movem) {
+            stage(c, 0x48d0, 0);                    // MOVEM.L D0-D1,(A0)
+            p16(c, kCode + 2, 0x0003); c.setIRC(0x0003);
+        } else {
+            stage(c, 0x2080, 0);                    // MOVE.L D0,(A0)
+        }
+        const uint32_t next = kCode + (movem ? 4 : 2);
+        p16(c, next, kNop); p16(c, next + 2, kNop);
+        c.setURP040(kRoot); c.setSRP040(kRoot);
+        c.setTC040(0x8000);
+        c.setA(0, kRo); c.setD(0, 0x11111111); c.setD(1, 0x22222222);
+        bool contained = executeContained(c);
+        if (!movem) contained &= executeContained(c);
+        const uint32_t sp = c.getSP();
+        const uint16_t format = g16(c, sp + 6), wb3s = g16(c, sp + 0x0E), wb2s = g16(c, sp + 0x10);
+        const uint32_t pc = g32(c, sp + 2), fa = g32(c, sp + 0x14);
+        const uint32_t want = movem ? kCode : next;
+        CHECK(contained && c.getPC0() == kHandler && format == 0x7008 && pc == want &&
+              fa == kRo && !(wb2s & 0x80) && c.getA(0) == kRo,
+              "68040 %s to a write-protected page: PC0=%08X (want %08X), format %04X, "
+              "stacked PC %08X (want %08X), FA %08X, WB2S %04X WB3S %04X",
+              movem ? "MOVEM.L D0-D1,(A0)" : "MOVE.L D0,(A0)", c.getPC0(), kHandler,
+              format, pc, want, fa, wb2s, wb3s);
     }
 }
 
@@ -4488,7 +4603,8 @@ int main(int argc, char** argv)
     lockEndsWithTheInstruction040();
     indirectPointerNotLocked040();
     bkptMakesNoDataAccess();
-    bitfieldStoreRestarts040();
+    nonLastStoreFollowsPr61_040();
+    movemWriteFaultRestarts040();
     srWriteRefillIsAFetch();
     rteRerunTakesNoTrace040();
     traceFollowsTheTracedInstruction();

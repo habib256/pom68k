@@ -14,7 +14,7 @@
 //   POM68K_BENCH_COMPARE / POM68K_BENCH_NULL — the one-process interleaved
 //                        A/B and the host-floor calibration (MEASURING.md)
 //   POM68K_BENCH_FETCH_WINDOW=1 — the two arms become the 68040 fetch window
-//                        off (A) and on (B), queue patch 21, both on the
+//                        off (A) and on (B), queue patch 20, both on the
 //                        engine POM68K_CPU_ENGINE names (interp if unset)
 //   POM68K_BENCH_PPM     dump the final screen here (diagnosing a boot)
 //

@@ -1,7 +1,7 @@
-From 87d47e111088c388be82899c0c65343fd020e335 Mon Sep 17 00:00:00 2001
+From 343cb70c9d5ee1cb0b9cdebfd32326ef100f447a Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Thu, 26 Nov 2026 09:00:00 +0400
-Subject: [PATCH 14/21] 68881/68882: an FMOVE of a signaling NaN to an integer
+Subject: [PATCH 14/20] 68881/68882: an FMOVE of a signaling NaN to an integer
  is not an operand error
 
 MC68881/MC68882UM Table 6-2 lists the operand errors of an FMOVE to a byte,

@@ -236,7 +236,7 @@ set_tests_properties(jit_lockstep_68000_test PROPERTIES
 # Centris 650; 68030: IIci, LC III, IIvx): architectural state + system
 # globals at every checkpoint,
 # the whole of RAM periodically (tests/jit_lockstep_board_test.cpp). The
-# reference runs without the 68040 fetch window (queue patch 21), so on the
+# reference runs without the 68040 fetch window (queue patch 20), so on the
 # 68040 boards the comparison proves the window too; the last 100 000
 # checkpoints of the three 68040 gates are one instruction apart (still in
 # the POST, translation off: the MMU-on fine tail is the q630 jitter gate's).
@@ -263,7 +263,7 @@ endforeach()
 # The 2 000 000 checkpoints of the gates above end in the ROM's POST, with
 # translation off; this one reaches Mac OS with the 68040 MMU on, so its
 # last 100 000 checkpoints are one instruction apart: the fetch window
-# (queue patch 21) against no window with the ATC replacement counter live.
+# (queue patch 20) against no window with the ATC replacement counter live.
 set_property(TEST jit_lockstep_board_q630_jitter_test APPEND PROPERTY
              ENVIRONMENT "POM68K_JIT_LOCKSTEP_FINE_AT=1400000")
 # The threaded backend — the Windows x64 default — on real boards: its

@@ -1,4 +1,4 @@
-From e66198d0bf682a8b6c3ce5e58671d5cae9f4d61f Mon Sep 17 00:00:00 2001
+From 523f0e35c0970a80b0c833aed80ee2b7f5539ae4 Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Tue, 24 Nov 2026 00:30:37 +0400
 Subject: [PATCH 04/20] Halt on a double bus fault during reset; take a fault
@@ -42,7 +42,7 @@ path; what the processor stacks there is not described.
  1 file changed, 29 insertions(+), 7 deletions(-)
 
 diff --git a/Moira/Moira.cpp b/Moira/Moira.cpp
-index c690d17..677edc3 100644
+index 128111b..f786ae9 100644
 --- a/Moira/Moira.cpp
 +++ b/Moira/Moira.cpp
 @@ -156,13 +156,26 @@ Moira::reset()
@@ -78,7 +78,7 @@ index c690d17..677edc3 100644
      }
  }
  
-@@ -265,7 +278,16 @@ Moira::execute()
+@@ -266,7 +279,16 @@ Moira::execute()
  
              // Process pending trace exception (if any)
              if ((flags & TRACE_EXC) && !resumes) {

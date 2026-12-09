@@ -1,7 +1,7 @@
-From ab4b99dd090fbb64cdbd563981ebfbe249f8e785 Mon Sep 17 00:00:00 2001
+From 3a633c0982461ef9755f687d42870d06a085731f Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Thu, 3 Dec 2026 00:09:28 +0400
-Subject: [PATCH 17/21] 68020/68030: the CDIS input disables the caches
+Subject: [PATCH 16/20] 68020/68030: the CDIS input disables the caches
 
 The 68030 has a cache disable input. Its assertion "disables the caches,
 regardless of the state of the enable bits in CACR" (MC68030UM 6.1), and
@@ -103,7 +103,7 @@ index 8343f0c..88aaa35 100644
  
      // Erases the contents (power-up state)
 diff --git a/Moira/Moira.cpp b/Moira/Moira.cpp
-index ccffd27..65209f0 100644
+index f786ae9..c653815 100644
 --- a/Moira/Moira.cpp
 +++ b/Moira/Moira.cpp
 @@ -208,6 +208,7 @@ Moira::clearState()
@@ -114,7 +114,7 @@ index ccffd27..65209f0 100644
      nmiTaken = false;
      fcl = 2;
      fcSource = 0;
-@@ -421,6 +422,17 @@ Moira::setIPL(u8 val)
+@@ -453,6 +454,17 @@ Moira::setIPL(u8 val)
      }
  }
  
@@ -133,7 +133,7 @@ index ccffd27..65209f0 100644
  Moira::getInstrInfo(u16 op) const
  {
 diff --git a/Moira/Moira.h b/Moira/Moira.h
-index 223c8a0..1020cee 100644
+index edd0f4b..fd1e340 100644
 --- a/Moira/Moira.h
 +++ b/Moira/Moira.h
 @@ -133,6 +133,9 @@ protected:
@@ -146,7 +146,7 @@ index 223c8a0..1020cee 100644
      // Set when a level 7 interrupt is taken; cleared when the pins leave level 7
      bool nmiTaken {};
      
-@@ -880,6 +883,29 @@ public:
+@@ -883,6 +886,29 @@ public:
       */
      void setIPL(u8 val);
  
@@ -177,7 +177,7 @@ index 223c8a0..1020cee 100644
      //
      // Disassembling
 diff --git a/Moira/MoiraSerialize_cpp.h b/Moira/MoiraSerialize_cpp.h
-index 292d38e..fccae99 100644
+index 91cd880..ddb16a2 100644
 --- a/Moira/MoiraSerialize_cpp.h
 +++ b/Moira/MoiraSerialize_cpp.h
 @@ -58,7 +58,7 @@ Moira::serialize(A &ar)

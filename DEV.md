@@ -239,7 +239,7 @@ JIT translations directly, via `jitMapChanged()` ([§4](#4-jit--the-second-execu
   ORA=`$40` (overlay off + main screen buffer).
 - JIT seam inside the vendored core: `extern/moira/POM68K_VENDOR.md`
   § *The JIT seam on Dirk's core*.
-- **68040 fetch window** (queue patch 21, `MOIRA_FETCH_WINDOW=true` in
+- **68040 fetch window** (queue patch 20, `MOIRA_FETCH_WINDOW=true` in
   `POM68K_MOIRA_DEFS`): `Moira040Cpu` arms it for both engines
   (`POM68K_JIT_FETCH=0` leaves it off); `MoiraCpu::fetchSpan` hands the
   core the board's `codeSpan()`, and each 68040 map's `jitMapChanged()`
@@ -313,13 +313,18 @@ JIT translations directly, via `jitMapChanged()` ([§4](#4-jit--the-second-execu
   see the local patch queue). `moira_state_test` loads fresh bare CPUs at
   executed PMMU/FPU continuation boundaries and checks resumed execution,
   and loads each FPU option into the others.
+- **Format v45** follows Dirk's PR #61 (`773ca42`): a 68040 write the MMU
+  rejects waits in a write-back buffer until the instruction ends, and the
+  access error is taken at the boundary. `Moira::serialize()` writes the
+  pending writes (a count, then two address/SSW/data triples) after the
+  completed data cycle. Versions through v44 are refused.
 - **Format v44** follows Dirk's 68040 ATC rework (`6fe8598`): each ATC
   is four-way set-associative with 16 sets and one 2-bit replacement
   counter (MC68040UM 3.3). `MMU040::serialize()` writes the two counters
   after MMUSR and no longer writes a history bit per entry. Versions
   through v43 are refused.
 - **Format v43** adds the CPU's /CDIS pin to Dirk's stream (queue patch
-  18), one byte after `ipl`. On the GLUE boards it is a copy of VIA2 PB0:
+  16 since 2026-12-09), one byte after `ipl`. On the GLUE boards it is a copy of VIA2 PB0:
   `MacIIMemory::updateCdis` re-drives it after either chunk is restored
   (`glue_cdis_test`). Versions through v42 are refused.
 - **Format v42** replaces the CPU payload with Dirk's `serialize()`: his

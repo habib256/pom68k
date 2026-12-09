@@ -1,7 +1,7 @@
-From 1a08956ea3f59ee2f162d36a9e6fb33e728e2227 Mon Sep 17 00:00:00 2001
+From a13d3c532c94721d992beb90bb9309878527f767 Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Mon, 30 Nov 2026 06:47:10 +0400
-Subject: [PATCH 03/21] Completed data cycles: the second word of a split long
+Subject: [PATCH 03/20] Completed data cycles: the second word of a split long
  word
 
 A long word access on a port narrower than 32 bits is two word cycles.
@@ -21,7 +21,7 @@ data input buffer; a write is regarded as done for that word.
  1 file changed, 20 insertions(+), 2 deletions(-)
 
 diff --git a/Moira/MoiraDataflow_cpp.h b/Moira/MoiraDataflow_cpp.h
-index 1c35583..c10e895 100644
+index feb0ca4..059cbb2 100644
 --- a/Moira/MoiraDataflow_cpp.h
 +++ b/Moira/MoiraDataflow_cpp.h
 @@ -758,7 +758,16 @@ Moira::read(u32 addr)
@@ -42,7 +42,7 @@ index 1c35583..c10e895 100644
      }
  
      // Route data accesses through the data cache (68030). "The read portion of
-@@ -977,7 +986,16 @@ Moira::write(u32 addr, u32 val)
+@@ -1061,7 +1070,16 @@ Moira::write(u32 addr, u32 val)
  
      // Skip a write that the bus error handler has completed (68020, 68030)
      if constexpr (C == Core::C68020) {

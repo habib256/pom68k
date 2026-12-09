@@ -1,7 +1,7 @@
-From 879e6b6c9347df5a34a32626ba634e899e194d19 Mon Sep 17 00:00:00 2001
+From 11149361778edbbfeeba388745efab284d93926e Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Tue, 24 Nov 2026 13:52:56 +0400
-Subject: [PATCH 01/21] Serve the trapping TRAPV refill from the instruction
+Subject: [PATCH 01/20] Serve the trapping TRAPV refill from the instruction
  cache
 
 On the 68020 core, a trapping TRAPV reads the program word at PC + 2 and
@@ -33,10 +33,10 @@ which reads the discarded word after the cycles have been counted.
  2 files changed, 2 insertions(+), 2 deletions(-)
 
 diff --git a/Moira/MoiraDataflow.h b/Moira/MoiraDataflow.h
-index 31fd946..2bce024 100644
+index b7ddc73..b53cd53 100644
 --- a/Moira/MoiraDataflow.h
 +++ b/Moira/MoiraDataflow.h
-@@ -114,7 +114,7 @@ template <Core C, Size S, Flags F = 0> u32 readDataCache(u32 addr);
+@@ -117,7 +117,7 @@ template <Core C, Size S, Flags F = 0> u32 readDataCache(u32 addr);
  template <Core C, Flags F = 0> u16 readInstr(u32 addr);
  
  
@@ -46,10 +46,10 @@ index 31fd946..2bce024 100644
  
  // Writes an operand to memory (without or with address error checking)
 diff --git a/Moira/MoiraExec_cpp.h b/Moira/MoiraExec_cpp.h
-index 3bf389d..1452c26 100644
+index 4db00a5..35ce3d1 100644
 --- a/Moira/MoiraExec_cpp.h
 +++ b/Moira/MoiraExec_cpp.h
-@@ -5591,7 +5591,7 @@ Moira::execTrapv(u16 opcode)
+@@ -5608,7 +5608,7 @@ Moira::execTrapv(u16 opcode)
  
          } else {
  

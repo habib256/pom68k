@@ -1,7 +1,7 @@
-From 686edaf28feb739b2fcef0ea60741fc0758ad4b3 Mon Sep 17 00:00:00 2001
+From 6c4ca39210407b1f1b3aeeb2b616a308df80d63c Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Thu, 3 Dec 2026 02:01:07 +0400
-Subject: [PATCH 19/21] 68030: the transparent translation registers work
+Subject: [PATCH 18/20] 68030: the transparent translation registers work
  without the E bit
 
 "The TTx registers operate independently of the E bit in the TC register
@@ -25,7 +25,7 @@ passes unchanged, as before. The 68040 is unchanged.
  4 files changed, 25 insertions(+), 2 deletions(-)
 
 diff --git a/Moira/MMU/MMU.h b/Moira/MMU/MMU.h
-index b6817cc..ba3d7db 100644
+index 4fd4f54..3e162f2 100644
 --- a/Moira/MMU/MMU.h
 +++ b/Moira/MMU/MMU.h
 @@ -77,6 +77,10 @@ public:
@@ -39,7 +39,7 @@ index b6817cc..ba3d7db 100644
  
      //
      // Translating
-@@ -105,6 +109,17 @@ MMU::isEnabled() const
+@@ -119,6 +123,17 @@ MMU::pageMask() const
      }
  }
  
@@ -87,7 +87,7 @@ index 47a3ed2..56f759e 100644
      void setTC(u32 value);
      /// Sets transparent translation register 0
 diff --git a/Moira/MoiraExecMMU_cpp.h b/Moira/MoiraExecMMU_cpp.h
-index 387a001..c202ed3 100644
+index 8ca3aa7..f518d2d 100644
 --- a/Moira/MoiraExecMMU_cpp.h
 +++ b/Moira/MoiraExecMMU_cpp.h
 @@ -163,8 +163,9 @@ Moira::translate(u32 addr, u8 fc, bool *ci)

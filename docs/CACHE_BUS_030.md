@@ -6,9 +6,9 @@ emulates wires to those pins, what the ROMs do with them, and what POM68K
 and Moira model today. Implemented 2026-12-03: CIIN answered by each board
 (§ 2, § 6) and the MMU mapping each ROM and System sets up, measured at the
 Finder (§ 4.3); the gates are in § 7. /CDIS implemented the same day:
-Moira's input (queue patch 17) and the GLUE boards' VIA2 PB0 relay (§ 3,
+Moira's input (queue patch 16) and the GLUE boards' VIA2 PB0 relay (§ 3,
 § 6). Bus termination, the same day: Moira's `sterm()` delegate (queue
-patch 18) and each 68030 board's `busPort()` relay (§ 6, table in
+patch 17) and each 68030 board's `busPort()` relay (§ 6, table in
 `tests/bus_port_board.tsv`), every board still answering what it answered
 before; the per-board switches are `TODO.md`'s.*
 
@@ -103,7 +103,7 @@ state of the E-bit in the CACR" (MC68020UM-1992 § 4.3, PDF p. 47), and
 become available again when CDIS is negated" (§ 3.10, p. 43) [B].
 
 **Modelled (2026-12-03).** Moira takes the pin as an input
-(`setCDIS()`/`getCDIS()`, queue patch 17): while it is asserted both caches
+(`setCDIS()`/`getCDIS()`, queue patch 16): while it is asserted both caches
 are inactive, nothing is flushed and the CACR keeps its value. Only
 `MacIIMemory` drives it, from VIA2 PB0, for the five GLUE profiles (II,
 II FDHD, IIx, IIcx, SE/30): asserted while DDRB bit 0 = 1 and ORB bit 0 = 0,
@@ -244,10 +244,10 @@ defaults to `DSACK_16`. Every model on the `Core::C68020` path (68020,
 68030, 68040) consults it in four places:
 - data reads and writes: `readLongSplit` at `extern/moira/Moira/MoiraDataflow_cpp.h:694-718`, plus the word paths;
 - the 020/030 cache fills (`burstFill()` reads through `read32`);
-- the code-fetch charge, `portSize` at `extern/moira/Moira/MoiraDataflow_cpp.h:1005-1018`: +2 for a fill, +4 more on a narrow port;
+- the code-fetch charge, `portSize` at `extern/moira/Moira/MoiraDataflow_cpp.h:1023-1038`: +2 for a fill, +4 more on a narrow port;
 - the 68030 burst decision, `burstAcknowledged()` at `extern/moira/Moira/Cache/Cache.cpp:89-94`.
 
-Queue patch 18 (2026-12-03) adds the `sterm()` delegate
+Queue patch 17 (2026-12-03) adds the `sterm()` delegate
 (`extern/moira/Moira/MoiraInterface.h:185`): 0 for a DSACK-terminated port,
 `STERM`, or `STERM | CBACK`. A 68030 miss with IBE or DBE set bursts only
 from a 32-bit port answering both (`burstAcknowledged()`, UM030 § 6.1.3.2,
@@ -261,15 +261,15 @@ cycle for the three extra long words ([F], § 8). `ciin()`
 (`extern/moira/Moira/MoiraInterface.h:182`) is asked on a 68030 miss
 (`externallyInhibited`, `extern/moira/Moira/Cache/Cache.cpp:84-87`).
 
-Moira's /CDIS input is queue patch 17: `ICache::refresh()` and
+Moira's /CDIS input is queue patch 16: `ICache::refresh()` and
 `DCache::refresh()` (`extern/moira/Moira/Cache/Cache.cpp:115-119`,
 `:215-219`) compute `active` from `emulated`, the CACR and `!cdis`, and
 `Moira::setCDIS()` calls both on a change. The data paths test it before
-`readDataCache` (`extern/moira/Moira/MoiraDataflow_cpp.h:828`) and
-`writeDataCache` (`extern/moira/Moira/MoiraDataflow_cpp.h:1095`).
+`readDataCache` (`extern/moira/Moira/MoiraDataflow_cpp.h:1241`) and
+`writeDataCache` (`extern/moira/Moira/MoiraDataflow_cpp.h:1276`).
 
 The MMU's CI bit reaches the caches through `Moira::translate()`. Queue
-patches 19 and 20 (2026-12-03) make the 68030's transparent translation
+patches 18 and 19 (2026-12-03) make the 68030's transparent translation
 registers act with TC.E clear (`MMU::isActive()`, UM030 § 9.7.3) and OR the
 CI bits of two matching registers (§ 9.3); before them a TT register's CI
 was lost while TC.E was clear, and only the first match's counted. The
@@ -354,7 +354,7 @@ nothing, which is correct since no cache card is emulated.
   through Moira's `DCache::read` (then the bus when the cache declines),
   1/8 frame apart, gives two values and is never served from the cache.
 - `icache020_test` § `checkTransparentCi030` (asset-none, the core,
-  queue patches 19 and 20): with TC.E clear, a matching TT register with
+  queue patches 18 and 19): with TC.E clear, a matching TT register with
   CI keeps two data reads out of the cache (two bus reads) and one without
   CI lets the second hit (UM030 § 9.7.3, p. 477; § 9.7.2, p. 476); with
   both registers matching, the access is inhibited if either has CI, in
@@ -378,7 +378,7 @@ nothing, which is correct since no cache card is emulated.
   both restore orders; `setCDIS()` has one caller, `MacIIMemory.cpp`.
 
 - `icache020_test` § `checkTermination030` (asset-none, the core, queue
-  patch 18): on a 32-bit port a 68030 data or instruction miss with
+  patch 17): on a 32-bit port a 68030 data or instruction miss with
   DBE/IBE bursts the whole line for the default answer and `STERM | CBACK`,
   and fills one long word for 0, `STERM` alone and `CBACK` alone; a 16-bit
   port never bursts and is never asked; 8 x NOP + DBF with the cache off
@@ -393,7 +393,7 @@ nothing, which is correct since no cache card is emulated.
 
 **Gates still planned**
 
-- `tools/dirk_moira` replay of the oracle vectors on the queue with patch 18.
+- `tools/dirk_moira` replay of the oracle vectors on the queue with patch 17.
 
 **Expected blast radius**
 

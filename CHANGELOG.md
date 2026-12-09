@@ -635,6 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-09 (second) — Moira rebased on 8668f3d: PR #62 replaces queue patch 15, PR #61 ends a 68040 instruction whose write the MMU rejects, queue patch 21 restarts MOVEM; save-state format v45](#2026-12-09-moira-8668f3d)
 - [2026-12-09 — JIT stage S2b: queue patch 21 serves the 68040's instruction words from host memory, 44 % off the Quadra 605 bench on both engines, window and no window identical instruction by instruction](#2026-12-09-jit-s2b)
 - [2026-12-08 — Moira rebased on 6fe8598 with 20 unchanged patches; the 68040 ATCs become four-way sets and the save-state format is v44](#2026-12-08-moira-6fe8598)
 - [2026-12-06 — Moira rebased on b0c0c0f with 20 patches after the merge of PR #60](#2026-12-06-moira-pr60)
@@ -1501,6 +1502,69 @@ Newest first.
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
 
 ---
+
+<a id="2026-12-09-moira-8668f3d"></a>
+## 2026-12-09 (second) — Moira rebased on 8668f3d: PR #62 replaces queue patch 15, PR #61 ends a 68040 instruction whose write the MMU rejects, queue patch 21 restarts MOVEM; save-state format v45
+
+Dirk's `master` moved from `6fe8598` to `8668f3d`. It merges two pull requests
+from the owner's fork, opened and merged on 2026-12-09.
+
+- **#62** (`d34a1b6`, *MMU: a misaligned operand that crosses a page is
+  translated page by page*) covers queue patch 15. With the MMU on,
+  `readBus()`/`writeBus()` send a crossing operand to
+  `readAcrossPages()`/`writeAcrossPages()`. Those translate both parts
+  before the first cycle and split the transfer into aligned byte and word
+  cycles (MC68040UM 7.3). A 68040 second-page fault stacks the first byte
+  and MA; a 68030 one stacks the address of the faulted cycle. Patch 15's
+  path was no longer reached, so it left the queue and patches 16-21 became
+  15-20; every current comment and document follows the new numbers (dated
+  entries keep theirs). Patch 5 also passes the access kind to #62's two
+  new watchpoint calls. Unlike patch 15, a crossing into a physically
+  contiguous page also takes the split path: `moira_rules_test`
+  `misalignedAccessUnchangedPaths` (b) now pins byte, word, byte at offset
+  `$FFD` (the 68030 order is the core's model, [F]).
+- **#61** (`773ca42`, *68040: a faulted write does not restart the
+  instruction*) keeps up to two writes the MMU rejects in write-back
+  buffers. The instruction ends and `checkForIrq()` takes the access error
+  at the boundary, with the next instruction's PC. A third rejected write,
+  a host /BERR or a read fault aborts and restarts as before.
+  `Moira::serialize()` writes the held writes after the completed data
+  cycle, so `sav::kVersion` is 45 and `tests/CpuChunkMap.h` lists the 24
+  new bytes (`DEV.md` § 1.4).
+
+**The MOVEM ruling.** #61 also holds MOVEM's writes (its doctest *Two
+faulted writes* ends `MOVEM.L D0-D1,(A0)` with two write-backs). MC68040UM
+8.4.6.2 says "CM is set if a data access encounters a bus error for a
+MOVEM", and 8.4.6.7 says RTE "restarts the MOVEM instruction ... All operand
+accesses for the MOVEM that occurred before the faulted access are
+repeated". For BFSET/BFCHG, JSR's push and MOVEP, `moira_rules_test` cited
+WinUAE ([D]), which restarts any store that is not the instruction's last
+write; the manual says nothing about them. The owner ruled: MOVEM restarts,
+the others follow #61. Queue patch 21 (*68040: a faulted MOVEM write
+restarts the instruction*) sets `movemCycle` in `execMovemRgEa()`, and
+`holdWriteBack()` refuses to keep a write while it is set. CM and the saved
+effective address are not modelled ([F]). `movemWriteFaultRestarts040`
+pins it, with MOVE.L to the same page as the held control; with the check
+removed the test fails (mutation run). Dirk's unit suite on the queue: 193
+of 195 cases; the FMOVE case already failed before, and his two MOVEM
+subcases of #61 change on purpose. A follow-up PR would have to update
+them; nothing is posted until the owner reads it.
+
+**Tests rewritten to #61.** `tableSearchBusError040` (write),
+`misalignedAccessAcrossPages` (68040 writes) and
+`misalignedAccessUnchangedPaths` (c) take one more `execute()` for the
+boundary and check the next instruction's PC. `bitfieldStoreRestarts040`
+became `nonLastStoreFollowsPr61_040`: BFSET and JSR's push end, and WB3
+holds the store. `movepFaultRestarts040`: with one or two rejected bytes
+the MOVEP ends, write-backs 2 and 3 hold them, and the test completes them
+as a handler would before RTE continues behind it. With three or four, the
+third aborts and the frame describes that third byte (#61's model, [F]).
+
+On the M4 (`build`, RelWithDebInfo): `moira_queue.py check` (BASE + 21),
+`asset-none` 161 of 161, and 34 CPU and save-state gates (`sst68030_*`,
+`sst68040_*` on their floors, `cpu_vectors030/040_test`, `berr020/030_test`,
+`moira_state_test`, `savestate_*`, `q605_savestate_etalon`,
+`fetch_window040_test`, `core_grades_test`) passed.
 
 <a id="2026-12-09-jit-s2b"></a>
 ## 2026-12-09 — JIT stage S2b: queue patch 21 serves the 68040's instruction words from host memory, 44 % off the Quadra 605 bench on both engines, window and no window identical instruction by instruction

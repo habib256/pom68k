@@ -1,0 +1,98 @@
+From 563b3954180f044e9cc8b6f1f7b1ae7846241f59 Mon Sep 17 00:00:00 2001
+From: VERHILLE Arnaud <gist974@gmail.com>
+Date: Wed, 9 Dec 2026 17:31:13 +0400
+Subject: [PATCH] 68040: a faulted MOVEM write restarts the instruction
+
+Since #61 a write that the MMU rejects on a 68040 is kept in a write-back
+buffer and the instruction runs to its end. MOVEM is an exception to that
+rule. MC68040UM 8.4.6.2: "CM is set if a data access encounters a bus error
+for a MOVEM"; 8.4.6.7: on RTE with CM set the processor "restarts the MOVEM
+instruction at a point after the effective address calculation. All operand
+accesses for the MOVEM that occurred before the faulted access are
+repeated." MOVEM.L D0-D1,(A0) to a write-protected page finished with two
+write-backs and the PC of the next instruction.
+
+execMovemRgEa() now marks its writes (movemCycle), and holdWriteBack()
+refuses to keep a write while it is set. The instruction is aborted and
+restarted as before #61: the frame stacks the address of the MOVEM, and RTE
+executes it again. The whole instruction is restarted. The CM bit and the
+effective address it saves are not modeled, so RTE recomputes the address,
+which yields the same value because MOVEM to memory changes no register
+before it completes (a predecrement is undone on the abort).
+---
+ Moira/Moira.cpp             | 2 ++
+ Moira/Moira.h               | 3 +++
+ Moira/MoiraExceptions_cpp.h | 8 ++++++++
+ Moira/MoiraExec_cpp.h       | 3 +++
+ 4 files changed, 16 insertions(+)
+
+diff --git a/Moira/Moira.cpp b/Moira/Moira.cpp
+index e3c3765..d3e9df1 100644
+--- a/Moira/Moira.cpp
++++ b/Moira/Moira.cpp
+@@ -258,6 +258,7 @@ Moira::clearState()
+     dataCycle = { };
+     writeBacks = { };
+     rmwCycle = false;
++    movemCycle = false;
+     closeFetchWindow();
+ 
+     iCache.clear();
+@@ -609,6 +610,7 @@ Moira::reset()
+     dataCycle = { };
+     writeBacks = { };
+     rmwCycle = false;
++    movemCycle = false;
+ 
+     iCache.flush();
+     dCache.flush();
+diff --git a/Moira/Moira.h b/Moira/Moira.h
+index 56d56f4..64d2feb 100644
+--- a/Moira/Moira.h
++++ b/Moira/Moira.h
+@@ -172,6 +172,9 @@ protected:
+ 
+     // Set while CAS, CAS2, or TAS accesses its operand (read-modify-write cycle)
+     bool rmwCycle {};
++
++    // Set while MOVEM writes registers to memory (see holdWriteBack())
++    bool movemCycle {};
+     struct RmwGuard {
+         bool &flag;
+         explicit RmwGuard(bool &f) : flag(f) { flag = true; }
+diff --git a/Moira/MoiraExceptions_cpp.h b/Moira/MoiraExceptions_cpp.h
+index d68b4c1..df2b38a 100644
+--- a/Moira/MoiraExceptions_cpp.h
++++ b/Moira/MoiraExceptions_cpp.h
+@@ -786,6 +786,14 @@ Moira::holdWriteBack(const BusError &e)
+     // If both buffers are in use, the instruction is aborted and restarted
+     if (writeBacks.count == 2) return false;
+ 
++    // MOVEM is restarted, too: "CM is set if a data access encounters a bus
++    // error for a MOVEM", and RTE "restarts the MOVEM instruction at a point
++    // after the effective address calculation. All operand accesses for the
++    // MOVEM that occurred before the faulted access are repeated" (MC68040UM
++    // 8.4.6.2, 8.4.6.7). The whole instruction is restarted here. The CM bit
++    // and the saved effective address are not modeled.
++    if (movemCycle) return false;
++
+     auto &wb = writeBacks.wb[writeBacks.count++];
+     wb = e.stackFrame;
+ 
+diff --git a/Moira/MoiraExec_cpp.h b/Moira/MoiraExec_cpp.h
+index 03ff4c8..d715ec7 100644
+--- a/Moira/MoiraExec_cpp.h
++++ b/Moira/MoiraExec_cpp.h
+@@ -3683,6 +3683,9 @@ Moira::execMovemRgEa(u16 opcode)
+ 
+     int dst = _____________xxx(opcode);
+ 
++    // A faulted write restarts MOVEM on the 68040 (see holdWriteBack())
++    RmwGuard movem(movemCycle);
++
+     u16 mask;
+     try { mask = (u16)readI<C, Word>(); } catch (BusError &e) {
+ 
+-- 
+2.54.0 (Apple Git-157)
+

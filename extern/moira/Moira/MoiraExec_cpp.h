@@ -3683,6 +3683,9 @@ Moira::execMovemRgEa(u16 opcode)
 
     int dst = _____________xxx(opcode);
 
+    // A faulted write restarts MOVEM on the 68040 (see holdWriteBack())
+    RmwGuard movem(movemCycle);
+
     u16 mask;
     try { mask = (u16)readI<C, Word>(); } catch (BusError &e) {
 
@@ -5174,6 +5177,15 @@ Moira::readRteFrame68020(u16 &newsr, u32 &newpc)
                     dataCycle.completed = true;
                 }
             }
+        }
+
+        // An access error that was taken in front of a pending trace exception
+        // is marked by CT. "When RTE is executed with CT set", the processor
+        // continues with "trace exception handling" (MC68040UM 8.4.6.2).
+        if (format == 0b0111) {
+
+            u16 ssw = (u16)read<C, AddrSpace::DATA, Word>(frameBase + 0x0C);
+            if (ssw & SSW040::CT) flags |= State::TRACE_EXC;
         }
 
         // Like UAE, skip the rest of the frame without reading it

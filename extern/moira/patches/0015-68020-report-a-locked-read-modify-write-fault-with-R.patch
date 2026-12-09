@@ -1,7 +1,7 @@
-From 5b8f4ad6c3571a998f2384166df059752f19e998 Mon Sep 17 00:00:00 2001
+From e9ef782f94727989335aed4928e19ce1725d1cba Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Fri, 27 Nov 2026 14:58:33 +0400
-Subject: [PATCH 16/21] 68020: report a locked read-modify-write fault with RM
+Subject: [PATCH 15/20] 68020: report a locked read-modify-write fault with RM
  too
 
 Since PR #56 (bd510e0), CAS, CAS2 and TAS mark their operand cycles; a
@@ -36,10 +36,10 @@ cleared DF looped: RTE restarted the instruction, which faulted again
  4 files changed, 18 insertions(+), 8 deletions(-)
 
 diff --git a/Moira/MoiraDataflow_cpp.h b/Moira/MoiraDataflow_cpp.h
-index 3c41550..49a9951 100644
+index 7606a0f..5d446c3 100644
 --- a/Moira/MoiraDataflow_cpp.h
 +++ b/Moira/MoiraDataflow_cpp.h
-@@ -1346,10 +1346,11 @@ Moira::completeBusError(BusError &e, u32 addr, bool instructionFetch)
+@@ -1392,10 +1392,11 @@ Moira::completeBusError(BusError &e, u32 addr, bool instructionFetch)
          e.stackFrame.ssw = (prog ? SSW030::FB | SSW030::RB : SSW030::DF) | size | (fc & 7);
          if (!W) e.stackFrame.ssw |= SSW030::RW;
  
@@ -54,10 +54,10 @@ index 3c41550..49a9951 100644
              e.stackFrame.pc = reg.pc;
          }
 diff --git a/Moira/MoiraExceptions.h b/Moira/MoiraExceptions.h
-index af0853f..9d423a6 100644
+index bd686ef..01b0bf3 100644
 --- a/Moira/MoiraExceptions.h
 +++ b/Moira/MoiraExceptions.h
-@@ -28,7 +28,7 @@ template <Core C> void writeStackFrame0111(u16 sr, u32 pc, u16 nr, u16 ssw, u32
+@@ -28,7 +28,7 @@ template <Core C> void writeStackFrame0111(u16 sr, u32 pc, u16 nr, const StackFr
  template <Core C> void writeStackFrame1000(StackFrame &frame, u16 sr, u32 pc, u32 ia, u16 nr, u32 addr);
  template <Core C> void writeStackFrame1001(u16 sr, u32 pc, u32 ia, u16 nr, u16 op, u32 ea);
  template <Core C> void writeStackFrame1010(u16 sr, u32 pc, u16 nr, u16 ssw = 0, u32 addr = 0, u32 dataOut = 0, u16 stageC = 0, u16 stageB = 0, u32 internal = 0);
@@ -67,10 +67,10 @@ index af0853f..9d423a6 100644
  
  // Emulates an exception other than address errors, bus errors, and interrupts
 diff --git a/Moira/MoiraExceptions_cpp.h b/Moira/MoiraExceptions_cpp.h
-index cb901c0..5629b9b 100644
+index cfb56b7..d68b4c1 100644
 --- a/Moira/MoiraExceptions_cpp.h
 +++ b/Moira/MoiraExceptions_cpp.h
-@@ -377,7 +377,7 @@ static inline bool hasIndexedOperand(u16 ird)
+@@ -383,7 +383,7 @@ static inline bool hasIndexedOperand(u16 ird)
  }
  
  template <Core C> void
@@ -79,7 +79,7 @@ index cb901c0..5629b9b 100644
  {
      u16 stageC = 0, stageB = 0;
      if (nr == 2 && !write) {
-@@ -385,7 +385,7 @@ Moira::writeStackFrame1011UAE(u16 sr, u16 nr, u32 pc, u16 ssw, u32 addr, u32 end
+@@ -391,7 +391,7 @@ Moira::writeStackFrame1011UAE(u16 sr, u16 nr, u32 pc, u16 ssw, u32 addr, u32 end
          stageB = peekInstr((end + 4) & addrMask<C>());
      }
      // The data output buffer holds the value of a faulting write (MC68020UM 6.2.2)
@@ -88,7 +88,7 @@ index cb901c0..5629b9b 100644
  }
  
  template <Core C> void
-@@ -588,7 +588,9 @@ Moira::execBusError(StackFrame frame, int delay, const Registers *saved)
+@@ -599,7 +599,9 @@ Moira::execBusError(StackFrame frame, int delay, const Registers *saved)
          if (ix && move && frame.write && indexed(srcMode, srcReg)) {
              if (dstMode == 5 || (dstMode == 7 && dstReg <= 1)) pc -= 2;
          }
@@ -100,10 +100,10 @@ index cb901c0..5629b9b 100644
          // Remember how to restart the instruction
          restart.valid = saved != nullptr;
 diff --git a/Moira/MoiraExec_cpp.h b/Moira/MoiraExec_cpp.h
-index af8d2fa..fdfae41 100644
+index b9514af..03ff4c8 100644
 --- a/Moira/MoiraExec_cpp.h
 +++ b/Moira/MoiraExec_cpp.h
-@@ -5146,8 +5146,15 @@ Moira::readRteFrame68020(u16 &newsr, u32 &newpc)
+@@ -5154,8 +5154,15 @@ Moira::readRteFrame68020(u16 &newsr, u32 &newpc)
  
                  if (ssw & SSW030::RM) {
  

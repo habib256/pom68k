@@ -1,7 +1,7 @@
-From 246fe5faf07a0b0e194cd371610be7f08c2fdb5e Mon Sep 17 00:00:00 2001
+From 55d3730f46f0b393ae4f0b7033e24ca4448b36c0 Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Tue, 24 Nov 2026 01:21:44 +0400
-Subject: [PATCH 09/21] 68020/68030: report the size of the faulted cycle of a
+Subject: [PATCH 09/20] 68020/68030: report the size of the faulted cycle of a
  split long word
 
 When the second word of a long word access faults, the special status word
@@ -29,10 +29,10 @@ also classifies a fault on the second page's word as the second word.
  2 files changed, 16 insertions(+), 2 deletions(-)
 
 diff --git a/Moira/MoiraDataflow.h b/Moira/MoiraDataflow.h
-index 4825cdc..d83b69e 100644
+index 634f156..109b30c 100644
 --- a/Moira/MoiraDataflow.h
 +++ b/Moira/MoiraDataflow.h
-@@ -174,7 +174,8 @@ template <Flags F = 0> StackFrame makeFrame(u32 addr);
+@@ -186,7 +186,8 @@ template <Flags F = 0> StackFrame makeFrame(u32 addr);
  
  // Adds the special status word to a bus error signaled by the host (68020 and later).
  // addr is the logical address of the access. The fault address of a 68030
@@ -43,10 +43,10 @@ index 4825cdc..d83b69e 100644
  
  // Checks whether an access completes a faulted data cycle (68020, 68030). If so, a
 diff --git a/Moira/MoiraDataflow_cpp.h b/Moira/MoiraDataflow_cpp.h
-index 0b2ac21..f277cf9 100644
+index 2e76330..334d55f 100644
 --- a/Moira/MoiraDataflow_cpp.h
 +++ b/Moira/MoiraDataflow_cpp.h
-@@ -1252,7 +1252,20 @@ Moira::completeBusError(BusError &e, u32 addr, bool instructionFetch)
+@@ -1375,7 +1375,20 @@ Moira::completeBusError(BusError &e, u32 addr, bool instructionFetch)
  
          // A 68020 PC-relative operand uses program space but is a data cycle
          // (MC68020UM 6.2.1). Only an instruction fetch marks the pipe.

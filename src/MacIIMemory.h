@@ -515,7 +515,7 @@ public:
 
     // ── /CDIS, the CPU's cache disable input, from VIA2 PB0 ──
     // This class owns VIA2, so it owns the pin: updateCdis() drives the
-    // CPU's /CDIS (Moira::setCDIS, queue patch 18) from cdisAsserted() after
+    // CPU's /CDIS (Moira::setCDIS, queue patch 16) from cdisAsserted() after
     // every VIA2 ORB or DDRB write, after reset() and after a load (here and
     // in Cpu020::visit, so the pin follows the restored VIA2 whichever chunk
     // is restored last). docs/CACHE_BUS_030.md § 3.

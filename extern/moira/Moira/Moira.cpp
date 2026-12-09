@@ -256,7 +256,9 @@ Moira::clearState()
     flags &= debuggerFlags;
     restart = { };
     dataCycle = { };
+    writeBacks = { };
     rmwCycle = false;
+    movemCycle = false;
     closeFetchWindow();
 
     iCache.clear();
@@ -606,7 +608,9 @@ Moira::reset()
     fcSource = 0;
     budget = { };
     dataCycle = { };
+    writeBacks = { };
     rmwCycle = false;
+    movemCycle = false;
 
     iCache.flush();
     dCache.flush();
@@ -699,6 +703,9 @@ Moira::setFC(u8 value)
 bool
 Moira::checkForIrq()
 {
+    // A write that has faulted on the 68040 is reported first (see WriteBacks)
+    if (takePendingWriteBacks()) return true;
+
     // Level 7 is edge triggered. The interrupt can be taken again once the polled level has dropped.
     if (reg.ipl < 7) nmiTaken = false;
 

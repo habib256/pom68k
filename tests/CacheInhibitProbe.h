@@ -35,7 +35,7 @@
 // and requires the System to come up in that mode (MMU32Bit $0CB2).
 //
 // The transparent translation registers are read as the manual and the
-// core (queue patches 19 and 20, icache020_test checkTransparentCi030) read
+// core (queue patches 18 and 19, icache020_test checkTransparentCi030) read
 // them:
 //   [B] MC68030UM-1989 § 9.7.3 (PDF p. 477): "The TTx registers operate
 //       independently of the E bit in the TC register";
