@@ -124,7 +124,10 @@ son palier complet et se compare au précédent par `run_tier.py diff`
    verts, 398 exécutés. Ouvert : dans un build `-DPOM68K_JIT=ON`,
    `gui_smoke_test` est rouge (le changement de moteur est refusé pour
    le 68000) ; non rejoué sur l'arbre d'avant S2b. La jambe AArch64 de
-   S2b reste à jouer. Ensuite : S2c (profiler le 68030 d'abord) ou S3
+   S2b reste à jouer. Les enregistrements des deux paliers S2b sont sur
+   l'hôte x86-64, dans `build/tier-runs/` (`20261209-031329-2ca29dd7`
+   interprété, `20261209-074817-2ca29dd7-jit`), base du prochain
+   `run_tier.py diff`. Ensuite : S2c (profiler le 68030 d'abord) ou S3
    (`threaded` admis, blocs sur la fenêtre du cœur, sonde ATC seule).
 5. En parallèle, sans bloquer : le seul point encore ouvert de la note de
    passation `scratchpad/2026-11-25/HANDOVER.md` est la limite FCL [F]
@@ -382,6 +385,10 @@ Chaque ligne d'une liste se corrige (correctif de la file), se tranche
   chez Dirk, correctif 1). *Bloqué pour les totaux : un TimeDBRA d'un vrai
   Mac II ou LC, ou une capture de bus* — y compris le +6 d'un port étroit et le DSACK par
   région de la GLUE (32 bits) et du V8 (16 bits).
+  Constat du 2026-12-08 (x86-64, avant comme après le rebase sur
+  `6fe8598`) : 10 des 12 lignes de cycles 68020 de sa liste connue ne se
+  produisent plus ; la liste n'a pas été réduite, décision du
+  propriétaire.
 - [ ] **Cellules `#define` à zéro** : `fpu040_test` (type de donnée non
   supporté, vecteur 55, et cadres exceptionnel/BUSY — sur la liste de
   Dirk ; ordre FMOVEM 040 de WinUAE ; prédicat FScc sans source),
