@@ -302,6 +302,14 @@ public:
     virtual RunResult run(Compiled* c, Context& ctx) = 0;
     virtual void release(Compiled* c) = 0;
     virtual void flushAll() = 0;
+
+    // Stage S4a: one instruction at the head of the CPU's prefetch queue,
+    // executed by the backend itself when it can, outside any block. The
+    // engine's window path calls it at every idle boundary and hands the
+    // instruction to Moira when it answers false (nothing changed then).
+    // Null: the backend has no such path.
+    using DirectStep = bool (*)(CpuSeam&);
+    virtual DirectStep directStep() const { return nullptr; }
 };
 
 // Picks a backend for `pref` ("auto", "threaded", "x64", "a64", …) that is

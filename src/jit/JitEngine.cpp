@@ -74,6 +74,7 @@ Engine::Engine(CpuSeam& cpu, const MemoryHooks& mem, uint32_t guestFamily,
         ownedBackend_.reset(instance);
         backend_ = instance;
     }
+    directStep_ = backend_->directStep();
     // Gate-only hard requirement. An explicit native request normally falls
     // back to `threaded` when executable memory is unavailable; that is the
     // right product behaviour, but it made several `jit_*` gates report green
@@ -829,11 +830,28 @@ void Engine::runWindow(int64_t clockTarget) {
     // J1a in isolation: the fetch window with no block bookkeeping at all.
     // Every instruction still goes through Moira; the only thing that
     // changed is where its opcode words come from.
-    uint32_t n = 0;
+    uint32_t n = 0, direct = 0;
+    // Stage S4a: a backend that executes instructions itself needs no view
+    // of the code: what it runs it reads from the core's own fetch window
+    // (and refuses when the window does not cover it), and everything else
+    // is Moira's handler. The engine's window only bounds recorded blocks.
+    if (directStep_) {
+        while (cpu_.getClock() < clockTarget) {
+            if (!cpu_.pomJitIdle()) { stats_.bump(Exit::CpuFlags); break; }
+            if (!histo_.empty()) [[unlikely]] histo_[cpu_.getIRD()]++;
+            if (directStep_(cpu_)) { direct++; continue; }
+            cpu_.pomDirectExecute();
+            n++;
+        }
+        if (n) { stats_.add(stats_.instrs, n); stats_.add(stats_.windowInstrs, n); }
+        if (direct) stats_.add(stats_.instrs, direct);
+        return;
+    }
     while (cpu_.getClock() < clockTarget) {
         if (!cpu_.pomJitIdle()) { stats_.bump(Exit::CpuFlags); break; }
         if (!cpu_.pomJitCovers(cpu_.getPC())) { stats_.bump(Exit::WindowLost); break; }
         if (!histo_.empty()) [[unlikely]] histo_[cpu_.pomJitPeek(cpu_.getPC())]++;
+        // Stage S4a: the backend's own execution of this instruction, if any
         if (!cpu_.pomJitExecOne()) { n++; stats_.bump(Exit::Fault); break; }
         n++;
         // POM68K_JIT_WINDOW_KILL: a forced exit, indistinguishable from the
@@ -847,6 +865,7 @@ void Engine::runWindow(int64_t clockTarget) {
         }
     }
     if (n) { stats_.add(stats_.instrs, n); stats_.add(stats_.windowInstrs, n); }
+    if (direct) stats_.add(stats_.instrs, direct);
 }
 
 Engine::Block* Engine::record(uint32_t pc, bool super, int64_t clockTarget) {

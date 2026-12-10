@@ -190,7 +190,7 @@ protected:
     // Lookup tables
     //
     
-private:
+protected:
     
     // Function pointer types
     typedef void (Moira::*ExecPtr)(u16);
@@ -1124,7 +1124,7 @@ protected:
     // Registers (internal)
     //
 
-private:
+protected:
 
     // Called when an instruction (or exception) has been processed: pc0 moves to the next instruction
     void advancePC0() { reg.prev_pc0 = reg.pc0; reg.pc0 = reg.pc - 2; }
@@ -1292,7 +1292,7 @@ private:
     // Passes a status register to an archive
     template <class A> static void serialize(A &ar, StatusRegister &sr);
 
-private:
+protected:
     
 #include "MoiraInit.h"
 #include "MoiraALU.h"

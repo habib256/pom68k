@@ -273,6 +273,25 @@ public:
     void release(Compiled* c) override { delete c; }
     void flushAll() override {}
 
+    DirectStep directStep() const override { return &step; }
+
+private:
+    // The opcode at the head of the queue, decoded once for all 65 536.
+    static const DirectInstr& decoded(uint16_t op) {
+        static const std::vector<DirectInstr> table = [] {
+            std::vector<DirectInstr> t(65536);
+            for (uint32_t o = 0; o < 65536; o++) t[o] = decode(uint16_t(o));
+            return t;
+        }();
+        return table[op];
+    }
+    static bool step(CpuSeam& cpu) {
+        const DirectInstr& d = decoded(cpu.getIRD());
+        return d.op != Op::Replay && runDirect(cpu, d);
+    }
+
+public:
+
     RunResult run(Compiled* c, Context& ctx) override {
         CpuSeam& cpu = *ctx.cpu;
         const BlockIr& ir = *c->ir;
@@ -304,7 +323,7 @@ public:
                 if (i + 1 == ir.instrs.size() && cpu.getPC() == ir.entryPc && r.instrs < (1u << 30)) i = size_t(-1);
                 continue;
             }
-            if (!cpu.pomJitExecOne()) { r.instrs++; r.slowInstrs++; r.exit = Exit::Fault; return r; }
+            cpu.pomDirectExecute();
             r.instrs++;
             r.slowInstrs++;
             if (i + 1 == ir.instrs.size() && cpu.getPC() == ir.entryPc && r.instrs < (1u << 30)) i = size_t(-1);

@@ -1,0 +1,50 @@
+From a4e39d1f70d85fe61c3138d554a762645fcdb419 Mon Sep 17 00:00:00 2001
+From: VERHILLE Arnaud <gist974@gmail.com>
+Date: Thu, 10 Dec 2026 09:19:18 +0400
+Subject: [PATCH] Expose the dataflow, the jump tables and advancePC0 to a
+ derived class
+
+A host that executes some instructions itself, between calls to execute(),
+needs the core's own building blocks to stay exact: the instruction
+handlers in the jump table, processException() with the register snapshot
+a fault restores, advancePC0(), and the dataflow templates (read, write,
+readOp, translate) for the instructions it does not run. Three access
+specifiers in Moira.h change from private to protected; no code changes.
+---
+ Moira/Moira.h | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/Moira/Moira.h b/Moira/Moira.h
+index 64d2feb..c2b8411 100644
+--- a/Moira/Moira.h
++++ b/Moira/Moira.h
+@@ -190,7 +190,7 @@ protected:
+     // Lookup tables
+     //
+     
+-private:
++protected:
+     
+     // Function pointer types
+     typedef void (Moira::*ExecPtr)(u16);
+@@ -1124,7 +1124,7 @@ protected:
+     // Registers (internal)
+     //
+ 
+-private:
++protected:
+ 
+     // Called when an instruction (or exception) has been processed: pc0 moves to the next instruction
+     void advancePC0() { reg.prev_pc0 = reg.pc0; reg.pc0 = reg.pc - 2; }
+@@ -1292,7 +1292,7 @@ private:
+     // Passes a status register to an archive
+     template <class A> static void serialize(A &ar, StatusRegister &sr);
+ 
+-private:
++protected:
+     
+ #include "MoiraInit.h"
+ #include "MoiraALU.h"
+-- 
+2.54.0 (Apple Git-157)
+

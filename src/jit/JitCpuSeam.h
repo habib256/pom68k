@@ -155,6 +155,24 @@ public:
         readBuffer = queue.irc;
     }
     void pomDirectBegin() { budget.penalty = 0; }
+    // execute() at an idle boundary (pomJitIdle(): flags hold at most MMU
+    // and SAVE_REGS): the handler, the register snapshot a fault restores,
+    // the completed data cycle of a resumed instruction, advancePC0().
+    void pomDirectExecute() {
+        const bool resumes = dataCycle.completed && dataCycle.pc == reg.pc0;
+        const u16 op = queue.ird;
+        if (flags) {
+            const moira::Registers snapshot = reg;
+            try { (this->*exec[op])(op); }
+            catch (const std::exception& exc) { processException(exc, &snapshot); }
+        } else {
+            try { (this->*exec[op])(op); }
+            catch (const std::exception& exc) { processException(exc); }
+        }
+        if (resumes && dataCycle.pc == reg.pc0) dataCycle.completed = false;
+        advancePC0();
+        if (mayMoveMap(op)) [[unlikely]] pomJitMapMoved();
+    }
     void pomDirectEnd(int cycles) {
         syncCyclePenalty(cycles + budget.penalty);
         reg.prev_pc0 = reg.pc0;

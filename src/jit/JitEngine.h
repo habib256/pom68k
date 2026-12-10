@@ -402,6 +402,7 @@ private:
     ResolvedConfig config_;         // immutable injected snapshot per Engine
     std::unique_ptr<Backend> ownedBackend_;
     Backend*      backend_ = nullptr;
+    Backend::DirectStep directStep_ = nullptr;   // stage S4a (runWindow)
     Context       ctx_{};
     Stats         stats_;
     CodeGuard     guard_;

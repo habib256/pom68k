@@ -280,16 +280,17 @@ set_tests_properties(jit_lockstep_board_q630_threaded_test PROPERTIES
 set_tests_properties(jit_lockstep_board_iici_threaded_blocks_test PROPERTIES
                      ENVIRONMENT "POM68K_JIT_BACKEND=threaded;POM68K_JIT_BLOCKS=1;POM68K_JIT_HOT=1;POM68K_JIT_LOCKSTEP_JITTER=600"
                      LABELS "jit" TIMEOUT 1800)
-# Stage S4a: the direct040 backend (68040 register instructions without
-# execute(), src/jit/backends/JitBackendDirect040.cpp) on its block path,
-# every block compiled at its first visit. The Quadra 605 comparison runs
-# 50 cycles per checkpoint so blocks run several instructions; the Quadra
-# 630 one reaches Mac OS with the MMU on and ends on 100 000 checkpoints
-# one instruction apart.
+# Stage S4a: the direct040 backend (68040 instructions executed without
+# execute(), src/jit/backends/JitBackendDirect040.cpp). The Quadra 605
+# comparison runs its default path, the engine's window loop with the
+# backend's direct step at every boundary, one checkpoint per instruction;
+# the Quadra 630 one runs its block path, every block compiled at its first
+# visit, reaches Mac OS with the MMU on and ends on 100 000 checkpoints one
+# instruction apart.
 add_test(NAME jit_lockstep_direct040_test COMMAND jit_lockstep_test
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 set_tests_properties(jit_lockstep_direct040_test PROPERTIES
-                     ENVIRONMENT "POM68K_JIT_BACKEND=direct040;POM68K_JIT_BLOCKS=1;POM68K_JIT_HOT=1;POM68K_JIT_LOCKSTEP_BUDGET=50"
+                     ENVIRONMENT "POM68K_JIT_BACKEND=direct040"
                      TIMEOUT 1800)
 add_test(NAME jit_lockstep_board_q630_direct040_test
          COMMAND jit_lockstep_board_test q630 1500000
