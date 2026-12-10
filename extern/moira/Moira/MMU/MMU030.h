@@ -92,6 +92,14 @@ public:
     /// Address translation cache
     AtcEntry atc[ATC_ENTRIES] = { };
 
+private:
+
+    // The line of the last ATC hit for each function code, direction and the low bits
+    // of the page number (a hint, see atcFind())
+    u8 atcHint[8][2][16] = { };
+
+public:
+
 
     //
     // Constructing

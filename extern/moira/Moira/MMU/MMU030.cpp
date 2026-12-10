@@ -358,6 +358,10 @@ MMU030::test(u32 addr, u8 fc, bool write, u32 level, u32 &descrAddr)
 void
 MMU030::atcTouch(int line)
 {
+    // Nothing changes if the entry is flagged already: the previous touch left a
+    // history bit cleared, and only a touch sets one
+    if (atc[line].history) return;
+
     // Flag the entry as recently used
     atc[line].history = true;
 
@@ -372,7 +376,14 @@ MMU030::atcFind(u32 addr, u8 fc, bool write)
 {
     u32 page = addr & ~pageMask();
 
-    for (int i = 0; i < ATC_ENTRIES; i++) {
+    // Try the line of the previous hit first. A valid entry is the only one for its page
+    // and function code (atcInsert() follows a miss, load() flushes the page first), so
+    // the search below would find the same line. The hint is not part of the state.
+    auto &hint = atcHint[fc & 7][write][addr >> (tc >> 20 & 0xF) & 15];
+    int first = 0;
+    if (auto &e = atc[hint]; e.valid && e.logical == page && e.fc == fc) first = hint;
+
+    for (int i = first; i < ATC_ENTRIES; i++) {
 
         auto &e = atc[i];
         
@@ -387,6 +398,7 @@ MMU030::atcFind(u32 addr, u8 fc, bool write)
         // Note: An address is mapped by at most one entry, so the search ends here.
         if (!write || e.modified || e.wp || e.busError) {
 
+            hint = u8(i);
             atcTouch(i);
             return i;
         }
