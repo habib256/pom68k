@@ -9,8 +9,9 @@
 # code generators are still written against the fork's core (its register
 # layout, its data TLB, its access thunks) and return with stage S4b. Until
 # then a POM68K_JIT=ON build has the portable backends only (`threaded`, and
-# since stage S4a `direct040`): `auto` resolves to `threaded`, and an
-# explicit generator is refused at configure time, not at link time.
+# since stage S4a `direct040`): `auto` resolves to `direct040` on the 68040
+# (since 2026-12-10) and to `threaded` elsewhere, and an explicit generator
+# is refused at configure time, not at link time.
 if(POM68K_JIT AND POM68K_JIT_NATIVE_BACKEND)
     if(NOT POM68K_JIT_BACKENDS STREQUAL "auto")
         message(FATAL_ERROR

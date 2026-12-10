@@ -134,6 +134,13 @@ public:
         return u16(p[0] << 8 | p[1]);
     }
     void pomDirectSetReadBuffer() { readBuffer = queue.irc; }
+    // A word of the window, no side effect (the caller has established pomDirectCovers)
+    u16 pomDirectPeek(u32 addr) const {
+        const u8* p = fetchWindow.host + (addr - fetchWindow.base);
+        return u16(p[0] << 8 | p[1]);
+    }
+    // computeEA's SKIP_LAST_RD: the extension word is consumed, not refilled
+    void pomDirectSkipExt() { reg.pc += 2; }
     // readExt<C68020>()
     void pomDirectReadExt() { reg.pc += 2; queue.irc = pomDirectReadInstr(reg.pc, false); }
     // fetchFirstAt<C68020>(newpc, ...)
@@ -195,24 +202,52 @@ public:
     // protection or privilege fault, no first write to an unmodified page),
     // with the operand inside one page and even-aligned, and the board's
     // dataSpan() for the physical address.
-    uint8_t* pomDirectProbe(u32 logical, u32 size, bool write) const {
+    // The last translation each (direction, ATC set) proved, with what it
+    // was proved under. Reused only while every input of the check below
+    // is unchanged — TC, DTT0, DTT1, the supervisor bit and the ATC entry
+    // itself (an address is mapped by at most one entry, so a live entry
+    // with the same fields is the one atcFind() would return) — and
+    // recomputed otherwise. A cache of a deduction, not state.
+    struct PomDirectMemo {
+        const moira::Atc040Entry* e = nullptr;
+        u32 page = 1, phys = 0, status = 0, dtt0 = 0, dtt1 = 0, tc = 0;
+        bool super = false;
+    };
+    PomDirectMemo pomDirectMemo[2][16];
+
+    uint8_t* pomDirectProbe(u32 logical, u32 size, bool write) {
+        u32 phys;
+        return pomDirectProbe(logical, size, write, phys);
+    }
+    // ...and the physical address of `logical`, for the write guard
+    uint8_t* pomDirectProbe(u32 logical, u32 size, bool write, u32& phys) {
         if (size > 1 && (logical & 1)) return nullptr;
         if (fcSource != 0 || dataCycle.completed) return nullptr;
-        u32 phys = logical;
+        phys = logical;
         if (mmu.isActive()) {
             const auto& m = mmu.mmu040;
             const u32 pm = m.pageMask();
             if ((logical & pm) + size > pm + 1) return nullptr;
-            const u8 fc = reg.sr.s ? moira::FC::SUPERVISOR_DATA : moira::FC::USER_DATA;
-            if (m.testTT(logical, fc, write)) return nullptr;
-            const auto* e = m.atcFind(logical, fc);
-            if (!e) return nullptr;
-            const u32 st = e->status;
-            if (!(st & moira::MMUSR040_RESIDENT) ||
-                (write && (st & moira::MMUSR040_WRITE_PROTECTED)) ||
-                (!reg.sr.s && (st & moira::MMUSR040_SUPERVISOR_ONLY)) ||
-                (write && !(st & moira::MMUSR040_MODIFIED))) return nullptr;
-            phys = e->physical | (logical & pm);
+            const u32 page = logical & ~pm;
+            const bool s = reg.sr.s;
+            PomDirectMemo& memo = pomDirectMemo[write][(logical >> 12) & 15];
+            const moira::Atc040Entry* e = memo.e;
+            if (!(e && memo.page == page && memo.super == s && memo.tc == m.tc &&
+                  memo.dtt0 == m.dtt0 && memo.dtt1 == m.dtt1 && e->valid &&
+                  e->logical == page && e->super == s && e->physical == memo.phys &&
+                  e->status == memo.status)) {
+                const u8 fc = s ? moira::FC::SUPERVISOR_DATA : moira::FC::USER_DATA;
+                if (m.testTT(logical, fc, write)) return nullptr;
+                e = m.atcFind(logical, fc);
+                if (!e) return nullptr;
+                const u32 st = e->status;
+                if (!(st & moira::MMUSR040_RESIDENT) ||
+                    (write && (st & moira::MMUSR040_WRITE_PROTECTED)) ||
+                    (!s && (st & moira::MMUSR040_SUPERVISOR_ONLY)) ||
+                    (write && !(st & moira::MMUSR040_MODIFIED))) return nullptr;
+                memo = {e, page, e->physical, st, m.dtt0, m.dtt1, m.tc, s};
+            }
+            phys = memo.phys | (logical & pm);
         }
         u32 len = 0;
         uint8_t* p = pomDataSpanFn ? pomDataSpanFn(pomDataSpanSelf, phys, len, write) : nullptr;
@@ -227,13 +262,6 @@ public:
             mmu.mmu040.atcAccess(reg.sr.s ? moira::FC::SUPERVISOR_DATA : moira::FC::USER_DATA);
     }
     void pomDirectPollIpl() { reg.ipl = ipl; }
-    // The physical address pomDirectProbe() found for `logical`.
-    u32 pomDirectPhys(u32 logical) const {
-        if (!mmu.isActive()) return logical;
-        const auto& m = mmu.mmu040;
-        const auto* e = m.atcFind(logical, reg.sr.s ? moira::FC::SUPERVISOR_DATA : moira::FC::USER_DATA);
-        return e ? (e->physical | (logical & m.pageMask())) : logical;
-    }
     void pomDirectNote(u32 phys, u32 n);   // JitGuard.h: CodeGuard::note
     // prefetch<C68020>() without POLL
     void pomDirectPrefetch() {

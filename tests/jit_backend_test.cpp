@@ -1246,6 +1246,29 @@ int main() {
         jit::Backend* b = jit::selectBackend("auto", jit::kGuest68040);
         std::printf("[jit_backend] native coverage (%s)\n", b->name());
         const bool gen = b->caps().nativeCode;
+        // The list below is the native generators' coverage. A portable
+        // backend that runs some forms itself (direct040, `auto` on the
+        // 68040 since 2026-12-10) claims its own subset: for it only the
+        // legality checks hold, and its own forms are checked below.
+        bool claimsAny = false;
+        for (unsigned op = 0; op <= 0xFFFF && !claimsAny; op++) claimsAny = b->canEmit(uint16_t(op));
+        const bool own = !gen && claimsAny;
+        auto cov = [&](uint16_t op) { return own || b->canEmit(op) == gen; };
+        if (own) {
+            check(b->canEmit(0x7000), "direct040: MOVEQ #0,D0");
+            check(b->canEmit(0x66F8), "direct040: BNE.S -8");
+            check(b->canEmit(0x2ADC), "direct040: MOVE.L (A4)+,(A5)+");
+            check(b->canEmit(0x2F38), "direct040: MOVE.L abs.W,-(A7)");
+            check(b->canEmit(0xB592), "direct040: EOR.L D2,(A2)");
+            check(b->canEmit(0x4E75), "direct040: RTS");
+            check(b->canEmit(0x4EB9), "direct040: JSR abs.l");
+            check(b->canEmit(0x487A), "direct040: PEA d16(PC)");
+            check(b->canEmit(0x4E56), "direct040: LINK A6,#d16");
+            check(!b->canEmit(0x48E7), "direct040: MOVEM stays with Moira");
+            check(!b->canEmit(0x082B), "direct040: BTST #imm,d16(A3) stays with Moira");
+            check(!b->canEmit(0x4EB0), "direct040: JSR indexed stays with Moira");
+            check(!b->canEmit(0x2F7A), "direct040: a PC-relative data read stays with Moira");
+        }
         bool allNativeDescribed = true;
         for (unsigned opcode = 0; opcode <= 0xFFFF; opcode++) {
             if (b->canEmit(uint16_t(opcode)) &&
@@ -1257,54 +1280,54 @@ int main() {
         check(allNativeDescribed,
               "every opcode claimed by the active backend has shared IR semantics");
         // The two opcodes a Mac ROM's hardware poll loops are built from.
-        check(b->canEmit(0x082B) == gen, "BTST #imm,d16(A3)");
-        check(b->canEmit(0x0344) == gen, "BCHG D1,D4");
-        check(b->canEmit(0x08A1) == gen, "BCLR #imm,-(A1)");
-        check(b->canEmit(0x08EA) == gen, "BSET #imm,d16(A2)");
-        check(b->canEmit(0x033C) == gen,
+        check(cov(0x082B), "BTST #imm,d16(A3)");
+        check(cov(0x0344), "BCHG D1,D4");
+        check(cov(0x08A1), "BCLR #imm,-(A1)");
+        check(cov(0x08EA), "BSET #imm,d16(A2)");
+        check(cov(0x033C),
               "BTST D1,#imm is the legal dynamic-immediate form");
-        check(b->canEmit(0x083A) == gen,
+        check(cov(0x083A),
               "BTST #imm,d16(PC) is the legal static PC-relative form");
         check(!b->canEmit(0x0808), "BTST #imm,An is illegal");
         check(!b->canEmit(0x083C), "BTST #imm,#imm is illegal");
         check(!b->canEmit(0x08FA), "BSET #imm,d16(PC) is illegal");
         check(!b->canEmit(0x08FC), "BSET #imm,#imm is illegal");
-        check(b->canEmit(0x4A3C) == gen, "TST.B #imm is legal on 020+");
-        check(b->canEmit(0x4A7C) == gen, "TST.W #imm is legal on 020+");
-        check(b->canEmit(0x4ABC) == gen, "TST.L #imm is legal on 020+");
-        check(b->canEmit(0x0C3A) == gen,
+        check(cov(0x4A3C), "TST.B #imm is legal on 020+");
+        check(cov(0x4A7C), "TST.W #imm is legal on 020+");
+        check(cov(0x4ABC), "TST.L #imm is legal on 020+");
+        check(cov(0x0C3A),
               "CMPI.B #imm,d16(PC) is legal on 020+");
-        check(b->canEmit(0x0C7B) == gen,
+        check(cov(0x0C7B),
               "CMPI.W #imm,d8(PC,Dn) is legal on 020+");
         check(!b->canEmit(0x0008), "ORI.B #imm,An is illegal");
         check(!b->canEmit(0x003A), "ORI.B #imm,d16(PC) is illegal");
         check(!b->canEmit(0x063C), "ADDI.B #imm,#imm is illegal");
         check(!b->canEmit(0x5008), "ADDQ.B #imm,An is illegal");
-        check(b->canEmit(0x5048) == gen, "ADDQ.W #imm,An is legal");
+        check(cov(0x5048), "ADDQ.W #imm,An is legal");
         check(!b->canEmit(0x503A), "ADDQ.B #imm,d16(PC) is illegal");
         check(!b->canEmit(0x813C), "OR.B D0,#imm is illegal");
         check(!b->canEmit(0x423C), "CLR.B #imm is illegal");
         check(!b->canEmit(0x4208), "CLR.B An is illegal");
         check(!b->canEmit(0x4A08), "TST.B An is illegal");
-        check(b->canEmit(0x4A48) == gen, "TST.W An is legal on 020+");
+        check(cov(0x4A48), "TST.W An is legal on 020+");
         check(!b->canEmit(0x4858), "PEA (An)+ is illegal");
         check(!b->canEmit(0x4860), "PEA -(An) is illegal");
         check(!b->canEmit(0x487C), "PEA #imm is illegal");
-        check(b->canEmit(0x487A) == gen, "PEA d16(PC) is legal");
+        check(cov(0x487A), "PEA d16(PC) is legal");
         check(!b->canEmit(0x1008), "MOVE.B An,Dn is illegal");
         check(!b->canEmit(0x1040), "MOVEA.B Dn,An is illegal");
-        check(b->canEmit(0x3040) == gen, "MOVEA.W Dn,An is legal");
-        check(b->canEmit(0x1180) == gen,
+        check(cov(0x3040), "MOVEA.W Dn,An is legal");
+        check(cov(0x1180),
               "MOVE.B D0,d8(A0,Dn) has a shared indexed-destination lowering");
-        check(b->canEmit(0x31BC) == gen,
+        check(cov(0x31BC),
               "MOVE.W #imm,d8(A0,Dn) has a shared indexed-destination lowering");
-        check(b->canEmit(0x21B2) == gen,
+        check(cov(0x21B2),
               "MOVE.L d8(A2,Dn),d8(A0,Dn) has a shared indexed pair lowering");
-        check(b->canEmit(0x66F8) == gen, "BNE.S -8");
-        check(b->canEmit(0x2ADC) == gen, "MOVE.L (A4)+,(A5)+");
-        check(b->canEmit(0x7000) == gen, "MOVEQ #0,D0");
-        check(b->canEmit(0x49C7) == gen, "Speedometer EXTB.L D7");
-        check(b->canEmit(0xD3C1) == gen, "ADDA.L D1,A1");
+        check(cov(0x66F8), "BNE.S -8");
+        check(cov(0x2ADC), "MOVE.L (A4)+,(A5)+");
+        check(cov(0x7000), "MOVEQ #0,D0");
+        check(cov(0x49C7), "Speedometer EXTB.L D7");
+        check(cov(0xD3C1), "ADDA.L D1,A1");
         // …and forms no backend may claim because they are Unsafe or opcode
         // overlaps. Both native generators implement brief indexed EAs;
         // full-format extensions remain an IR-time capability refusal.
@@ -1312,19 +1335,19 @@ int main() {
         // SR/MMU/cache state, and 3.6 % of a real workload sitting at every
         // function entry and exit. They are compiled, and they no longer
         // end a block.
-        check(b->canEmit(0x4E71) == gen, "NOP");
-        check(b->canEmit(0x4E56) == gen, "LINK A6,#d16");
-        check(b->canEmit(0x4E5E) == gen, "UNLK A6");
+        check(cov(0x4E71), "NOP");
+        check(cov(0x4E56), "LINK A6,#d16");
+        check(cov(0x4E5E), "UNLK A6");
         check(jit::classify(0x4E71) != jit::Kind::Unsafe, "NOP does not end a block");
         check(jit::classify(0x4E56) != jit::Kind::Unsafe, "LINK does not end a block");
         check(jit::classify(0x4E5E) != jit::Kind::Unsafe, "UNLK does not end a block");
         // JSR/BSR/RTS are compiled as block TERMINATORS: 7 % of a real
         // workload, and each one used to be both an interpreter round trip
         // and a block boundary the linker could not cross.
-        check(b->canEmit(0x4E75) == gen, "RTS");
-        check(b->canEmit(0x4EB9) == gen, "JSR abs.l");
-        check(b->canEmit(0x4EB0) == gen, "JSR indexed");
-        check(b->canEmit(0x6100) == gen, "BSR");
+        check(cov(0x4E75), "RTS");
+        check(cov(0x4EB9), "JSR abs.l");
+        check(cov(0x4EB0), "JSR indexed");
+        check(cov(0x6100), "BSR");
         check(jit::endsBlockAfter(jit::classify(0x4E75)), "RTS terminates a block");
         check(jit::endsBlockAfter(jit::classify(0x4EB9)), "JSR terminates a block");
         check(jit::endsBlockAfter(jit::classify(0x6100)), "BSR terminates a block");
@@ -1338,54 +1361,54 @@ int main() {
               "JSR full-index with long base/outer displacements is five words");
         // …while the rest of the $4Exx group still ends a block BEFORE it.
         check(!b->canEmit(0x4E73), "RTE is never native");
-        check(b->canEmit(0x4ED0) == gen,
+        check(cov(0x4ED0),
               "JMP (A0) follows the active generator's coverage");
         check(jit::branchWords(0x4EF9) == 3, "JMP abs.l is three words");
-        check(b->canEmit(0x48E7) == gen,
+        check(cov(0x48E7),
               "MOVEM.L regs,-(SP) follows the active generator's coverage");
-        check(b->canEmit(0x4CDF) == gen,
+        check(cov(0x4CDF),
               "MOVEM.L (SP)+,regs follows the active generator's coverage");
-        check(b->canEmit(0x51C8) == gen,
+        check(cov(0x51C8),
               "DBRA follows the active generator's coverage");
-        check(b->canEmit(0x40C0) == gen,
+        check(cov(0x40C0),
               "MOVE SR,D0 follows both native generators' coverage");
         checkSafe(0x40C0, "MOVE SR,D0 does not end a block");
         checkUnsafe(0x40D0, "MOVE SR,(A0) remains a block boundary");
         check(!b->canEmit(0xF200), "F-line is never native");
-        check(b->canEmit(0x0130) == gen,
+        check(cov(0x0130),
               "BTST Dn,d8(A0,Xn) follows active generator coverage");
-        check(b->canEmit(0x4870) == gen,
+        check(cov(0x4870),
               "PEA d8(A0,Xn) follows active generator coverage");
-        check(b->canEmit(0x41F0) == gen,
+        check(cov(0x41F0),
               "LEA d8(A0,Xn),A0 follows active generator coverage");
         // "Both generators" is a statement about the two emitters, not about
         // the host: on Windows the x64 emitter is not usable by decision
         // (POM68K_JIT.md § 7) and `auto` resolves to threaded, so these two
         // follow the active generator like their neighbours — the first
         // MSVC asset-none run (2026-09-07) read them as reds otherwise.
-        check(b->canEmit(0xCD4F) == gen,
+        check(cov(0xCD4F),
               "EXG A6,A7 is native on both generators (x64 port 2026-08-21)");
         check(!b->canEmit(0x0108), "MOVEP is not BTST");
-        check(b->canEmit(0x80C0) == gen, "DIVU.W D0,D0");
-        check(b->canEmit(0x81FC) == gen, "DIVS.W #imm,D0");
+        check(cov(0x80C0), "DIVU.W D0,D0");
+        check(cov(0x81FC), "DIVS.W #imm,D0");
         check(!b->canEmit(0x80C8), "DIVU.W An source is illegal");
-        check(b->canEmit(0x81D0) == gen,
+        check(cov(0x81D0),
               "DIVS.W (A0),D0 follows active generator coverage");
-        check(b->canEmit(0x4C40) == gen,
+        check(cov(0x4C40),
               "DIVL D0,Dr:Dq follows active generator coverage");
-        check(b->canEmit(0x4C50) == gen,
+        check(cov(0x4C50),
               "DIVL (A0),Dr:Dq follows active generator coverage");
-        check(b->canEmit(0x4C7C) == gen,
+        check(cov(0x4C7C),
               "DIVL #imm,Dr:Dq follows active generator coverage");
-        check(b->canEmit(0xC1C0) == gen,
+        check(cov(0xC1C0),
               "MULS.W D0,D0 follows active generator coverage");
-        check(b->canEmit(0xC2FC) == gen,
+        check(cov(0xC2FC),
               "MULU.W #imm,D1 follows active generator coverage");
-        check(b->canEmit(0xC1D0) == gen,
+        check(cov(0xC1D0),
               "MULS.W (A0),D0 follows active generator coverage");
         check(!b->canEmit(0xC1C8), "MULS.W An source is illegal");
         check(!b->canEmit(0xC101), "ABCD is not OR-to-ea");
-        check(b->canEmit(0xB308) == gen,
+        check(cov(0xB308),
               "distinct-register CMPM is native on both generators "
               "(x64 port 2026-08-21), never EOR-to-ea");
         check(!b->canEmit(0xB108),

@@ -95,10 +95,14 @@ def replay(model, entry, runner, emulator="", jit=False):
         census = re.search(r"\[sst680" + model[-2:] + r" --jit\] backend=(\S+) "
                            r"blocks compiled=(\d+) run=(\d+) instrs=(\d+) native=(\d+) "
                            r"slow=(\d+) window=(\d+) trace=(\d+) interp=(\d+)", output)
-        if (not census or census[1] not in {"threaded", "aarch64", "x86-64"}
+        # direct040 (68040 only) runs on the engine's window loop: no block,
+        # its own instructions in the census's native column.
+        if (not census or census[1] not in {"threaded", "direct040", "aarch64", "x86-64"}
                 or int(census[4]) == 0
                 or (census[1] == "threaded" and int(census[3]) + int(census[7]) == 0)
-                or (census[1] != "threaded" and min(int(census[n]) for n in (2, 3, 5)) == 0)):
+                or (census[1] == "direct040" and int(census[5]) == 0)
+                or (census[1] not in {"threaded", "direct040"}
+                    and min(int(census[n]) for n in (2, 3, 5)) == 0)):
             raise ValueError(f"{model}: JIT replay did not execute its selected backend path")
     print(f"cpu_vectors: {model} executed {expected} pinned vectors; no soft skip")
 

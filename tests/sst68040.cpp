@@ -134,6 +134,20 @@ private:
     void write16(moira::u32 a, moira::u16 v) const override {
         write8(a, moira::u8(v >> 8)); write8(a + 1, moira::u8(v));
     }
+#if SST_JIT
+    // Queue patch 20's delegate. Only the translated side opens the window
+    // (main: setFetchWindow on pair.nat), as the Macintosh wrappers do under
+    // both engines; the reference keeps fetching over the bus, so every
+    // vector also compares a windowed fetch with a bus fetch. Without it
+    // the direct040 backend reads no instruction word and declines every
+    // instruction (CHANGELOG 2026-12-10 (fifth)).
+    const moira::u8* fetchSpan(moira::u32 phys, moira::u32& len) const override {
+        len = 0;
+        if (phys >= (1u << 24)) return nullptr;
+        len = (1u << 24) - phys;
+        return mem.data() + phys;
+    }
+#endif
 };
 
 // ── JSON scanner (same conventions as sst68000.cpp — decimal only) ───────
@@ -532,6 +546,7 @@ int main(int argc, char** argv) {
     sstjit::Pair<TestCpu> pair;
     sstjit::build(pair, gFpu ? moira::CPUModel::M68040 : moira::CPUModel::M68LC040,
                   jit::kGuest68040);
+    pair.nat->setFetchWindow(true);
     std::printf("[sst68040 --jit] backend=%s slack=%ld %s\n", pair.engine->backendName(),
                 jitOpt.slack, jitOpt.warm ? "warm" : "cold");
 #endif

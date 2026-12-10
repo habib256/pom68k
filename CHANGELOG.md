@@ -1506,6 +1506,102 @@ Newest first.
 
 ---
 
+<a id="2026-12-10-jit-direct040-auto"></a>
+## 2026-12-10 (fifth) — `direct040` runs absolute, PC-relative, memory-to-memory and read-modify-write forms, proves each data translation once, and becomes `auto`'s choice on the 68040: 7.3 % faster than the interpreter on the Quadra 605 bench, exactly
+
+**What was still replayed.** A census of the instructions `direct040`
+handed to Dirk's handlers on 6 000 Quadra 605 frames (`POM68K_JIT_HISTO`
+counting replays only): 255 M of 683 M. 98 M of them are one
+instruction, `BTST #n,(d16,A3)` on a device register (the ROM's poll loop),
+which must stay with the handler. The rest: absolute operands (about 25 M),
+`EOR.L D2,(A2)` (16.7 M), MOVEM (15.6 M), JSR (about 8 M), memory-to-memory
+MOVE, `CMPA (An),An`, `LEA (d16,PC)`.
+
+**What `direct040` now runs** (`src/jit/backends/JitBackendDirect040.cpp`),
+each in the order of the 68020-family handler it replaces, from
+`computeEA`, `readOp` and `writeOp`: loads and register stores with an
+abs.W or abs.L operand (`computeEA`'s `readBuffer` and `readExtLast`
+included); MOVE from memory to memory, the destination formed after the
+source's (An)+ or -(An) and each destination mode as its handler writes it
+after a memory source (`execMove2`..`5`, `7`, `8`: abs.L reads its
+second word after the write and sets no `writeBuffer`; -(An) prefetches
+first and buffers the low word); ADD, SUB, AND, OR, EOR `Dn,<mem>`
+(`writeM` for ADD and SUB, `writeOp` with `writeBuffer` for the others);
+CLR `<mem>` (no read on the 68020 path); CMPA `<mem>,An`; LEA with abs.W,
+abs.L, (d16,PC); JSR and PEA with (An), (d16,An), abs.W, abs.L, (d16,PC)
+(JSR's `SKIP_LAST_RD`: the last extension word consumed, not refilled).
+Indexed modes, immediates, PC-relative data reads, MOVEM and memory bit
+operations stay with Moira.
+
+**Why that alone gained nothing.** Two binaries alternated on the same
+frames: 13.67 s before the extension, 13.675 s after, with 73.6 % of the
+instructions run directly instead of 62.6 %. `sample` showed why: the
+side-effect-free probe of a data access repeated `MMU040::translate()`'s
+inline work (the TT test, the ATC set search, the board's `dataSpan()`, and
+for stores a second ATC search for the physical address), about as long as
+the handler it replaced.
+
+**A translation proved once.** `CpuSeam::pomDirectProbe` keeps, per
+direction and ATC set, the entry it found with what it was proved under: TC,
+DTT0, DTT1, the supervisor bit and the entry's own fields. It is reused only
+while all of them are unchanged, which is exactly when the full check would
+answer the same (an address is mapped by at most one entry, so a live entry
+with the same fields is the one `atcFind()` returns); otherwise the check
+runs again. `dataSpan()` is still asked at every access, and the probe now
+returns the physical address the write guard needs.
+
+**Proof.** The four `direct040` gates; by hand, the Quadra 700 and Centris
+650 board locksteps on the window loop (2 000 000 checkpoints, clock and
+full RAM), the Quadra 630 to Mac OS with its one-instruction tail, the
+Quadra 700 on blocks, and the fuzzer's `--ext --ext2 --sys`, `--mmu --smc`,
+`--tracebit`, `--mmu`, `--mmuprot`, `--mmupage`, `--mmutt` and
+`--vmrte` modes, all green. One mutation per new family, each restored,
+each failing at least one gate: memory-to-memory cost +1, abs.W store cost,
+EOR computed as OR, JSR's return address +2, PEA's address +2, the
+(d16,PC) base +2, CLR's flags, CMPA without sign extension, abs.L words
+swapped, the abs.L destination's second word not read. On the memo: drop the
+entry-field or the status comparison and every MMU fuzzer mode fails; drop
+the DTT comparison and `--vmrte` fails; drop the TC comparison and nothing
+fails, because no mode changes TC (the page size) under a live ATC. That
+comparison is kept (one compare; settled by a mode that rewrites TC without
+PFLUSH). The fuzzer's `--mmu --mmuprot --mmupage --mmutt` together lets a
+`BusError` escape at seed 239 on `threaded` as on `direct040`: a limit of the
+harness, not of the backend (`TODO.md`).
+
+**`auto` on the 68040.** `direct040`'s `caps().autoFamilies` is now the
+68040, so a `POM68K_JIT=ON` build runs every 68040 machine on it, and every
+admitted 68040 JIT gate that names no backend (the board locksteps, the
+Quadra boots, the SST replays, the MMU, trace and self-modifying-code
+fuzzers) runs it too. The default build is unchanged: `POM68K_JIT` stays
+`OFF`. Tier `-L 'm040|jit'` in `build-jit` with no environment
+(`STATUS.md`, Dec 10 21:20): 187 of 190 green, against the morning's
+`direct040` tier 110 verdicts equal and none changed. The three reds:
+`docs_test` on this configuration's STATUS and CI-metrics lines, as before;
+`jit_backend_test`, whose coverage section took `auto`'s backend for a
+native generator or for the empty floor (it now holds a portable backend
+that claims forms to the legality checks and to its own list); and
+`cpu_vectors040_jit_test`, which accepted only `threaded` or a generator
+and, more to the point, showed `direct040` running nothing: the SST runner
+never opened the fetch window. `tests/sst68040.cpp` now gives the
+translated side queue patch 20's `fetchSpan()`, as the Macintosh wrappers
+do (the reference keeps fetching over the bus), and `tools/cpu_vectors.py`
+accepts `direct040` when its direct count is not zero. Re-run: the eight
+68040 SST JIT gates green, `jit_sst68040` with 30 038 of its 101 638
+instructions run directly, 7 200 of 7 200 vectors agreeing with the
+oracle; a MOVE load mutated to write its value + 1 fails `jit_sst68040` and
+`cpu_vectors040_jit_test` (their corpus has no read-modify-write memory
+forms: the EOR mutation passes them). x86-64 under Rosetta
+(`build-x64-jit`): the four `direct040` gates, `jit_backend_test`,
+`jit_sst68040` and three fuzzers under `auto` green, with the same
+instruction and direct counts as on AArch64.
+
+**Measured** (`jit_bench`, Quadra 605, 6 000 frames, same-process ABBA ×3,
+M4, floor 1.1 %, fingerprints `905fd13f77a879d5` on both arms): interpreter
+14.19 s, `direct040` 13.15 s, **−7.3 %** (−4.4 % for the S4b draft, −3.6 %
+for the extension without the memo on the same evening). What remains on
+this workload is the device poll loop and Moira's own translate path for
+the replayed instructions.
+
 <a id="2026-12-10-jit-s4b"></a>
 ## 2026-12-10 (fourth) — Queue patch 23 granted and stage S4b merged; the locksteps' checksum does cover `readBuffer` and `writeBuffer`
 

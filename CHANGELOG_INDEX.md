@@ -1,6 +1,6 @@
 # CHANGELOG — index by subsystem
 
-**Generated** by `tools/changelog_index.py` from the 932 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
+**Generated** by `tools/changelog_index.py` from the 933 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
 
 `CHANGELOG.md` carries two indexes of its own — [by date](CHANGELOG.md#index-by-date), newest first, and [by topic](CHANGELOG.md#index-by-topic), phrased as the question a reader arrives with. This third one answers a different question: *everything that ever happened to one subsystem*.
 
@@ -9,7 +9,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 | Subsystem | Entries |
 |---|---:|
 | [JIT — the second execution engine](#jit--the-second-execution-engine) | 128 |
-| [CPU cores, MMU, FPU and the WinUAE oracle](#cpu-cores-mmu-fpu-and-the-winuae-oracle) | 190 |
+| [CPU cores, MMU, FPU and the WinUAE oracle](#cpu-cores-mmu-fpu-and-the-winuae-oracle) | 191 |
 | [MCU firmware LLE — Egret, Cuda, PIC, PG&E](#mcu-firmware-lle--egret-cuda-pic-pge) | 38 |
 | [Storage — SCSI, IWM, SWIM, media](#storage--scsi-iwm-swim-media) | 106 |
 | [Video — decoders, the raster beam, DAFB](#video--decoders-the-raster-beam-dafb) | 32 |
@@ -347,6 +347,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 - **2026-12-06** — [Moira rebased on b0c0c0f with 20 patches after the merge of PR #60](CHANGELOG.md#2026-12-06-moira-pr60)
 - **2026-12-08** — [Moira rebased on 6fe8598 with 20 unchanged patches; the 68040 ATCs become four-way sets and the save-state format is v44](CHANGELOG.md#2026-12-08-moira-6fe8598)
 - **2026-12-09 (second)** — [Moira rebased on 8668f3d: PR #62 replaces queue patch 15, PR #61 ends a 68040 instruction whose write the MMU rejects, queue patch 21 restarts MOVEM; save-state format v45](CHANGELOG.md#2026-12-09-moira-8668f3d)
+- **2026-12-10 (fifth)** — [`direct040` runs absolute, PC-relative, memory-to-memory and read-modify-write forms, proves each data translation once, and becomes `auto`'s choice on the 68040: 7.3 % faster than the interpreter on the Quadra 605 bench, exactly](CHANGELOG.md#2026-12-10-jit-direct040-auto)
 
 ## MCU firmware LLE — Egret, Cuda, PIC, PG&E
 

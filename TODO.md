@@ -115,15 +115,21 @@ son palier complet et se compare au précédent par `run_tier.py diff`
    SingleStepTests et MAME après le dernier ; le manuel ne fixe que le
    nombre. À trancher par une capture de bus sur 68000.
 4. **JIT : suite de S4.** S2c, S4a et S4b faites le 2026-12-10
-   (`CHANGELOG.md` 2026-12-10, (second) à (fourth)) : correctif 22
+   (`CHANGELOG.md` 2026-12-10, (second) à (fifth)) : correctif 22
    (−8,6 % sur `jit_bench_lcii`) ; `threaded` plus lent que
    l'interpréteur, donc aucune `autoFamilies` (S3) ; `direct040` dans la
-   boucle de fenêtre du moteur avec le correctif 23 (accordé), accès de
-   données compris : −4,4 % contre l'interpréteur en ABBA sur 6 000 trames
-   du Quadra 605, palier `m040` vert sous lui. Reste : MOVEM, JSR et les
-   modes abs.W/abs.L ; un rejeu sur un vrai hôte x86-64 (seul Rosetta l'a
-   prouvé) ; la décision d'`autoFamilies` pour `direct040` ; le
-   générateur natif qui fusionne les instructions. Historique de l'étape
+   boucle de fenêtre du moteur avec le correctif 23, accès de données,
+   modes absolus et relatifs au PC, MOVE mémoire-mémoire, lecture-
+   modification-écriture, JSR/PEA/LEA, mémo de traduction : −7,3 % contre
+   l'interpréteur en ABBA sur 6 000 trames du Quadra 605, et choix
+   d'`auto` sur le 68040 (palier `m040|jit` vert sous lui). Reste :
+   MOVEM et les modes indexés ; un rejeu sur un vrai hôte x86-64 (seul
+   Rosetta l'a prouvé) ; un mode du fuzzer qui réécrit TC sous un ATC
+   vivant (la comparaison de TC du mémo n'est attrapée par aucun gate) ;
+   `jit_program_fuzz --mmu --mmuprot --mmupage --mmutt` ensemble laisse
+   échapper un `BusError` à la graine 239 (sous `threaded` aussi : le
+   harnais, pas le backend) ; la décision de passer `POM68K_JIT` à `ON`
+   par défaut ; le générateur natif qui fusionne les instructions. Historique de l'étape
    (S0, S1, S2a et S2b sont faites ; S0,
    l'inventaire de la couture, est dans `extern/moira/POM68K_VENDOR.md`
    § The JIT seam on Dirk's core). Décisions du propriétaire du

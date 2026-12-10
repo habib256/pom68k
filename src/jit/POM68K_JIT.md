@@ -71,7 +71,12 @@
 > probe of `MMU040::translate()`'s inline hit and the board's `dataSpan()`,
 > and RTS, BSR, LINK.W, UNLK. −4.4 % against the interpreter on the Quadra
 > 605 bench (6 000 frames, ABBA), `-L m040` green under it
-> (`CHANGELOG.md` 2026-12-10 (third) and (fourth)). No `autoFamilies` yet.
+> (`CHANGELOG.md` 2026-12-10 (third) and (fourth)). Since 2026-12-10 (fifth)
+> it also runs abs.W/abs.L and (d16,PC) operands, memory-to-memory MOVE,
+> ADD/SUB/AND/OR/EOR and CLR to memory, CMPA, LEA, JSR and PEA, proves each
+> data translation once (`CpuSeam::pomDirectProbe`'s memo), and is `auto`'s
+> choice on the 68040 (`caps().autoFamilies`): −7.3 % against the
+> interpreter on the same bench, `-L 'm040|jit'` green under it.
 
 A **second execution engine**, living beside the Moira interpreter and never
 in front of it. It is the default on the fully proved 68040 family **and,
