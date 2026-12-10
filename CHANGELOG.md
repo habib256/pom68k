@@ -635,6 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-10 (third) — Draft stage S4b on branch `jit/s4b`: `direct040` in the engine's window loop, with data accesses, is 4.4 % faster than the interpreter on the Quadra 605 bench, exactly; it waits on the owner's ruling on queue patch 23](#2026-12-10-jit-s4b-draft)
 - [2026-12-10 (second) — JIT stage S4a: `direct040` runs the 68040's register instructions and branches without `execute()`, exactly; the engine reaches the interpreter's speed on the Quadra 605 bench, not beyond](#2026-12-10-jit-s4a)
 - [2026-12-10 — Queue patch 22: a 68030 ATC hit skips the 22-entry search and the redundant history update, 8.6 % off the LC II bench; the rebase's machine tier green on x86-64 under Rosetta](#2026-12-10-moira-patch22)
 - [2026-12-09 (second) — Moira rebased on 8668f3d: PR #62 replaces queue patch 15, PR #61 ends a 68040 instruction whose write the MMU rejects, queue patch 21 restarts MOVEM; save-state format v45](#2026-12-09-moira-8668f3d)
@@ -1504,6 +1505,86 @@ Newest first.
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
 
 ---
+
+<a id="2026-12-10-jit-s4b-draft"></a>
+## 2026-12-10 (third) — Draft stage S4b on branch `jit/s4b`: `direct040` in the engine's window loop, with data accesses, is 4.4 % faster than the interpreter on the Quadra 605 bench, exactly; it waits on the owner's ruling on queue patch 23
+
+**Not on `main`.** Everything below lives on branch `jit/s4b`, because it
+uses queue patch 23, asked of the owner the same morning under ruling Q2
+and not yet answered.
+
+**Queue patch 23** (`Moira.h`, no code): three access specifiers of Dirk's
+`Moira.h` become `protected` — the lookup tables (`exec[]`), "Registers
+(internal)" (`advancePC0`), and the section that includes the dataflow,
+ALU and exception headers. `jit::CpuSeam::pomDirectExecute()` then runs an
+instruction handler with `execute()`'s idle-boundary contract (register
+snapshot, `processException`, the completed data cycle of a resumed
+instruction, `advancePC0`) without its flag tests. A probe compiled the
+same morning shows that a derived class can also call the dataflow
+templates if it includes the `*_cpp.h` files inside namespace `moira` as
+`MoiraCore_cpp.h` does; nothing uses that yet.
+
+**The window loop.** A backend may now offer a direct step
+(`Backend::directStep()`): at every idle boundary of `Engine::runWindow`
+the engine asks it to execute the instruction in IRD, and hands the
+instruction to Dirk's handler when it declines. With a direct step the loop
+no longer checks the engine's code view, which only bounds recorded blocks:
+what `direct040` executes it reads from the core's own fetch window, and
+everything else is the handler. `direct040` decodes the 65 536 opcodes once.
+
+**Data accesses.** `direct040` also runs MOVE, MOVEA, TST, CMP, ADD, SUB,
+AND, OR with an `(An)`, `(An)+`, `-(An)` or `(d16,An)` operand, MOVE from a
+register to those modes, RTS, BSR (.b, .w), LINK.W and UNLK. An access is
+taken directly only when `MMU040::translate()` would take its inline ATC
+hit (no TT match, resident, no protection, privilege or first-write fault)
+or translation is off, the operand is aligned and inside one page, and the
+board's `dataSpan()` hands out the bytes (RAM, ROM for reads, the
+framebuffer; never I/O, never under the boot overlay). Its effects are
+Dirk's: the function code pins, the data ATC's replacement counter step,
+the bytes, the write guard notified per stored word as the board's
+`write16` does, `writeBuffer`, and each handler's order of register
+update, extension fetch, store, IPL sample and prefetch. `pomBusAddr` is not
+updated: it only names the address of a host bus error, which only a
+device access raises, after setting it.
+
+**Proof.** Gates on their new paths: `jit_lockstep_direct040_test` (window
+loop, 5 000 000 checkpoints one instruction apart) and
+`jit_program_fuzz_040_direct040_test` (window loop);
+`jit_lockstep_board_q630_direct040_test` and
+`jit_program_fuzz_040_t0_direct040_test` keep the block path. By hand, all
+green: the Quadra 630, 700 and Centris 650 board locksteps (2 000 000
+checkpoints, clock and full RAM), the Quadra 630 to Mac OS with the MMU on
+and a one-instruction fine tail, the `--ext` and `--tracebit` fuzzers.
+Mutations, each caught: MOVEQ at 3 cycles (both window gates), the data
+ATC step dropped (MMU fuzzer, Quadra 630), a load at 7 cycles, RTS at 8,
+BSR without T0. Two decoder bugs were caught on the way: BRA is
+`execBra` (10 cycles, not a taken Bcc's 6), and BNE.S was read as a MOVE
+(its size field taken without the line).
+
+**The 68040 machine tier under it.** `-L m040` with `POM68K_CPU_ENGINE=jit
+POM68K_JIT_BACKEND=direct040` on `0e50626a`: 110 of 110 green, all executed
+(`build-jit/tier-runs/20261210-094203-0e50626a`, `STATUS.md`); against the
+interpreted tier of 2026-12-09, 100 verdicts equal, none changed.
+
+**Measured** (`jit_bench`, Quadra 605, same-process ABBA, M4, floor 1.1 %,
+fingerprints equal to the interpreter's):
+
+| Step | 6 000 frames | 1 500 frames |
+|---|---|---|
+| S4a, blocks (`main`) | +10.5 % | +0.9 % |
+| direct handler call for replays, blocks | +7.7 % | |
+| direct step in the window loop | +3.4 % | +0.5 % |
+| … and replays through `pomDirectExecute` | +1.4 % | |
+| … without the engine's code-view check | **−3.2 %** | |
+| … with data accesses | **−4.3 %** | **−4.9 %** |
+| … with RTS, BSR, LINK, UNLK | **−4.4 %** | |
+
+The first measured gain of the engine over the interpreter on Dirk's core.
+What remains per instruction is the fixed cost of a step (the loop, the
+decode table, the dispatch) and `syncCyclePenalty()` with the wrapper's
+virtual `sync()`, whose hooks are the locksteps' and statistics' taps and
+stay. Without patch 23 the replays would go through `execute()`: about two
+points of the gain.
 
 <a id="2026-12-10-jit-s4a"></a>
 ## 2026-12-10 (second) — JIT stage S4a: `direct040` runs the 68040's register instructions and branches without `execute()`, exactly; the engine reaches the interpreter's speed on the Quadra 605 bench, not beyond

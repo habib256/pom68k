@@ -70,16 +70,7 @@ Engine::Engine(CpuSeam& cpu, const MemoryHooks& mem, uint32_t guestFamily,
         dispatchCache_.resize(uint32_t(config_.dispatchCacheSlots));
     backend_ = selectBackend(config_.backend.c_str(), guestFamily,
                              config_.unsafeBackend);
-    if (Backend* instance = backend_->clone()) {
-        ownedBackend_.reset(instance);
-        backend_ = instance;
-    }
-    directStep_ = backend_->directStep();
-    // Stage S4b: the board's data spans and the write guard for the
-    // backend's direct data accesses
-    cpu_.pomDataSpanFn = mem_.dataSpan;
-    cpu_.pomDataSpanSelf = mem_.self;
-    cpu_.pomGuard = &guard_;
+    adoptBackend();   // JitEngineDirect.cpp: its own instance, its direct step
     // Gate-only hard requirement. An explicit native request normally falls
     // back to `threaded` when executable memory is unavailable; that is the
     // right product behaviour, but it made several `jit_*` gates report green
@@ -832,31 +823,14 @@ bool Engine::armWindow(uint32_t pc, bool super) {
 }
 
 void Engine::runWindow(int64_t clockTarget) {
-    // J1a in isolation: the fetch window with no block bookkeeping at all.
-    // Every instruction still goes through Moira; the only thing that
-    // changed is where its opcode words come from.
-    uint32_t n = 0, direct = 0;
-    // Stage S4a: a backend that executes instructions itself needs no view
-    // of the code: what it runs it reads from the core's own fetch window
-    // (and refuses when the window does not cover it), and everything else
-    // is Moira's handler. The engine's window only bounds recorded blocks.
-    if (directStep_) {
-        while (cpu_.getClock() < clockTarget) {
-            if (!cpu_.pomJitIdle()) { stats_.bump(Exit::CpuFlags); break; }
-            if (!histo_.empty()) [[unlikely]] histo_[cpu_.getIRD()]++;
-            if (directStep_(cpu_)) { direct++; continue; }
-            cpu_.pomDirectExecute();
-            n++;
-        }
-        if (n) { stats_.add(stats_.instrs, n); stats_.add(stats_.windowInstrs, n); }
-        if (direct) stats_.add(stats_.instrs, direct);
-        return;
-    }
+    // J1a in isolation: the fetch window with no block bookkeeping; every
+    // instruction goes through Moira. A direct step has its own loop (S4a).
+    if (directStep_) { runDirectWindow(clockTarget); return; }   // JitEngineDirect.cpp
+    uint32_t n = 0;
     while (cpu_.getClock() < clockTarget) {
         if (!cpu_.pomJitIdle()) { stats_.bump(Exit::CpuFlags); break; }
         if (!cpu_.pomJitCovers(cpu_.getPC())) { stats_.bump(Exit::WindowLost); break; }
         if (!histo_.empty()) [[unlikely]] histo_[cpu_.pomJitPeek(cpu_.getPC())]++;
-        // Stage S4a: the backend's own execution of this instruction, if any
         if (!cpu_.pomJitExecOne()) { n++; stats_.bump(Exit::Fault); break; }
         n++;
         // POM68K_JIT_WINDOW_KILL: a forced exit, indistinguishable from the
@@ -870,7 +844,6 @@ void Engine::runWindow(int64_t clockTarget) {
         }
     }
     if (n) { stats_.add(stats_.instrs, n); stats_.add(stats_.windowInstrs, n); }
-    if (direct) stats_.add(stats_.instrs, direct);
 }
 
 Engine::Block* Engine::record(uint32_t pc, bool super, int64_t clockTarget) {

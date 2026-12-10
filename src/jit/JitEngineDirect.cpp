@@ -1,0 +1,48 @@
+// POM68K — Macintosh 68k emulator
+// VERHILLE Arnaud — Copyright (C) 2026 — MIT (see LICENSE-MIT)
+//
+// ── The engine's side of direct execution (stages S4a/S4b) ──
+// A backend that executes instructions itself (Backend::directStep, the
+// direct040 backend) is asked at every idle boundary of the window loop;
+// the instructions it declines go to Dirk's handler with execute()'s
+// idle-boundary contract (CpuSeam::pomDirectExecute). Kept out of
+// JitEngine.cpp, whose size is ratcheted (file_size_budget_test).
+
+#include "JitEngine.h"
+#include "JitCpuSeam.h"
+
+namespace jit {
+
+// The selected backend's own instance (a native backend owns its code
+// buffers and cannot be shared by two CPUs), its direct step, and what its
+// data accesses need: the board's data spans and the write guard the board
+// notes every RAM store to.
+void Engine::adoptBackend() {
+    if (Backend* instance = backend_->clone()) {
+        ownedBackend_.reset(instance);
+        backend_ = instance;
+    }
+    directStep_ = backend_->directStep();
+    cpu_.pomDataSpanFn = mem_.dataSpan;
+    cpu_.pomDataSpanSelf = mem_.self;
+    cpu_.pomGuard = &guard_;
+}
+
+// What a direct backend runs it reads from the core's own fetch window (and
+// refuses when the window does not cover it), and everything else is Moira's
+// handler, so this loop needs no view of the code: the engine's window only
+// bounds recorded blocks.
+void Engine::runDirectWindow(int64_t clockTarget) {
+    uint32_t n = 0, direct = 0;
+    while (cpu_.getClock() < clockTarget) {
+        if (!cpu_.pomJitIdle()) { stats_.bump(Exit::CpuFlags); break; }
+        if (!histo_.empty()) [[unlikely]] histo_[cpu_.getIRD()]++;
+        if (directStep_(cpu_)) { direct++; continue; }
+        cpu_.pomDirectExecute();
+        n++;
+    }
+    if (n) { stats_.add(stats_.instrs, n); stats_.add(stats_.windowInstrs, n); }
+    if (direct) stats_.add(stats_.instrs, direct);
+}
+
+}  // namespace jit

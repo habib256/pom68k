@@ -403,6 +403,8 @@ private:
     std::unique_ptr<Backend> ownedBackend_;
     Backend*      backend_ = nullptr;
     Backend::DirectStep directStep_ = nullptr;   // stage S4a (runWindow)
+    void adoptBackend();                         // JitEngineDirect.cpp
+    void runDirectWindow(int64_t clockTarget);   // JitEngineDirect.cpp
     Context       ctx_{};
     Stats         stats_;
     CodeGuard     guard_;

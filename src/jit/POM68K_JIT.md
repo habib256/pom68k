@@ -61,6 +61,17 @@
 > `jit_program_fuzz_040_direct040_test`,
 > `jit_program_fuzz_040_t0_direct040_test`. No speed is claimed
 > (`CHANGELOG.md` 2026-12-10 (second)).
+>
+> **Stage S4b, draft on branch `jit/s4b` (2026-12-10).** With queue patch
+> 23 (`Moira.h` visibility, awaiting the owner's ruling) the engine's window
+> loop asks the backend's direct step at every idle boundary and gives the
+> other instructions to Dirk's handler with `execute()`'s idle-boundary
+> contract (`CpuSeam::pomDirectExecute`). `direct040` adds data operands in
+> RAM or ROM (`(An)`, `(An)+`, `-(An)`, `(d16,An)`) through a side-effect-free
+> probe of `MMU040::translate()`'s inline hit and the board's `dataSpan()`,
+> and RTS, BSR, LINK.W, UNLK. −4.4 % against the interpreter on the Quadra
+> 605 bench (6 000 frames, ABBA), `-L m040` green under it
+> (`CHANGELOG.md` 2026-12-10 (third)).
 
 A **second execution engine**, living beside the Moira interpreter and never
 in front of it. It is the default on the fully proved 68040 family **and,
@@ -1394,7 +1405,7 @@ six across the two — exist because each covers something the others cannot:
 | `jit_lockstep_x64_test` | the code generator at 256 cycles per comparison — long blocks, and a loop closing on itself entirely inside generated code |
 | `jit_lockstep_x64_fine_test` | the code generator at one cycle per comparison |
 | `jit_lockstep_noaccess_test` | x64 + the conservative data path (`POM68K_JIT_ACCESS_THUNK=0`) |
-| `jit_lockstep_a64_coarse_test` | the arm64 generator at 50 cycles per comparison, 5 M comparisons — **AArch64 hosts only** (`cmake/Pom68kJitGates.cmake:360-366`), which is also why it is the one smoke gate an x86-64 developer never sees |
+| `jit_lockstep_a64_coarse_test` | the arm64 generator at 50 cycles per comparison, 5 M comparisons — **AArch64 hosts only** (`cmake/Pom68kJitGates.cmake:378-384`), which is also why it is the one smoke gate an x86-64 developer never sees |
 
 **The oracle corpora, through the translator.** Every pinned SST corpus
 also replays through the engine: `sst68030_jit`/`sst68040_jit`

@@ -125,7 +125,13 @@ son palier complet et se compare au précédent par `run_tier.py diff`
    direct : sur le cœur de Dirk `read`, `write`, `readOp` et
    `processException` sont privés. Question posée au propriétaire : un
    correctif 23 qui les rend `protected` (accroche de notre file, règle
-   Q2), ou une copie dans la couche de POM68K. Historique de l'étape
+   Q2), ou une copie dans la couche de POM68K. En attendant la réponse, la
+   branche `jit/s4b` (non fusionnée) porte un brouillon du correctif 23 et
+   `direct040` dans la boucle de fenêtre du moteur, accès de données
+   compris : −4,4 % contre l'interpréteur en ABBA sur 6 000 trames, palier
+   `m040` vert sous lui (`CHANGELOG.md` 2026-12-10 (third)). À fusionner
+   si le correctif 23 est accordé ; sinon, ne garder que ce qui s'en passe
+   (environ deux points de moins). Historique de l'étape
    (S0, S1, S2a et S2b sont faites ; S0,
    l'inventaire de la couture, est dans `extern/moira/POM68K_VENDOR.md`
    § The JIT seam on Dirk's core). Décisions du propriétaire du
