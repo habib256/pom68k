@@ -96,6 +96,71 @@ public:
                (opcode & 0xFF00) == 0xF500;        // 68040 PFLUSH, PTEST
     }
 
+    // ── Stage S4a: direct execution of register-only 68040 instructions ──
+    // What a one-word register-to-register instruction does on his core, at
+    // the boundary jit::direct040Backend() needs (src/jit/POM68K_JIT.md, S4a):
+    //   AVAILABILITY clears budget.penalty; the handler changes registers
+    //   and flags; prefetch() moves irc to ird and reads the next word
+    //   through readInstr(), which sets the function code pins to user
+    //   program, samples the IPL lines on a POLL prefetch and, with the
+    //   fetch window covering the address (queue patch 20), advances the
+    //   instruction ATC's replacement counter and charges the narrow-port
+    //   penalty; CYCLES_68020 hands the table cost plus the penalty to
+    //   syncCyclePenalty(); execute() then advances pc0. advancePC0(),
+    //   setFC() and inFetchWindow() are private in his Moira.h, so their
+    //   bodies are repeated here; the locksteps hold them to his.
+    // Ready: the next word comes from the core's own window, and no state
+    // that execute()'s slow path reads around the handler is live.
+    bool pomDirectReady() const { return pomDirectCovers(reg.pc + 2); }
+    // inFetchWindow(addr) with host memory behind it: readInstr() would
+    // serve this word from the window. dataCycle is the 68020/68030's
+    // completed bus-error cycle, which execute() tests around the handler.
+    bool pomDirectCovers(u32 addr) const {
+        if constexpr (!MOIRA_FETCH_WINDOW) return false;
+        return fetchWindow.host != nullptr && !dataCycle.completed &&
+               (addr & 1) == 0 && addr - fetchWindow.base < fetchWindow.limit &&
+               fetchWindow.epoch == mmu.mmu040.epoch &&
+               fetchWindow.super == reg.sr.s && fcSource == 0;
+    }
+    // readInstr<C68020, poll ? POLL : 0>(addr) on its window path.
+    u16 pomDirectReadInstr(u32 addr, bool poll) {
+        if constexpr (MOIRA_EMULATE_FC) fcl = moira::FC::USER_PROG;
+        if (poll) reg.ipl = ipl;
+        if (fetchWindow.atc) mmu.mmu040.atcAccess(moira::FC::USER_PROG);
+        if (fetchWindow.narrow) budget.penalty += 4;
+        const u8* p = fetchWindow.host + (addr - fetchWindow.base);
+        return u16(p[0] << 8 | p[1]);
+    }
+    void pomDirectSetReadBuffer() { readBuffer = queue.irc; }
+    // readExt<C68020>()
+    void pomDirectReadExt() { reg.pc += 2; queue.irc = pomDirectReadInstr(reg.pc, false); }
+    // fetchFirstAt<C68020>(newpc, ...)
+    void pomDirectFetchFirstAt(u32 newpc) {
+        reg.pc = newpc;
+        iCache.flushLatch();
+        queue.irc = pomDirectReadInstr(reg.pc, false);
+    }
+    // changeOfFlow<C68020>()
+    void pomDirectChangeOfFlow() {
+        if (reg.sr.t0 && !reg.sr.t1) flags |= moira::State::TRACE_EXC;
+    }
+    moira::i64 pomClock() const { return clock; }
+    moira::Registers& pomReg() { return reg; }
+    // prefetch<C68020, POLL>() through the window. The caller has
+    // established pomDirectReady().
+    void pomDirectPrefetchPoll() {
+        reg.pc += 2;
+        queue.ird = queue.irc;
+        queue.irc = pomDirectReadInstr(reg.pc, true);
+        readBuffer = queue.irc;
+    }
+    void pomDirectBegin() { budget.penalty = 0; }
+    void pomDirectEnd(int cycles) {
+        syncCyclePenalty(cycles + budget.penalty);
+        reg.prev_pc0 = reg.pc0;
+        reg.pc0 = reg.pc - 2;
+    }
+
     // ── Code window ─────────────────────────────────────────────────────
     struct PomJitWindow {
         const u8* host = nullptr;   // host bytes for logical address `base`

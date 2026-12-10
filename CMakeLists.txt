@@ -371,7 +371,7 @@ set(POM68K_JIT_SOURCES
     src/jit/JitEngine.cpp src/jit/JitEngineCensus.cpp src/jit/JitBlockCache.cpp src/jit/JitShiftVersions.cpp # layer 1
     src/jit/JitBackend.cpp       # layer 2 — backend registry and selection
     src/jit/JitCodeBuffer.cpp src/jit/JitRuntime.cpp # W^X + shared runtime doors
-    src/jit/backends/JitBackendThreaded.cpp   # the portable floor
+    src/jit/backends/JitBackendThreaded.cpp src/jit/backends/JitBackendDirect040.cpp # portable: floor, S4a
 )
 set(POM68K_JIT_DEFS "")
 set(POM68K_JIT_NATIVE_BACKEND "")

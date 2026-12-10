@@ -635,6 +635,8 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-10 (second) — JIT stage S4a: `direct040` runs the 68040's register instructions and branches without `execute()`, exactly; the engine reaches the interpreter's speed on the Quadra 605 bench, not beyond](#2026-12-10-jit-s4a)
+- [2026-12-10 — Queue patch 22: a 68030 ATC hit skips the 22-entry search and the redundant history update, 8.6 % off the LC II bench; the rebase's machine tier green on x86-64 under Rosetta](#2026-12-10-moira-patch22)
 - [2026-12-09 (second) — Moira rebased on 8668f3d: PR #62 replaces queue patch 15, PR #61 ends a 68040 instruction whose write the MMU rejects, queue patch 21 restarts MOVEM; save-state format v45](#2026-12-09-moira-8668f3d)
 - [2026-12-09 — JIT stage S2b: queue patch 21 serves the 68040's instruction words from host memory, 44 % off the Quadra 605 bench on both engines, window and no window identical instruction by instruction](#2026-12-09-jit-s2b)
 - [2026-12-08 — Moira rebased on 6fe8598 with 20 unchanged patches; the 68040 ATCs become four-way sets and the save-state format is v44](#2026-12-08-moira-6fe8598)
@@ -1502,6 +1504,125 @@ Newest first.
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
 
 ---
+
+<a id="2026-12-10-jit-s4a"></a>
+## 2026-12-10 (second) — JIT stage S4a: `direct040` runs the 68040's register instructions and branches without `execute()`, exactly; the engine reaches the interpreter's speed on the Quadra 605 bench, not beyond
+
+**Where the engine stood.** Measured on the M4 the same morning
+(`jit_bench`, Quadra 605, 1 500 frames, fingerprint `0f87a427…` on every
+arm): the interpreter 3.39 s, `threaded` 3.69–3.76 s, `threaded` with every
+block compiled at its first visit 3.98–4.08 s. Under `POM68K_JIT=ON` the
+engine was some 10 % slower than the interpreter it wraps: every instruction
+still went through Dirk's `execute()`, with the engine's guards on top.
+`threaded` therefore earns no `autoFamilies` on this core (stage S3).
+
+**What S4a adds.** `direct040` (`src/jit/backends/JitBackendDirect040.cpp`,
+portable C++, `guestFamilies` 68040, `autoFamilies` empty) runs a recorded
+block's instructions itself when it can, and hands the others to
+`execute()` exactly as `threaded` does. The boundary contract it repeats is
+the one Dirk's 68020-family core applies (`jit::CpuSeam` § Stage S4a):
+`budget.penalty` cleared by AVAILABILITY; registers and flags as his ALU
+(`addsub`, `cmp`, `logic`, `setMoveFlags`, `bit`); each instruction word
+read through the core's own fetch window (queue patch 20) with the function
+code, the IPL sample of a POLL fetch, the instruction ATC's replacement
+counter step and the narrow-port penalty; `readBuffer` where `readI` and
+`prefetch` set it; the instruction-cache latch flushed by a taken branch and
+T0 raised on a change of flow; the table cost (the 68020 column) handed to
+`syncCyclePenalty()`, so the wrapper's `sync()`, the peripheral catch-up and
+its deadline run exactly where the interpreter runs them; `advancePC0`.
+Covered: MOVEQ; MOVE/MOVEA between registers; ADD, SUB, AND, OR, CMP, EOR
+between registers; ADDA, SUBA, CMPA; ADDQ/SUBQ to Dn and An; ORI, ANDI, SUBI,
+ADDI, EORI, CMPI to Dn; the bit instructions on Dn (immediate and dynamic);
+TST, CLR, NEG, NOT, EXT, SWAP, EXG, Scc on Dn; LEA (An) and (d16,An); BRA
+and Bcc with an 8- or 16-bit displacement; DBcc on its looping path. An
+instruction is refused before its first state change when a word it reads is
+outside the window, a branch target is odd, a DBcc counter expires, or the
+opcode in IRD is not the recorded one. A block whose last instruction
+returns to its entry is run again inside the backend, through the same
+guards, instead of being looked up by the engine at every pass.
+
+**Proof.** Four gates, stage S4a in `cmake/pom68k_jit_admitted.tsv`:
+`jit_lockstep_direct040_test` (Quadra 605, 5 000 000 checkpoints 50 cycles
+apart, whole CPU state and clock), `jit_lockstep_board_q630_direct040_test`
+(Quadra 630 to Mac OS with the MMU on, the last 100 000 checkpoints one
+instruction apart, full RAM), `jit_program_fuzz_040_direct040_test` and
+`jit_program_fuzz_040_t0_direct040_test` (random programs, T0, interrupts,
+save states, self-modifying code). The Quadra 700 and Centris 650 board
+locksteps (2 000 000 checkpoints each) were run by hand, green. Mutations,
+each restored: MOVEQ at 3 cycles, CMPA at 2, LEA (d16,An) at 6, NEG clearing
+X, BTST testing bit & 15 — every one fails a gate. Two bugs were caught on
+the way: BRA is Dirk's `execBra` (10 cycles), not a taken `execBcc` (6); the
+lockstep bisected it to a BRA.W in the Quadra 605 POST. A mutation that drops
+`readBuffer` after `BTST #n,Dn` fails nothing: the locksteps' checksum does
+not include `readBuffer`, which only a 68010 frame shows but every save state
+carries. The code sets it as `readI` does; the gap is the checksum's.
+
+**Measured.** `jit_bench` (Quadra 605), every block compiled at its first
+visit (`POM68K_JIT_BLOCKS=1 POM68K_JIT_HOT=1`), same-process ABBA on the
+quiet M4 (1-minute load 1.9, noise floor 1.1 %), fingerprints equal:
+
+| Workload | interpreter | `direct040` | delta |
+|---|---|---|---|
+| 1 500 frames (the POST's poll loop), ×5 | 2.95 s | 2.98 s | +0.9 %, inside the floor |
+| 6 000 frames (System loading), ×3 | 14.28 s | 15.78 s | **+10.5 %** |
+
+`threaded` in the same configuration: +16.2 % at 1 500 frames. One run on
+the loaded host gave the counts: `direct040` runs 64.1 M of 158.0 M
+instructions directly, and the self-loop cuts the block passes from 58.9 M
+to 7.3 M. So S4a removes the engine's cost on a tight loop and leaves it
+everywhere else: no `autoFamilies`, no speed claim. On this workload
+half the instructions are one poll loop, `BTST #11,$xx(A3)` on a device
+register and `BNE.S` (`POM68K_JIT_HISTO`: 98.1 M and 98.7 M of 305.6 M).
+What remains is data access: on Dirk's core `read`, `write`, `readOp` and
+`processException` are private, so a direct memory instruction needs either
+a queue patch that makes them visible to a derived class or a copy of them
+in POM68K's layer — a decision for the owner (`TODO.md` § Phase 2).
+
+<a id="2026-12-10-moira-patch22"></a>
+## 2026-12-10 — Queue patch 22: a 68030 ATC hit skips the 22-entry search and the redundant history update, 8.6 % off the LC II bench; the rebase's machine tier green on x86-64 under Rosetta
+
+**Stage S2c began with a profile, as the plan required.** `jit_bench_lcii`
+(LC II, interpreter, 8 000 frames, ×3.60 real time) sampled for 25 s on the
+M4: `MMU030::translate` 23 % of the samples on its own, about 35 % with the
+`Moira::translate` wrappers, `atcTouch`, `getFC` and `getAddrMask`;
+`V8Memory::read16/write16` 12 %; `ICache::fill/fetch` 11 %; table walks
+fewer than 10 samples in 19 081. The walks the plan feared are already
+absorbed by Dirk's latch and cache; the time is the ATC's *hit* path, a
+linear search of the 22 entries on every translated access, then
+`atcTouch()` scanning the 22 history bits again.
+
+**Patch 22** (`MMU/MMU030.h`, `MMU/MMU030.cpp`, owner's go the same morning):
+`atcFind()` first tries the line of the last hit for the same function
+code, direction and low four bits of the page number (`atcHint[8][2][16]`,
+not serialized, checked like any entry). It is exact because a valid entry
+is the only one for its page and function code: `atcInsert()` follows a
+miss and `load()` flushes the page first, so the search would find the same
+line. `atcTouch()` returns at once when the history bit is set: the previous
+touch left a bit cleared and only a touch sets one (a restored state with
+every bit set would behave differently; no run produces one). Same ATC
+contents, replacement order and PTEST answers. A single hint per function
+code and direction gave −7.3 %; the page-indexed table −8.6 %
+(`jit_bench_lcii`, 6 000 frames, three runs per binary alternated
+A B B A A B, fingerprint `9a5567e0…` on all six). The patch is a speed
+change of Dirk's code, not a behaviour; whether to offer it upstream is
+open.
+
+**Gates.** `moira_queue_test` (Moira/ = BASE + 22), `sst68030`,
+`icache020_test`, `moira_rules_test`, `berr030_test`, `savestate_030_test`
+and `asset-none` green; the `m030` tier on `9dd2295d` green, 185 of 185
+executed (`build/tier-runs/20261210-072225-9dd2295d`); `run_tier.py diff`
+against the AArch64 tier of 2026-12-09: 185 verdicts equal, median time
+×0.93 over 172 gates (both runs HOST BUSY; the two slower gates ran beside
+the JIT work of the same morning).
+
+**The x86-64 leg of the rebase** (`4e479113`, Moira `8668f3d` + 21) ran
+under Rosetta on the M4 (`build-x64-proof`): `asset-none` and
+`moira_queue.py check` green, the `m040|m030|etalon` tier 376 of 376 green,
+375 executed, the one skip `cd_pressed_toc_etalon` (no pressed disc here),
+recorded in `STATUS.md`. The JIT leg of stage S2b on AArch64
+(`build-jit`, `POM68K_CPU_ENGINE=jit`, threaded) followed: 406 of 406 green,
+405 executed, 376 verdicts equal to the interpreted tier, median time ×1.06.
+A run on the real x86-64 host remains.
 
 <a id="2026-12-09-moira-8668f3d"></a>
 ## 2026-12-09 (second) — Moira rebased on 8668f3d: PR #62 replaces queue patch 15, PR #61 ends a 68040 instruction whose write the MMU rejects, queue patch 21 restarts MOVEM; save-state format v45

@@ -41,6 +41,26 @@
 > against no window, instruction by instruction, asset-free), and the
 > locksteps and the 68040 fuzz sets, whose reference now runs without the
 > window (`CHANGELOG.md` 2026-12-09).
+>
+> **Stage S4a (2026-12-10), the 68040.** The first backend that does not
+> run every instruction through his `execute()`: `direct040`
+> (`src/jit/backends/JitBackendDirect040.cpp`, portable C++, valid for the
+> 68040 only, never chosen by `auto`). On its block path it runs MOVEQ,
+> MOVE Dy,Dx, ADDQ/SUBQ #,Dn, TST Dn, EXG, EXT, Bcc/BRA (.b, .w) and the
+> looping DBcc itself, with the boundary contract his core applies to them
+> (`jit::CpuSeam` § Stage S4a): `budget.penalty` cleared, the prefetch
+> through the core's window with its function code, IPL sample, ATC
+> counter step and narrow-port penalty, the table cost through
+> `syncCyclePenalty()` (so the wrapper's `sync()` and the peripheral
+> deadline run where the interpreter runs them), the instruction-cache
+> latch flush of a taken branch, T0 on a change of flow, and `advancePC0`.
+> Everything else, and these whenever a word they fetch is outside the
+> window, is his `execute()`. Gates (stage S4a in
+> `cmake/pom68k_jit_admitted.tsv`): `jit_lockstep_direct040_test`,
+> `jit_lockstep_board_q630_direct040_test`,
+> `jit_program_fuzz_040_direct040_test`,
+> `jit_program_fuzz_040_t0_direct040_test`. No speed is claimed
+> (`CHANGELOG.md` 2026-12-10 (second)).
 
 A **second execution engine**, living beside the Moira interpreter and never
 in front of it. It is the default on the fully proved 68040 family **and,

@@ -60,9 +60,10 @@ ses gates enregistrés absents dans `cmake/pom68k_jit_gates.tsv`. Bascule et
 Tout le reste (jalons produit, vitesse hors CPU, NeoST, dépôt) est après les
 deux phases, hors du chemin principal.
 
-**Reprendre ici (état au 2026-12-09, sur l'hôte x86-64).**
+**Reprendre ici (état au 2026-12-10, sur le M4).**
 La base de Moira est `8668f3d` (2026-12-09, `CHANGELOG.md` 2026-12-09
-(second)) avec 21 correctifs locaux. Dirk y a fusionné les PR #62 (accès
+(second)) avec 22 correctifs locaux (le 22, indice ATC du 68030, accordé et
+ajouté le 2026-12-10 : `CHANGELOG.md` 2026-12-10 ; palier `m030` vert). Dirk y a fusionné les PR #62 (accès
 mal aligné à cheval sur deux pages, remplace l'ancien correctif 15 ; les
 correctifs 16-21 sont devenus 15-20) et #61 (une écriture 68040 refusée par
 la MMU attend en tampon de write-back, l'instruction se termine ; format de
@@ -113,7 +114,19 @@ son palier complet et se compare au précédent par `run_tier.py diff`
    68000 : le cœur la fait à l'adresse de l'opérande avant les registres,
    SingleStepTests et MAME après le dernier ; le manuel ne fixe que le
    nombre. À trancher par une capture de bus sur 68000.
-4. **JIT : étape S3** (§ Phase 2 ; S0, S1, S2a et S2b sont faites ; S0,
+4. **JIT : étape S4b — décision du propriétaire en attente.** S2c et S4a
+   faites le 2026-12-10 (`CHANGELOG.md` 2026-12-10 et (second)) : le
+   profil 68030 a donné le correctif 22 (−8,6 % sur `jit_bench_lcii`) ;
+   `threaded` mesuré plus lent que l'interpréteur (+16 % en ABBA), donc
+   aucune `autoFamilies` (S3) ; `direct040` (S4a) exécute les
+   instructions registre et les branchements du 68040 sans `execute()`,
+   prouvé par quatre gates admis, à parité sur la boucle d'attente du
+   Quadra 605 et +10,5 % sur 6 000 trames. La suite exige l'accès mémoire
+   direct : sur le cœur de Dirk `read`, `write`, `readOp` et
+   `processException` sont privés. Question posée au propriétaire : un
+   correctif 23 qui les rend `protected` (accroche de notre file, règle
+   Q2), ou une copie dans la couche de POM68K. Historique de l'étape
+   (S0, S1, S2a et S2b sont faites ; S0,
    l'inventaire de la couture, est dans `extern/moira/POM68K_VENDOR.md`
    § The JIT seam on Dirk's core). Décisions du propriétaire du
    2026-12-04 sur les questions du plan `scratchpad/2026-11-25/JIT_PLAN.md` :

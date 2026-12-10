@@ -1,0 +1,519 @@
+// POM68K — Macintosh 68k emulator
+// VERHILLE Arnaud — Copyright (C) 2026 — MIT (see LICENSE-MIT)
+//
+// ── direct040 — stage S4a of the JIT rebuild on Dirk Hoffmann's core ──
+// The first backend that does not run every instruction through his
+// execute(). A recorded 68040 block runs a short list of one-word
+// register-to-register instructions here, with the boundary contract his
+// core applies to them (jit::CpuSeam § Stage S4a): the same registers and
+// flags, the same prefetch through the core's own fetch window (queue patch
+// 20), the same replacement-counter step of the instruction ATC, the same
+// narrow-port penalty, the same cycle charge through syncCyclePenalty() —
+// so the wrapper's sync(), the peripheral catch-up and its deadline run
+// exactly where the interpreter runs them. Every other instruction, and any
+// of these when the next word is not in the window, is his execute(), as
+// in `threaded`. Portable C++: this is the reference the native
+// generators of stage S4b reproduce, and it runs on every host.
+//
+// Gates: the locksteps with POM68K_JIT_BACKEND=direct040
+// (jit_lockstep_test, the 68040 board locksteps), which compare the whole
+// CPU state with the interpreter's at every instruction boundary.
+
+#include "JitBackendDirect040.h"
+
+#include "../JitCpuSeam.h"
+
+#include <cstdint>
+#include <utility>
+#include <vector>
+
+namespace jit {
+
+namespace {
+
+enum class Op : uint8_t {
+    Replay, Moveq, MoveDD, AddqD, SubqD, TstD, ExgDD, ExgAA, ExgDA, ExtW, ExtL, BccB, BccW, Dbcc,
+    AddR, SubR, AndR, OrR, EorR, CmpR, AddaR, SubaR, CmpaR, MoveaR, AddqA, SubqA, NegD, NotD,
+    ImmD, BitImD, BitDD, SccD, SwapD, ClrD, LeaAi, LeaDi
+};
+
+struct DirectInstr {
+    Op op = Op::Replay;
+    uint8_t words = 1;    // instruction length: words - 1 extension words, then the prefetch
+    uint8_t sub = 0;      // ImmD: 0 OR 1 AND 2 SUB 3 ADD 5 EOR 6 CMP; bit ops: 0 TST 1 CHG 2 CLR 3 SET
+    uint8_t size = 4;     // operand bytes
+    uint8_t rx = 0;       // bits 11-9
+    uint8_t ry = 0;       // bits 2-0
+    int32_t imm = 0;
+    uint8_t cycles = 0;   // the 68020 column of the handler's table
+};
+
+// Size field of MOVE (bits 13-12): 01 byte, 11 word, 10 long.
+int moveSize(uint16_t op) {
+    switch ((op >> 12) & 3) { case 1: return 1; case 3: return 2; case 2: return 4; }
+    return 0;
+}
+// Size field of ADDQ/SUBQ/TST (bits 7-6): 00 byte, 01 word, 10 long.
+int stdSize(uint16_t op) {
+    switch ((op >> 6) & 3) { case 0: return 1; case 1: return 2; case 2: return 4; }
+    return 0;
+}
+
+DirectInstr decode(uint16_t op) {
+    DirectInstr d;
+    d.rx = uint8_t((op >> 9) & 7);
+    d.ry = uint8_t(op & 7);
+    // MOVEQ #i,Dn — execMoveq, CYCLES_IM .l 20: 2
+    if ((op & 0xF100) == 0x7000) { d.op = Op::Moveq; d.imm = int8_t(op & 0xFF); d.cycles = 2; return d; }
+    // MOVE.{B,W,L} Dy,Dx and MOVE.{W,L} Ay,Dx — execMove0, CYCLES_DN/AN 20: 2
+    // (d.ry indexes r[], D0-D7 then A0-A7)
+    if ((op & 0xC1F0) == 0x0000 && moveSize(op) && !((op & 0x0008) && moveSize(op) == 1)) {
+        d.op = Op::MoveDD; d.size = uint8_t(moveSize(op)); d.ry = uint8_t(op & 15); d.cycles = 2; return d;
+    }
+    // MOVEA.{W,L} Ry,Ax — execMovea, CYCLES_DN/AN 20: 2
+    if ((op & 0xC1F0) == 0x0040 && (moveSize(op) == 2 || moveSize(op) == 4)) {
+        d.op = Op::MoveaR; d.size = uint8_t(moveSize(op)); d.ry = uint8_t(op & 15); d.cycles = 2; return d;
+    }
+    // ADD/SUB/AND/OR/CMP <Ry>,Dx (direction ea to register; An sources for
+    // .w/.l of ADD, SUB, CMP only) — execAddEaRg, execAndEaRg, execCmp:
+    // CYCLES_DN/AN 20: 2. EOR Dx,Dy — 2.
+    {
+        const unsigned line = op >> 12, opmode = (op >> 6) & 7, mode = (op >> 3) & 7;
+        const bool an = mode == 1;
+        if (opmode <= 2 && (mode == 0 || an)) {
+            const int sz = opmode == 0 ? 1 : opmode == 1 ? 2 : 4;
+            Op o = Op::Replay;
+            if (line == 0xD) o = Op::AddR;
+            else if (line == 0x9) o = Op::SubR;
+            else if (line == 0xB) o = Op::CmpR;
+            else if (line == 0xC && !an) o = Op::AndR;
+            else if (line == 0x8 && !an) o = Op::OrR;
+            if (o != Op::Replay && !(an && sz == 1)) {
+                d.op = o; d.size = uint8_t(sz); d.ry = uint8_t(op & 15); d.cycles = 2; return d;
+            }
+        }
+        if (line == 0xB && opmode >= 4 && opmode <= 6 && mode == 0) {
+            d.op = Op::EorR; d.size = uint8_t(opmode == 4 ? 1 : opmode == 5 ? 2 : 4); d.cycles = 2; return d;
+        }
+        // ADDA/SUBA/CMPA <Ry>,Ax — execAdda (2), execCmpa (4)
+        if ((opmode == 3 || opmode == 7) && mode <= 1 && (line == 0xD || line == 0x9 || line == 0xB)) {
+            d.size = opmode == 3 ? 2 : 4;
+            d.ry = uint8_t(op & 15);
+            d.op = line == 0xD ? Op::AddaR : line == 0x9 ? Op::SubaR : Op::CmpaR;
+            d.cycles = line == 0xB ? 4 : 2;
+            return d;
+        }
+    }
+    // ORI/ANDI/SUBI/ADDI/EORI/CMPI #,Dn — execAndiRg, execAddiRg, execCmpiRg:
+    // readI (one extension word, two for .l), then prefetch; CYCLES_DN 20: 2
+    if ((op & 0xF138) == 0x0000 && stdSize(op) && ((op >> 9) & 7) != 4 && ((op >> 9) & 7) != 7) {
+        d.op = Op::ImmD; d.sub = uint8_t((op >> 9) & 7); d.size = uint8_t(stdSize(op));
+        d.words = d.size == 4 ? 3 : 2; d.cycles = 2; return d;
+    }
+    // BTST/BCHG/BCLR/BSET #n,Dn — execBitImDy, CYCLES_DN .b 20: 4
+    if ((op & 0xFF38) == 0x0800) { d.op = Op::BitImD; d.sub = uint8_t((op >> 6) & 3); d.words = 2; d.cycles = 4; return d; }
+    // BTST/BCHG/BCLR/BSET Dx,Dy — execBitDxDy, 4
+    if ((op & 0xF138) == 0x0100) { d.op = Op::BitDD; d.sub = uint8_t((op >> 6) & 3); d.cycles = 4; return d; }
+    // Scc Dn — execSccRg, CYCLES_DN .b 20: 4
+    if ((op & 0xF0F8) == 0x50C0) { d.op = Op::SccD; d.imm = (op >> 8) & 15; d.cycles = 4; return d; }
+    // SWAP Dn — execSwap, CYCLES_DN .w 20: 4
+    if ((op & 0xFFF8) == 0x4840) { d.op = Op::SwapD; d.cycles = 4; return d; }
+    // CLR Dn — execClr (68020 path), CYCLES_DN 20: 2
+    if ((op & 0xFF38) == 0x4200 && stdSize(op)) { d.op = Op::ClrD; d.size = uint8_t(stdSize(op)); d.cycles = 2; return d; }
+    // LEA (Ay),Ax and LEA (d16,Ay),Ax — execLea: CYCLES_AI .l 20: 6, CYCLES_DI 7
+    if ((op & 0xF1F8) == 0x41D0) { d.op = Op::LeaAi; d.cycles = 6; return d; }
+    if ((op & 0xF1F8) == 0x41E8) { d.op = Op::LeaDi; d.words = 2; d.cycles = 7; return d; }
+    // ADDQ/SUBQ #q,An (.w, .l) — execAddqAn, CYCLES_AN 20: 2
+    if ((op & 0xF038) == 0x5008 && (stdSize(op) == 2 || stdSize(op) == 4)) {
+        d.op = (op & 0x0100) ? Op::SubqA : Op::AddqA;
+        d.imm = d.rx ? d.rx : 8;
+        d.cycles = 2;
+        return d;
+    }
+    // NEG/NOT Dn — execNegRg, CYCLES_DN 20: 2
+    if ((op & 0xFF38) == 0x4400 && stdSize(op)) { d.op = Op::NegD; d.size = uint8_t(stdSize(op)); d.cycles = 2; return d; }
+    if ((op & 0xFF38) == 0x4600 && stdSize(op)) { d.op = Op::NotD; d.size = uint8_t(stdSize(op)); d.cycles = 2; return d; }
+    // ADDQ/SUBQ #q,Dn — execAddqDn, CYCLES_DN 20: 2
+    if ((op & 0xF038) == 0x5000 && stdSize(op)) {
+        d.op = (op & 0x0100) ? Op::SubqD : Op::AddqD;
+        d.size = uint8_t(stdSize(op));
+        d.imm = d.rx ? d.rx : 8;
+        d.cycles = 2;
+        return d;
+    }
+    // TST.{B,W,L} Dn — execTst, CYCLES_DN 20: 2
+    if ((op & 0xFF38) == 0x4A00 && stdSize(op)) { d.op = Op::TstD; d.size = uint8_t(stdSize(op)); d.cycles = 2; return d; }
+    // EXG — execExgDxDy / AxAy / AxDy, CYCLES_IP .l 20: 2
+    if ((op & 0xF1F8) == 0xC140) { d.op = Op::ExgDD; d.cycles = 2; return d; }
+    if ((op & 0xF1F8) == 0xC148) { d.op = Op::ExgAA; d.cycles = 2; return d; }
+    if ((op & 0xF1F8) == 0xC188) { d.op = Op::ExgDA; d.cycles = 2; return d; }
+    // EXT.W / EXT.L Dn — execExt, CYCLES_DN 20: 4
+    if ((op & 0xFFF8) == 0x4880) { d.op = Op::ExtW; d.cycles = 4; return d; }
+    if ((op & 0xFFF8) == 0x48C0) { d.op = Op::ExtL; d.cycles = 4; return d; }
+    // Bcc / BRA with an 8- or 16-bit displacement — execBcc and execBra
+    // (BSR, and the 32-bit form of the 68020, stay with Moira). BRA:
+    // CYCLES_IP 20: 10; Bcc taken: 6; not taken: .b 4, .w 6.
+    if ((op & 0xF000) == 0x6000 && (op & 0x0F00) != 0x0100 && (op & 0xFF) != 0xFF) {
+        d.op = (op & 0xFF) ? Op::BccB : Op::BccW;
+        d.words = (op & 0xFF) ? 1 : 2;
+        d.imm = (op >> 8) & 15;     // condition
+        return d;
+    }
+    // DBcc Dn,<disp16> — execDbcc, only the path that branches back
+    // (condition false, counter not zero): CYCLES_68020(6)
+    if ((op & 0xF0F8) == 0x50C8) { d.op = Op::Dbcc; d.words = 2; d.imm = (op >> 8) & 15; d.ry = uint8_t(op & 7); return d; }
+    return d;
+}
+
+// evalCond<Cond>() of MoiraALU_cpp.h
+bool cond(const moira::Registers& r, int cc) {
+    const auto& s = r.sr;
+    switch (cc) {
+        case 0:  return true;
+        case 1:  return false;
+        case 2:  return !s.c && !s.z;
+        case 3:  return s.c || s.z;
+        case 4:  return !s.c;
+        case 5:  return s.c;
+        case 6:  return !s.z;
+        case 7:  return s.z;
+        case 8:  return !s.v;
+        case 9:  return s.v;
+        case 10: return !s.n;
+        case 11: return s.n;
+        case 12: return s.n == s.v;
+        case 13: return s.n != s.v;
+        case 14: return !s.z && s.n == s.v;
+        default: return s.z || s.n != s.v;
+    }
+}
+
+uint32_t mask(int size) { return size == 1 ? 0xFFu : size == 2 ? 0xFFFFu : 0xFFFFFFFFu; }
+uint32_t msb(int size) { return size == 1 ? 0x80u : size == 2 ? 0x8000u : 0x80000000u; }
+
+// writeD<S>: the bytes of the operand size, the rest of the register kept.
+void writeD(moira::Registers& r, int n, int size, uint32_t v) {
+    const uint32_t m = mask(size);
+    r.d[n] = (r.d[n] & ~m) | (v & m);
+}
+// setMoveFlags<S>
+void moveFlags(moira::Registers& r, int size, uint32_t v) {
+    r.sr.n = (v & msb(size)) != 0;
+    r.sr.z = (v & mask(size)) == 0;
+    r.sr.v = false;
+    r.sr.c = false;
+}
+// addsub<C, ADDQ|SUBQ, S>(src, dst): Moira's u64 arithmetic on the clipped
+// operands, the carry at bit 8 * size.
+uint32_t addsub(moira::Registers& r, bool sub, int size, uint32_t src, uint32_t dst) {
+    const uint64_t m = mask(size);
+    const uint64_t op1 = src & m, op2 = dst & m;
+    const uint64_t res = sub ? op2 - op1 : op1 + op2;
+    const uint64_t carryBit = m + 1;
+    r.sr.x = r.sr.c = (res & carryBit) != 0;
+    const uint32_t s = msb(size);
+    r.sr.v = sub ? (((op1 ^ op2) & (op2 ^ res)) & s) != 0
+                 : (((op1 ^ res) & (op2 ^ res)) & s) != 0;
+    r.sr.z = (res & m) == 0;
+    r.sr.n = (res & s) != 0;
+    return uint32_t(res);
+}
+
+// cmp<C, S>(src, dst): every flag but X, the borrow at bit 8 * size
+void cmpFlags(moira::Registers& r, int size, uint32_t src, uint32_t dst) {
+    const uint64_t m = mask(size);
+    const uint64_t op1 = src & m, op2 = dst & m;
+    const uint64_t res = op2 - op1;
+    const uint32_t s = msb(size);
+    r.sr.c = (res & (m + 1)) != 0;
+    r.sr.v = (((op2 ^ op1) & (op2 ^ res)) & s) != 0;
+    r.sr.z = (res & m) == 0;
+    r.sr.n = (res & s) != 0;
+}
+
+class Direct040Compiled : public Compiled {
+public:
+    std::vector<DirectInstr> ops;
+};
+
+class Direct040Backend : public Backend {
+public:
+    const char* name() const override { return "direct040"; }
+    const char* description() const override {
+        return "portable — 68040 register instructions direct, the rest through Moira";
+    }
+    bool usable() const override { return true; }
+
+    BackendCaps caps() const override {
+        BackendCaps c;
+        c.nativeCode = false;
+        c.aluReg = c.aluMem = c.moves = c.addrModes = true;
+        c.branches = false;
+        c.maxBlockInstrs = 64;
+        // Written against the 68040's boundary (no instruction cache, the
+        // window of queue patch 20). Never chosen by `auto` until a
+        // same-process measurement earns it.
+        c.guestFamilies = kGuest68040;
+        c.autoFamilies = 0;
+        return c;
+    }
+
+    bool canEmit(uint16_t opcode) const override { return decode(opcode).op != Op::Replay; }
+
+    CompileResult compile(const BlockIr& ir, const Context&) override {
+        auto* c = new Direct040Compiled();
+        c->ops.reserve(ir.instrs.size());
+        for (const Instr& in : ir.instrs) {
+            DirectInstr d = decode(in.opcode);
+            if (in.words != d.words) d = DirectInstr{};
+            c->ops.push_back(d);
+        }
+        return {c, CompileReject::None};
+    }
+    void release(Compiled* c) override { delete c; }
+    void flushAll() override {}
+
+    RunResult run(Compiled* c, Context& ctx) override {
+        CpuSeam& cpu = *ctx.cpu;
+        const BlockIr& ir = *c->ir;
+        const auto& ops = static_cast<Direct040Compiled*>(c)->ops;
+        RunResult r;
+
+        // A block whose last instruction branches back to its own entry is
+        // run again here rather than handed back to the engine, which would
+        // look the same block up and enter it again. Every instruction of
+        // every pass meets the four guards below, as at a first entry; a
+        // direct instruction reads its opcode and extension words from the
+        // live prefetch queue, so a rewritten block can only send them to
+        // execute().
+        for (size_t i = 0; i < ir.instrs.size(); i++) {
+            const Instr& in = ir.instrs[i];
+
+            // threaded's four guards (POM68K_JIT.md invariant 2)
+            if (cpu.getClock() >= ctx.clockTarget) { r.exit = Exit::ClockBudget; return r; }
+            if (!cpu.pomJitIdle()) { r.exit = Exit::CpuFlags; return r; }
+            if (cpu.getPC() != in.pc) { r.exit = Exit::WindowLost; return r; }
+            if (!cpu.pomJitCovers(in.pc)) { r.exit = Exit::WindowLost; return r; }
+
+            const DirectInstr& d = ops[i];
+            // The opcode about to run is the head of his prefetch queue; a
+            // block whose code changed under it is caught by the pc guard
+            // or by the window, and this compare is the last word.
+            if (d.op != Op::Replay && cpu.getIRD() == in.opcode && runDirect(cpu, d)) {
+                r.instrs++;
+                if (i + 1 == ir.instrs.size() && cpu.getPC() == ir.entryPc && r.instrs < (1u << 30)) i = size_t(-1);
+                continue;
+            }
+            if (!cpu.pomJitExecOne()) { r.instrs++; r.slowInstrs++; r.exit = Exit::Fault; return r; }
+            r.instrs++;
+            r.slowInstrs++;
+            if (i + 1 == ir.instrs.size() && cpu.getPC() == ir.entryPc && r.instrs < (1u << 30)) i = size_t(-1);
+        }
+        r.exit = Exit::BlockEnd;
+        return r;
+    }
+
+private:
+    // False: nothing was changed, the instruction goes to execute(). Every
+    // refusal is decided before the first state change.
+    static bool runDirect(CpuSeam& cpu, const DirectInstr& d) {
+        moira::Registers& r = cpu.pomReg();
+        switch (d.op) {
+            case Op::BccB:
+            case Op::BccW: {
+                const uint32_t oldpc = r.pc;
+                if (cond(r, d.imm)) {
+                    const uint32_t disp = d.op == Op::BccB ? uint32_t(int32_t(int8_t(cpu.getIRD() & 0xFF)))
+                                                           : uint32_t(int32_t(int16_t(cpu.getIRC())));
+                    const uint32_t newpc = oldpc + disp;
+                    if (!cpu.pomDirectCovers(newpc) || !cpu.pomDirectCovers(newpc + 2)) return false;
+                    cpu.pomDirectBegin();
+                    cpu.pomDirectFetchFirstAt(newpc);
+                    cpu.pomDirectPrefetchPoll();
+                    cpu.pomDirectChangeOfFlow();
+                    // BRA is execBra, CYCLES_IP 20: 10; a taken Bcc is execBcc, 6
+                    cpu.pomDirectEnd(d.imm == 0 ? 10 : 6);
+                    return true;
+                }
+                if (d.op == Op::BccB) {
+                    if (!cpu.pomDirectCovers(oldpc + 2)) return false;
+                    cpu.pomDirectBegin();
+                    cpu.pomDirectPrefetchPoll();
+                    cpu.pomDirectEnd(4);
+                    return true;
+                }
+                if (!cpu.pomDirectCovers(oldpc + 2) || !cpu.pomDirectCovers(oldpc + 4)) return false;
+                cpu.pomDirectBegin();
+                cpu.pomDirectReadExt();
+                cpu.pomDirectPrefetchPoll();
+                cpu.pomDirectEnd(6);
+                return true;
+            }
+            case Op::Dbcc: {
+                if (cond(r, d.imm)) return false;
+                if ((r.d[d.ry] & 0xFFFF) == 0) return false;
+                const uint32_t newpc = r.pc + uint32_t(int32_t(int16_t(cpu.getIRC())));
+                if (!cpu.pomDirectCovers(newpc) || !cpu.pomDirectCovers(newpc + 2)) return false;
+                cpu.pomDirectBegin();
+                cpu.pomDirectFetchFirstAt(newpc);
+                r.d[d.ry] = (r.d[d.ry] & 0xFFFF0000u) | ((r.d[d.ry] - 1) & 0xFFFFu);
+                cpu.pomDirectPrefetchPoll();
+                cpu.pomDirectChangeOfFlow();
+                cpu.pomDirectEnd(6);
+                return true;
+            }
+            default:
+                break;
+        }
+        // Every word the instruction reads: its extension words, then the prefetch
+        for (unsigned k = 1; k <= d.words; k++)
+            if (!cpu.pomDirectCovers(r.pc + 2 * k)) return false;
+        cpu.pomDirectBegin();
+        switch (d.op) {
+            case Op::Moveq:
+                r.d[d.rx] = uint32_t(d.imm);
+                moveFlags(r, 1, uint32_t(d.imm));
+                break;
+            case Op::MoveDD: {
+                const uint32_t v = r.r[d.ry];
+                moveFlags(r, d.size, v);
+                writeD(r, d.rx, d.size, v);
+                break;
+            }
+            case Op::AddqD:
+            case Op::SubqD:
+                writeD(r, d.ry, d.size, addsub(r, d.op == Op::SubqD, d.size, uint32_t(d.imm), r.d[d.ry]));
+                break;
+            case Op::TstD:
+                moveFlags(r, d.size, r.d[d.ry]);
+                break;
+            case Op::ExgDD: std::swap(r.d[d.ry], r.d[d.rx]); break;
+            case Op::ExgAA: std::swap(r.a[d.ry], r.a[d.rx]); break;
+            case Op::ExgDA: std::swap(r.a[d.ry], r.d[d.rx]); break;
+            case Op::ExtW: {
+                const uint32_t v = uint32_t(int32_t(int8_t(r.d[d.ry])));
+                writeD(r, d.ry, 2, v);
+                moveFlags(r, 2, v);
+                break;
+            }
+            case Op::ExtL: {
+                const uint32_t v = uint32_t(int32_t(int16_t(r.d[d.ry])));
+                writeD(r, d.ry, 4, v);
+                moveFlags(r, 4, v);
+                break;
+            }
+            case Op::MoveaR: {
+                const uint32_t v = r.r[d.ry];
+                r.a[d.rx] = d.size == 2 ? uint32_t(int32_t(int16_t(v))) : v;
+                break;
+            }
+            case Op::AddR:
+            case Op::SubR:
+                writeD(r, d.rx, d.size, addsub(r, d.op == Op::SubR, d.size, r.r[d.ry], r.d[d.rx]));
+                break;
+            case Op::CmpR:
+                cmpFlags(r, d.size, r.r[d.ry], r.d[d.rx]);
+                break;
+            case Op::AndR:
+            case Op::OrR: {
+                const uint32_t v = d.op == Op::AndR ? (r.d[d.ry] & r.d[d.rx]) : (r.d[d.ry] | r.d[d.rx]);
+                moveFlags(r, d.size, v);
+                writeD(r, d.rx, d.size, v);
+                break;
+            }
+            case Op::EorR: {
+                const uint32_t v = r.d[d.rx] ^ r.d[d.ry];
+                moveFlags(r, d.size, v);
+                writeD(r, d.ry, d.size, v);
+                break;
+            }
+            case Op::AddaR:
+            case Op::SubaR: {
+                const uint32_t v = d.size == 2 ? uint32_t(int32_t(int16_t(r.r[d.ry]))) : r.r[d.ry];
+                r.a[d.rx] = d.op == Op::AddaR ? r.a[d.rx] + v : r.a[d.rx] - v;
+                break;
+            }
+            case Op::CmpaR: {
+                const uint32_t v = d.size == 2 ? uint32_t(int32_t(int16_t(r.r[d.ry]))) : r.r[d.ry];
+                cmpFlags(r, 4, v, r.a[d.rx]);
+                break;
+            }
+            case Op::ImmD: {
+                // readI<C, S>(): the operand from irc (two words for .l), the
+                // queue refilled after each, readBuffer the last word read
+                uint32_t imm = cpu.getIRC();
+                if (d.size == 4) { cpu.pomDirectReadExt(); imm = imm << 16 | cpu.getIRC(); }
+                cpu.pomDirectReadExt();
+                cpu.pomDirectSetReadBuffer();
+                const uint32_t dst = r.d[d.ry];
+                switch (d.sub) {
+                    case 0: { const uint32_t v = imm | dst; moveFlags(r, d.size, v); writeD(r, d.ry, d.size, v); break; }
+                    case 1: { const uint32_t v = imm & dst; moveFlags(r, d.size, v); writeD(r, d.ry, d.size, v); break; }
+                    case 2: writeD(r, d.ry, d.size, addsub(r, true, d.size, imm, dst)); break;
+                    case 3: writeD(r, d.ry, d.size, addsub(r, false, d.size, imm, dst)); break;
+                    case 5: { const uint32_t v = imm ^ dst; moveFlags(r, d.size, v); writeD(r, d.ry, d.size, v); break; }
+                    default: cmpFlags(r, d.size, imm, dst); break;
+                }
+                break;
+            }
+            case Op::BitImD:
+            case Op::BitDD: {
+                unsigned bit;
+                if (d.op == Op::BitImD) {
+                    bit = cpu.getIRC() & 0xFF;
+                    cpu.pomDirectReadExt();
+                    cpu.pomDirectSetReadBuffer();
+                } else {
+                    bit = r.d[d.rx];
+                }
+                bit &= 31;
+                uint32_t v = r.d[d.ry];
+                r.sr.z = ((v >> bit) & 1) == 0;
+                if (d.sub == 1) v ^= 1u << bit;
+                if (d.sub == 2) v &= ~(1u << bit);
+                if (d.sub == 3) v |= 1u << bit;
+                if (d.sub) r.d[d.ry] = v;
+                break;
+            }
+            case Op::SccD: writeD(r, d.ry, 1, cond(r, d.imm) ? 0xFF : 0); break;
+            case Op::SwapD: {
+                const uint32_t v = r.d[d.ry] << 16 | r.d[d.ry] >> 16;
+                r.d[d.ry] = v;
+                moveFlags(r, 4, v);
+                break;
+            }
+            case Op::ClrD: moveFlags(r, d.size, 0); writeD(r, d.ry, d.size, 0); break;
+            case Op::LeaAi: r.a[d.rx] = r.a[d.ry]; break;
+            case Op::LeaDi: {
+                const uint32_t ea = r.a[d.ry] + uint32_t(int32_t(int16_t(cpu.getIRC())));
+                cpu.pomDirectReadExt();
+                r.a[d.rx] = ea;
+                break;
+            }
+            case Op::AddqA: r.a[d.ry] += uint32_t(d.imm); break;
+            case Op::SubqA: r.a[d.ry] -= uint32_t(d.imm); break;
+            case Op::NegD:
+                writeD(r, d.ry, d.size, addsub(r, true, d.size, r.d[d.ry], 0));
+                break;
+            case Op::NotD: {
+                const uint32_t v = ~r.d[d.ry];
+                moveFlags(r, d.size, v);
+                writeD(r, d.ry, d.size, v);
+                break;
+            }
+            default: break;
+        }
+        cpu.pomDirectPrefetchPoll();
+        cpu.pomDirectEnd(d.cycles);
+        return true;
+    }
+};
+
+}  // namespace
+
+Backend* direct040Backend() {
+    static Direct040Backend backend;
+    return &backend;
+}
+
+}  // namespace jit

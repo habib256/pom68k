@@ -17,6 +17,7 @@
 
 #include "JitBackend.h"
 #include "JitConfig.h"
+#include "backends/JitBackendDirect040.h"
 #include "backends/JitBackendThreaded.h"
 
 #include <cstdio>
@@ -49,6 +50,10 @@ const Entry kEntries[] = {
     // than portable replay, so it is the correct automatic 68040 choice.
     { "a64", a64Backend, true },
 #endif
+    // Stage S4a: 68040 register instructions without execute(). Valid for
+    // the 68040 only and auto-eligible, but its autoFamilies stays empty
+    // until a same-process measurement earns it.
+    { "direct040", direct040Backend, true },
     { "threaded", threadedBackend, true },   // always present, always usable
 };
 

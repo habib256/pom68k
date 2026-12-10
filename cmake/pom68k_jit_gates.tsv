@@ -38,10 +38,12 @@ jit_lockstep_board_pb170_test	unit,jit,m030,asset-required,host-any,scope-engine
 jit_lockstep_board_pb180_test	unit,jit,m030,asset-required,host-any,scope-engine,tier-full
 jit_lockstep_board_q630_jitter_test	unit,jit,m040,asset-required,host-any,scope-engine,tier-full
 jit_lockstep_board_q630_test	unit,jit,m040,asset-required,host-any,scope-engine,tier-full
+jit_lockstep_board_q630_direct040_test	unit,jit,m040,asset-required,host-any,scope-engine,tier-full
 jit_lockstep_board_q630_threaded_test	unit,jit,m040,asset-required,host-any,scope-engine,tier-full
 jit_lockstep_board_q700_test	unit,jit,m040,asset-required,host-any,scope-engine,tier-full
 jit_lockstep_board_se30_test	unit,jit,m030,asset-required,host-any,scope-engine,tier-full
 jit_lockstep_noaccess_test	unit,jit,smoke,asset-required,host-any,scope-engine,tier-full
+jit_lockstep_direct040_test	unit,jit,m040,asset-required,host-any,scope-engine,tier-full
 jit_lockstep_test	unit,jit,smoke,asset-required,host-any,scope-engine,tier-full
 jit_lockstep_x64_fine_test	unit,jit,smoke
 jit_lockstep_x64_test	unit,jit,smoke
@@ -81,7 +83,9 @@ jit_program_fuzz_040_mmutt_test	unit,jit,asset-none,host-any,scope-engine,tier-d
 jit_program_fuzz_040_smc_test	unit,jit,asset-none,host-any,scope-engine,tier-daily
 jit_program_fuzz_040_sys_mmu_test	unit,jit,asset-none,host-any,scope-engine,tier-daily
 jit_program_fuzz_040_sys_test	unit,jit,asset-none,host-any,scope-engine,tier-daily
+jit_program_fuzz_040_t0_direct040_test	unit,jit,asset-none,host-any,scope-engine,tier-daily
 jit_program_fuzz_040_t0_test	unit,jit,asset-none,host-any,scope-engine,tier-daily
+jit_program_fuzz_040_direct040_test	unit,jit,asset-none,host-any,scope-engine,tier-daily
 jit_program_fuzz_040_test	unit,jit,asset-none,host-any,scope-engine,tier-daily
 jit_program_fuzz_040_trace_test	unit,jit,asset-none,host-any,scope-engine,tier-daily
 jit_program_fuzz_040_vmrte_test	unit,jit,asset-none,host-any,scope-engine,tier-daily

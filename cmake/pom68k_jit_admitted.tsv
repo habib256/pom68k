@@ -109,3 +109,7 @@ jit_sst68040_fpu	S1	CHANGELOG.md#2026-12-05-jit-s1
 jit_sst68040_fpu2	S1	CHANGELOG.md#2026-12-05-jit-s1
 jit_sst68040_fpuh	S1	CHANGELOG.md#2026-12-05-jit-s1
 jit_lockstep_68000_test	S2a	CHANGELOG.md#2026-12-05-jit-s2a
+jit_lockstep_direct040_test	S4a	CHANGELOG.md#2026-12-10-jit-s4a
+jit_lockstep_board_q630_direct040_test	S4a	CHANGELOG.md#2026-12-10-jit-s4a
+jit_program_fuzz_040_direct040_test	S4a	CHANGELOG.md#2026-12-10-jit-s4a
+jit_program_fuzz_040_t0_direct040_test	S4a	CHANGELOG.md#2026-12-10-jit-s4a

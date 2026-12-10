@@ -7,9 +7,10 @@
 # Stage S1 of the rebuild on Dirk Hoffmann's core (TODO.md, Phase 2): the
 # engine and `threaded` run on jit::CpuSeam (src/jit/JitCpuSeam.h). The two
 # code generators are still written against the fork's core (its register
-# layout, its data TLB, its access thunks) and return with stage S4. Until
-# then a POM68K_JIT=ON build is `threaded` only: `auto` resolves to it, and
-# an explicit generator is refused at configure time, not at link time.
+# layout, its data TLB, its access thunks) and return with stage S4b. Until
+# then a POM68K_JIT=ON build has the portable backends only (`threaded`, and
+# since stage S4a `direct040`): `auto` resolves to `threaded`, and an
+# explicit generator is refused at configure time, not at link time.
 if(POM68K_JIT AND POM68K_JIT_NATIVE_BACKEND)
     if(NOT POM68K_JIT_BACKENDS STREQUAL "auto")
         message(FATAL_ERROR

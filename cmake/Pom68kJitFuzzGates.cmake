@@ -19,6 +19,19 @@ add_test(NAME jit_program_fuzz_040_test
                  --extra 1072,3476,19257,21450)
 add_test(NAME jit_program_fuzz_030_test
          COMMAND jit_program_fuzz --model 30 --seeds 400)
+# Stage S4a: the same 68040 programs, and the trace-on-change-of-flow set,
+# on direct040's block path (every block compiled at its first visit), so
+# its register instructions and branches meet flags, T0 and interrupts the
+# boot locksteps never produce.
+add_test(NAME jit_program_fuzz_040_direct040_test
+         COMMAND jit_program_fuzz --model 40 --seeds 400
+                 --extra 1072,3476,19257,21450)
+add_test(NAME jit_program_fuzz_040_t0_direct040_test
+         COMMAND jit_program_fuzz --model 40 --t0only --ext --ext2 --sys --smc
+                 --mmu --fpu --irq-timed --savestate --slices 20 --seeds 200)
+set_tests_properties(jit_program_fuzz_040_direct040_test
+                     jit_program_fuzz_040_t0_direct040_test PROPERTIES
+                     ENVIRONMENT "POM68K_JIT_BACKEND=direct040;POM68K_JIT_BLOCKS=1;POM68K_JIT_HOT=1")
 # --smc points four address registers into the program: stores rewrite
 # translated code constantly. Seed 1324 (68030) is the a64 exact-thunk
 # store that ran on past a tripped write guard.
