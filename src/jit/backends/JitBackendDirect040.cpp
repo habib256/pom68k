@@ -37,7 +37,8 @@ enum class Op : uint8_t {
     AddR, SubR, AndR, OrR, EorR, CmpR, AddaR, SubaR, CmpaR, MoveaR, AddqA, SubqA, NegD, NotD,
     ImmD, BitImD, BitDD, SccD, SwapD, ClrD, LeaAi, LeaDi,
     // Stage S4b: a data operand at (An), (An)+, -(An) or (d16,An)
-    LdMove, LdMovea, LdTst, LdCmp, LdAdd, LdSub, LdAnd, LdOr, StMove
+    LdMove, LdMovea, LdTst, LdCmp, LdAdd, LdSub, LdAnd, LdOr, StMove,
+    Rts, BsrB, BsrW, LinkW, Unlk
 };
 
 struct DirectInstr {
@@ -112,6 +113,15 @@ DirectInstr decodeMemory(uint16_t op) {
 DirectInstr decode(uint16_t op) {
     if (DirectInstr m = decodeMemory(op); m.op != Op::Replay) return m;
     DirectInstr d;
+    // RTS — execRts, CYCLES_IP .l 20: 10
+    if (op == 0x4E75) { d.op = Op::Rts; d.cycles = 10; return d; }
+    // BSR with an 8- or 16-bit displacement — execBsr, 7
+    if ((op & 0xFF00) == 0x6100 && (op & 0xFF) != 0xFF) {
+        d.op = (op & 0xFF) ? Op::BsrB : Op::BsrW; d.words = (op & 0xFF) ? 1 : 2; d.cycles = 7; return d;
+    }
+    // LINK.W An,#d — execLink, CYCLES_IP .w 20: 5; UNLK An — execUnlk, 6
+    if ((op & 0xFFF8) == 0x4E50) { d.op = Op::LinkW; d.ry = uint8_t(op & 7); d.words = 2; d.cycles = 5; return d; }
+    if ((op & 0xFFF8) == 0x4E58) { d.op = Op::Unlk; d.ry = uint8_t(op & 7); d.cycles = 6; return d; }
     d.rx = uint8_t((op >> 9) & 7);
     d.ry = uint8_t(op & 7);
     // MOVEQ #i,Dn — execMoveq, CYCLES_IM .l 20: 2
@@ -491,6 +501,97 @@ private:
         return true;
     }
 
+    static void storeLong(CpuSeam& cpu, uint8_t* p, uint32_t phys, uint32_t v) {
+        cpu.pomDirectDataCycle();
+        p[0] = uint8_t(v >> 24); p[1] = uint8_t(v >> 16); p[2] = uint8_t(v >> 8); p[3] = uint8_t(v);
+        cpu.pomDirectNote(phys, 2);
+        cpu.pomDirectNote(phys + 2, 2);
+    }
+    // fullPrefetch<C68020, poll ? POLL : 0>() at `newpc` (fetchFirstAt, then prefetch)
+    static void fullPrefetchAt(CpuSeam& cpu, uint32_t newpc, bool poll) {
+        cpu.pomDirectFetchFirstAt(newpc);
+        if (poll) cpu.pomDirectPrefetchPoll(); else cpu.pomDirectPrefetch();
+    }
+
+    // RTS, BSR, LINK.W, UNLK: one long word on the stack, in their order.
+    static bool runStack(CpuSeam& cpu, const DirectInstr& d) {
+        moira::Registers& r = cpu.pomReg();
+        switch (d.op) {
+            case Op::Rts: {
+                // readM<IP, Long>(sp), sp += 4, fullPrefetchAt<POLL>(newpc), changeOfFlow
+                const uint8_t* p = cpu.pomDirectProbe(r.sp, 4, false);
+                if (!p) return false;
+                const uint32_t newpc = load(p, 4);
+                if (!cpu.pomDirectCovers(newpc) || !cpu.pomDirectCovers(newpc + 2)) return false;
+                cpu.pomDirectBegin();
+                cpu.pomDirectDataCycle();
+                r.sp += 4;
+                fullPrefetchAt(cpu, newpc, true);
+                cpu.pomDirectChangeOfFlow();
+                break;
+            }
+            case Op::BsrB:
+            case Op::BsrW: {
+                // push<Long, POLL>(retpc), then fullPrefetch<C>() at the target, changeOfFlow
+                const uint32_t oldpc = r.pc;
+                const uint32_t disp = d.op == Op::BsrB ? uint32_t(int32_t(int8_t(cpu.getIRD() & 0xFF)))
+                                                       : uint32_t(int32_t(int16_t(cpu.getIRC())));
+                const uint32_t newpc = oldpc + disp;
+                const uint32_t retpc = r.pc + (d.op == Op::BsrW ? 2 : 0);
+                if (!cpu.pomDirectCovers(newpc) || !cpu.pomDirectCovers(newpc + 2)) return false;
+                uint8_t* p = cpu.pomDirectProbe(r.sp - 4, 4, true);
+                if (!p) return false;
+                const uint32_t phys = cpu.pomDirectPhys(r.sp - 4);
+                cpu.pomDirectBegin();
+                r.sp -= 4;
+                storeLong(cpu, p, phys, retpc);
+                cpu.pomDirectPollIpl();
+                fullPrefetchAt(cpu, newpc, false);
+                cpu.pomDirectChangeOfFlow();
+                break;
+            }
+            case Op::LinkW: {
+                // readI<Word>, POLL_IPL, push(An, or A7 - 4 on the 68040), An = sp, sp += d, prefetch
+                if (!cpu.pomDirectCovers(r.pc + 2) || !cpu.pomDirectCovers(r.pc + 4)) return false;
+                const uint32_t sp = r.sp - 4;
+                uint8_t* p = cpu.pomDirectProbe(sp, 4, true);
+                if (!p) return false;
+                const uint32_t phys = cpu.pomDirectPhys(sp);
+                cpu.pomDirectBegin();
+                const uint32_t disp = uint32_t(int32_t(int16_t(cpu.getIRC())));
+                cpu.pomDirectReadExt();
+                cpu.pomDirectSetReadBuffer();
+                cpu.pomDirectPollIpl();
+                const uint32_t v = r.a[d.ry] - (d.ry == 7 ? 4 : 0);
+                r.sp -= 4;
+                storeLong(cpu, p, phys, v);
+                r.a[d.ry] = sp;
+                r.sp += disp;
+                cpu.pomDirectPrefetch();
+                break;
+            }
+            case Op::Unlk: {
+                // sp = An, readOp<AI, Long, POLL>(A7), An = data, sp += 4 unless An is A7, prefetch
+                if (!cpu.pomDirectCovers(r.pc + 2)) return false;
+                const uint8_t* p = cpu.pomDirectProbe(r.a[d.ry], 4, false);
+                if (!p) return false;
+                cpu.pomDirectBegin();
+                r.sp = r.a[d.ry];
+                cpu.pomDirectDataCycle();
+                const uint32_t v = load(p, 4);
+                cpu.pomDirectPollIpl();
+                r.a[d.ry] = v;
+                if (d.ry != 7) r.sp += 4;
+                cpu.pomDirectPrefetch();
+                break;
+            }
+            default:
+                return false;
+        }
+        cpu.pomDirectEnd(d.cycles);
+        return true;
+    }
+
     // False: nothing was changed, the instruction goes to execute(). Every
     // refusal is decided before the first state change.
     static bool runDirect(CpuSeam& cpu, const DirectInstr& d) {
@@ -544,6 +645,8 @@ private:
                 return runLoad(cpu, d);
             case Op::StMove:
                 return runStore(cpu, d);
+            case Op::Rts: case Op::BsrB: case Op::BsrW: case Op::LinkW: case Op::Unlk:
+                return runStack(cpu, d);
             default:
                 break;
         }
