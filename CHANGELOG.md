@@ -1551,8 +1551,11 @@ device access raises, after setting it.
 loop, 5 000 000 checkpoints one instruction apart) and
 `jit_program_fuzz_040_direct040_test` (window loop);
 `jit_lockstep_board_q630_direct040_test` and
-`jit_program_fuzz_040_t0_direct040_test` keep the block path. By hand, all
-green: the Quadra 630, 700 and Centris 650 board locksteps (2 000 000
+`jit_program_fuzz_040_t0_direct040_test` keep the block path. On x86-64
+under Rosetta (`build-x64-jit`, `POM68K_JIT=ON`, x86_64): the Quadra 605
+lockstep, the Quadra 630 to Mac OS with its fine tail, the base fuzzer on the
+window loop and the T0 fuzzer on blocks, green, with the same direct
+instruction counts as on AArch64. By hand on AArch64, all green: the Quadra 630, 700 and Centris 650 board locksteps (2 000 000
 checkpoints, clock and full RAM), the Quadra 630 to Mac OS with the MMU on
 and a one-instruction fine tail, the `--ext` and `--tracebit` fuzzers.
 Mutations, each caught: MOVEQ at 3 cycles (both window gates), the data
