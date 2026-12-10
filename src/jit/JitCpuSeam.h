@@ -49,6 +49,8 @@
 
 namespace jit {
 
+struct CodeGuard;
+
 class CpuSeam : public moira::Moira {
 public:
     using u8 = moira::u8;
@@ -178,6 +180,69 @@ public:
         reg.prev_pc0 = reg.pc0;
         reg.pc0 = reg.pc - 2;
     }
+
+    // ── Stage S4b: direct data accesses (68040) ──────────────────────
+    // The board's dataSpan() and the engine's write guard, set by the
+    // engine (jit::Engine's constructor).
+    uint8_t* (*pomDataSpanFn)(void*, u32, u32&, int) = nullptr;
+    void* pomDataSpanSelf = nullptr;
+    CodeGuard* pomGuard = nullptr;
+
+    // Where a data access of `size` bytes at `logical` lands when it takes
+    // translate()'s inline ATC hit (or no translation) and plain memory:
+    // the host bytes, else null. No side effect. The conditions are those of
+    // MMU040::translate()'s inline path (no TT match, a resident entry, no
+    // protection or privilege fault, no first write to an unmodified page),
+    // with the operand inside one page and even-aligned, and the board's
+    // dataSpan() for the physical address.
+    uint8_t* pomDirectProbe(u32 logical, u32 size, bool write) const {
+        if (size > 1 && (logical & 1)) return nullptr;
+        if (fcSource != 0 || dataCycle.completed) return nullptr;
+        u32 phys = logical;
+        if (mmu.isActive()) {
+            const auto& m = mmu.mmu040;
+            const u32 pm = m.pageMask();
+            if ((logical & pm) + size > pm + 1) return nullptr;
+            const u8 fc = reg.sr.s ? moira::FC::SUPERVISOR_DATA : moira::FC::USER_DATA;
+            if (m.testTT(logical, fc, write)) return nullptr;
+            const auto* e = m.atcFind(logical, fc);
+            if (!e) return nullptr;
+            const u32 st = e->status;
+            if (!(st & moira::MMUSR040_RESIDENT) ||
+                (write && (st & moira::MMUSR040_WRITE_PROTECTED)) ||
+                (!reg.sr.s && (st & moira::MMUSR040_SUPERVISOR_ONLY)) ||
+                (write && !(st & moira::MMUSR040_MODIFIED))) return nullptr;
+            phys = e->physical | (logical & pm);
+        }
+        u32 len = 0;
+        uint8_t* p = pomDataSpanFn ? pomDataSpanFn(pomDataSpanSelf, phys, len, write) : nullptr;
+        return (p && len >= size) ? p : nullptr;
+    }
+    // What read()/write() do before the bus cycles on that path: the
+    // function code pins, and the data ATC's replacement counter step of
+    // MMU040::translate().
+    void pomDirectDataCycle() {
+        if constexpr (MOIRA_EMULATE_FC) fcl = moira::FC::USER_DATA;
+        if (mmu.isActive())
+            mmu.mmu040.atcAccess(reg.sr.s ? moira::FC::SUPERVISOR_DATA : moira::FC::USER_DATA);
+    }
+    void pomDirectPollIpl() { reg.ipl = ipl; }
+    // The physical address pomDirectProbe() found for `logical`.
+    u32 pomDirectPhys(u32 logical) const {
+        if (!mmu.isActive()) return logical;
+        const auto& m = mmu.mmu040;
+        const auto* e = m.atcFind(logical, reg.sr.s ? moira::FC::SUPERVISOR_DATA : moira::FC::USER_DATA);
+        return e ? (e->physical | (logical & m.pageMask())) : logical;
+    }
+    void pomDirectNote(u32 phys, u32 n);   // JitGuard.h: CodeGuard::note
+    // prefetch<C68020>() without POLL
+    void pomDirectPrefetch() {
+        reg.pc += 2;
+        queue.ird = queue.irc;
+        queue.irc = pomDirectReadInstr(reg.pc, false);
+        readBuffer = queue.irc;
+    }
+    void pomDirectSetWriteBuffer(u16 v) { writeBuffer = v; }
 
     // ── Code window ─────────────────────────────────────────────────────
     struct PomJitWindow {

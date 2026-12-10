@@ -75,6 +75,11 @@ Engine::Engine(CpuSeam& cpu, const MemoryHooks& mem, uint32_t guestFamily,
         backend_ = instance;
     }
     directStep_ = backend_->directStep();
+    // Stage S4b: the board's data spans and the write guard for the
+    // backend's direct data accesses
+    cpu_.pomDataSpanFn = mem_.dataSpan;
+    cpu_.pomDataSpanSelf = mem_.self;
+    cpu_.pomGuard = &guard_;
     // Gate-only hard requirement. An explicit native request normally falls
     // back to `threaded` when executable memory is unavailable; that is the
     // right product behaviour, but it made several `jit_*` gates report green

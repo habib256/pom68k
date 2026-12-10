@@ -22,6 +22,7 @@
 #include "JitBackendDirect040.h"
 
 #include "../JitCpuSeam.h"
+#include "../JitGuard.h"
 
 #include <cstdint>
 #include <utility>
@@ -34,13 +35,17 @@ namespace {
 enum class Op : uint8_t {
     Replay, Moveq, MoveDD, AddqD, SubqD, TstD, ExgDD, ExgAA, ExgDA, ExtW, ExtL, BccB, BccW, Dbcc,
     AddR, SubR, AndR, OrR, EorR, CmpR, AddaR, SubaR, CmpaR, MoveaR, AddqA, SubqA, NegD, NotD,
-    ImmD, BitImD, BitDD, SccD, SwapD, ClrD, LeaAi, LeaDi
+    ImmD, BitImD, BitDD, SccD, SwapD, ClrD, LeaAi, LeaDi,
+    // Stage S4b: a data operand at (An), (An)+, -(An) or (d16,An)
+    LdMove, LdMovea, LdTst, LdCmp, LdAdd, LdSub, LdAnd, LdOr, StMove
 };
 
 struct DirectInstr {
     Op op = Op::Replay;
     uint8_t words = 1;    // instruction length: words - 1 extension words, then the prefetch
     uint8_t sub = 0;      // ImmD: 0 OR 1 AND 2 SUB 3 ADD 5 EOR 6 CMP; bit ops: 0 TST 1 CHG 2 CLR 3 SET
+    uint8_t mode = 0;     // memory operand: 2 (An), 3 (An)+, 4 -(An), 5 (d16,An)
+    uint8_t an = 0;       // its address register
     uint8_t size = 4;     // operand bytes
     uint8_t rx = 0;       // bits 11-9
     uint8_t ry = 0;       // bits 2-0
@@ -59,7 +64,53 @@ int stdSize(uint16_t op) {
     return 0;
 }
 
+// Stage S4b: an instruction with one data operand in memory
+DirectInstr decodeMemory(uint16_t op) {
+    DirectInstr d;
+    const unsigned smode = (op >> 3) & 7, sreg = op & 7;
+    const unsigned dmode = (op >> 6) & 7, dreg = (op >> 9) & 7;
+    const auto memMode = [](unsigned m) { return m >= 2 && m <= 5; };
+    // MOVE/MOVEA <mem>,Rx — execMove0, execMovea: AI 6, PI 6, PD 7, DI 7
+    // MOVE Ry,<mem> — execMove2..5 (register source): AI 4, PI 4, PD 5, DI 5
+    if (const int sz = (op & 0xC000) == 0 ? moveSize(op) : 0) {
+        if (memMode(smode) && (dmode == 0 || (dmode == 1 && sz != 1))) {
+            d.op = dmode == 0 ? Op::LdMove : Op::LdMovea;
+            d.size = uint8_t(sz); d.mode = uint8_t(smode); d.an = uint8_t(sreg); d.rx = uint8_t(dreg);
+            d.cycles = smode <= 3 ? 6 : 7; d.words = smode == 5 ? 2 : 1;
+            return d;
+        }
+        if (smode <= 1 && memMode(dmode) && !(smode == 1 && sz == 1)) {
+            d.op = Op::StMove;
+            d.size = uint8_t(sz); d.mode = uint8_t(dmode); d.an = uint8_t(dreg); d.ry = uint8_t(op & 15);
+            d.cycles = dmode <= 3 ? 4 : 5; d.words = dmode == 5 ? 2 : 1;
+            return d;
+        }
+        return d;
+    }
+    if (!memMode(smode)) return d;
+    // TST <mem> — execTst: 6, 6, 7, 7
+    if ((op & 0xFF00) == 0x4A00 && stdSize(op)) {
+        d.op = Op::LdTst; d.size = uint8_t(stdSize(op));
+    } else {
+        // ADD/SUB/AND/OR/CMP <mem>,Dx — execAddEaRg, execAndEaRg, execCmp: 6, 6, 7, 7
+        const unsigned line = op >> 12, opmode = (op >> 6) & 7;
+        if (opmode > 2) return d;
+        if (line == 0xD) d.op = Op::LdAdd;
+        else if (line == 0x9) d.op = Op::LdSub;
+        else if (line == 0xC) d.op = Op::LdAnd;
+        else if (line == 0x8) d.op = Op::LdOr;
+        else if (line == 0xB) d.op = Op::LdCmp;
+        else return d;
+        d.size = uint8_t(opmode == 0 ? 1 : opmode == 1 ? 2 : 4);
+        d.rx = uint8_t(dreg);
+    }
+    d.mode = uint8_t(smode); d.an = uint8_t(sreg);
+    d.cycles = smode <= 3 ? 6 : 7; d.words = smode == 5 ? 2 : 1;
+    return d;
+}
+
 DirectInstr decode(uint16_t op) {
+    if (DirectInstr m = decodeMemory(op); m.op != Op::Replay) return m;
     DirectInstr d;
     d.rx = uint8_t((op >> 9) & 7);
     d.ry = uint8_t(op & 7);
@@ -219,6 +270,12 @@ uint32_t addsub(moira::Registers& r, bool sub, int size, uint32_t src, uint32_t 
     return uint32_t(res);
 }
 
+uint32_t load(const uint8_t* p, int size) {
+    if (size == 1) return p[0];
+    if (size == 2) return uint32_t(p[0] << 8 | p[1]);
+    return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
+}
+
 // cmp<C, S>(src, dst): every flag but X, the borrow at bit 8 * size
 void cmpFlags(moira::Registers& r, int size, uint32_t src, uint32_t dst) {
     const uint64_t m = mask(size);
@@ -333,6 +390,107 @@ public:
     }
 
 private:
+    // The effective address of a memory operand, before any change: (An),
+    // (An)+ and -(An) (by 2 for a byte on A7), (d16,An) with the
+    // displacement in irc.
+    static uint32_t effectiveAddress(CpuSeam& cpu, const DirectInstr& d) {
+        const moira::Registers& r = cpu.pomReg();
+        const uint32_t step = (d.an == 7 && d.size == 1) ? 2 : d.size;
+        switch (d.mode) {
+            case 4: return r.a[d.an] - step;
+            case 5: return r.a[d.an] + uint32_t(int32_t(int16_t(cpu.getIRC())));
+            default: return r.a[d.an];
+        }
+    }
+    static bool wordsCovered(CpuSeam& cpu, const DirectInstr& d) {
+        const uint32_t pc = cpu.pomReg().pc;
+        for (unsigned k = 1; k <= d.words; k++)
+            if (!cpu.pomDirectCovers(pc + 2 * k)) return false;
+        return true;
+    }
+
+    // readOp<C68020, M, S>(), then the instruction: computeEA (the
+    // displacement's readExt), -(An) before the read, the read, (An)+ after
+    // it, the operation, one prefetch with the IPL sampled.
+    static bool runLoad(CpuSeam& cpu, const DirectInstr& d) {
+        moira::Registers& r = cpu.pomReg();
+        if (!wordsCovered(cpu, d)) return false;
+        const uint32_t ea = effectiveAddress(cpu, d);
+        const uint8_t* p = cpu.pomDirectProbe(ea, d.size, false);
+        if (!p) return false;
+        const uint32_t step = (d.an == 7 && d.size == 1) ? 2 : d.size;
+        cpu.pomDirectBegin();
+        if (d.mode == 5) cpu.pomDirectReadExt();
+        if (d.mode == 4) r.a[d.an] -= step;
+        cpu.pomDirectDataCycle();
+        const uint32_t v = load(p, d.size);
+        if (d.mode == 3) r.a[d.an] += step;
+        switch (d.op) {
+            case Op::LdMove: moveFlags(r, d.size, v); writeD(r, d.rx, d.size, v); break;
+            case Op::LdMovea: r.a[d.rx] = d.size == 2 ? uint32_t(int32_t(int16_t(v))) : v; break;
+            case Op::LdTst: moveFlags(r, d.size, v); break;
+            case Op::LdCmp: cmpFlags(r, d.size, v, r.d[d.rx]); break;
+            case Op::LdAdd: writeD(r, d.rx, d.size, addsub(r, false, d.size, v, r.d[d.rx])); break;
+            case Op::LdSub: writeD(r, d.rx, d.size, addsub(r, true, d.size, v, r.d[d.rx])); break;
+            case Op::LdAnd: { const uint32_t x = v & r.d[d.rx]; moveFlags(r, d.size, x); writeD(r, d.rx, d.size, x); break; }
+            case Op::LdOr: { const uint32_t x = v | r.d[d.rx]; moveFlags(r, d.size, x); writeD(r, d.rx, d.size, x); break; }
+            default: break;
+        }
+        cpu.pomDirectPrefetchPoll();
+        cpu.pomDirectEnd(d.cycles);
+        return true;
+    }
+
+    // MOVE Ry,<mem> (execMove2/3/4, execMoveDisp, register source), in its
+    // order: (An) and (An)+ write first and prefetch after; -(An) prefetches
+    // first; (d16,An) reads its displacement, writes, then prefetches. The
+    // board's write16 notes every word stored in RAM to the write guard.
+    static bool runStore(CpuSeam& cpu, const DirectInstr& d) {
+        moira::Registers& r = cpu.pomReg();
+        if (!wordsCovered(cpu, d)) return false;
+        const uint32_t ea = effectiveAddress(cpu, d);
+        uint8_t* p = cpu.pomDirectProbe(ea, d.size, true);
+        if (!p) return false;
+        const uint32_t step = (d.an == 7 && d.size == 1) ? 2 : d.size;
+        const uint32_t v = r.r[d.ry] & mask(d.size);
+        // the physical address of the store, for the guard
+        const uint32_t phys = cpu.pomDirectPhys(ea);
+        cpu.pomDirectBegin();
+        auto store = [&] {
+            cpu.pomDirectDataCycle();
+            for (uint32_t i = 0; i < d.size; i++) p[i] = uint8_t(v >> (8 * (d.size - 1 - i)));
+            for (uint32_t o = 0; o < d.size; o += 2) cpu.pomDirectNote(phys + o, d.size == 1 ? 1 : 2);
+        };
+        switch (d.mode) {
+            case 2:
+            case 3:
+                cpu.pomDirectPollIpl();
+                cpu.pomDirectSetWriteBuffer(uint16_t(d.size == 4 ? v >> 16 : v));
+                if (d.mode == 3) r.a[d.an] += step;
+                store();
+                moveFlags(r, d.size, v);
+                cpu.pomDirectPrefetch();
+                break;
+            case 4:
+                moveFlags(r, d.size, v);
+                cpu.pomDirectPrefetchPoll();
+                cpu.pomDirectSetWriteBuffer(uint16_t(v));
+                r.a[d.an] -= step;
+                store();
+                break;
+            default:
+                cpu.pomDirectSetWriteBuffer(uint16_t(d.size == 4 ? v >> 16 : v));
+                cpu.pomDirectReadExt();
+                if (d.size == 4) cpu.pomDirectPollIpl();
+                store();
+                moveFlags(r, d.size, v);
+                if (d.size == 4) cpu.pomDirectPrefetch(); else cpu.pomDirectPrefetchPoll();
+                break;
+        }
+        cpu.pomDirectEnd(d.cycles);
+        return true;
+    }
+
     // False: nothing was changed, the instruction goes to execute(). Every
     // refusal is decided before the first state change.
     static bool runDirect(CpuSeam& cpu, const DirectInstr& d) {
@@ -381,6 +539,11 @@ private:
                 cpu.pomDirectEnd(6);
                 return true;
             }
+            case Op::LdMove: case Op::LdMovea: case Op::LdTst: case Op::LdCmp:
+            case Op::LdAdd: case Op::LdSub: case Op::LdAnd: case Op::LdOr:
+                return runLoad(cpu, d);
+            case Op::StMove:
+                return runStore(cpu, d);
             default:
                 break;
         }
@@ -529,6 +692,9 @@ private:
 };
 
 }  // namespace
+
+// The board's write16/write8 note every store into RAM to the engine's guard
+void CpuSeam::pomDirectNote(u32 phys, u32 n) { if (pomGuard) pomGuard->note(phys, n); }
 
 Backend* direct040Backend() {
     static Direct040Backend backend;
