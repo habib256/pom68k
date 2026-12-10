@@ -114,24 +114,16 @@ son palier complet et se compare au précédent par `run_tier.py diff`
    68000 : le cœur la fait à l'adresse de l'opérande avant les registres,
    SingleStepTests et MAME après le dernier ; le manuel ne fixe que le
    nombre. À trancher par une capture de bus sur 68000.
-4. **JIT : étape S4b — décision du propriétaire en attente.** S2c et S4a
-   faites le 2026-12-10 (`CHANGELOG.md` 2026-12-10 et (second)) : le
-   profil 68030 a donné le correctif 22 (−8,6 % sur `jit_bench_lcii`) ;
-   `threaded` mesuré plus lent que l'interpréteur (+16 % en ABBA), donc
-   aucune `autoFamilies` (S3) ; `direct040` (S4a) exécute les
-   instructions registre et les branchements du 68040 sans `execute()`,
-   prouvé par quatre gates admis, à parité sur la boucle d'attente du
-   Quadra 605 et +10,5 % sur 6 000 trames. La suite exige l'accès mémoire
-   direct : sur le cœur de Dirk `read`, `write`, `readOp` et
-   `processException` sont privés. Question posée au propriétaire : un
-   correctif 23 qui les rend `protected` (accroche de notre file, règle
-   Q2), ou une copie dans la couche de POM68K. En attendant la réponse, la
-   branche `jit/s4b` (non fusionnée) porte un brouillon du correctif 23 et
-   `direct040` dans la boucle de fenêtre du moteur, accès de données
-   compris : −4,4 % contre l'interpréteur en ABBA sur 6 000 trames, palier
-   `m040` vert sous lui (`CHANGELOG.md` 2026-12-10 (third)). À fusionner
-   si le correctif 23 est accordé ; sinon, ne garder que ce qui s'en passe
-   (environ deux points de moins). Historique de l'étape
+4. **JIT : suite de S4.** S2c, S4a et S4b faites le 2026-12-10
+   (`CHANGELOG.md` 2026-12-10, (second) à (fourth)) : correctif 22
+   (−8,6 % sur `jit_bench_lcii`) ; `threaded` plus lent que
+   l'interpréteur, donc aucune `autoFamilies` (S3) ; `direct040` dans la
+   boucle de fenêtre du moteur avec le correctif 23 (accordé), accès de
+   données compris : −4,4 % contre l'interpréteur en ABBA sur 6 000 trames
+   du Quadra 605, palier `m040` vert sous lui. Reste : MOVEM, JSR et les
+   modes abs.W/abs.L ; un rejeu sur un vrai hôte x86-64 (seul Rosetta l'a
+   prouvé) ; la décision d'`autoFamilies` pour `direct040` ; le
+   générateur natif qui fusionne les instructions. Historique de l'étape
    (S0, S1, S2a et S2b sont faites ; S0,
    l'inventaire de la couture, est dans `extern/moira/POM68K_VENDOR.md`
    § The JIT seam on Dirk's core). Décisions du propriétaire du

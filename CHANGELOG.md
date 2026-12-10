@@ -1506,6 +1506,26 @@ Newest first.
 
 ---
 
+<a id="2026-12-10-jit-s4b"></a>
+## 2026-12-10 (fourth) — Queue patch 23 granted and stage S4b merged; the locksteps' checksum does cover `readBuffer` and `writeBuffer`
+
+**Patch 23.** The owner granted queue patch 23 (`Moira.h` visibility,
+ruling Q2) the same afternoon. Branch `jit/s4b` is merged as it was proved
+(2026-12-10 (third)); the patch stays local and is not for upstream.
+
+**A gap that was not one.** The S4a entry (2026-12-10 (second)) blamed the
+locksteps' checksum for missing `readBuffer`. Dirk's `serialize()`, which
+`checksum()` and `pomChecksumKeepingWindow()` digest, passes both
+`readBuffer` and `writeBuffer` (`MoiraSerialize_cpp.h`). The BTST mutation
+changed nothing because on the 68020-family core `execBitImDy` ends with
+`prefetchLate`, i.e. `prefetch`, which sets `readBuffer = queue.irc` again.
+Two observable mutations, each restored, prove the coverage:
+`readBuffer` stamped with a constant in `CpuSeam::pomDirectPrefetchPoll`
+fails `jit_lockstep_direct040_test` after 265 steps and
+`jit_program_fuzz_040_direct040_test` on 20 seeds; `writeBuffer` off by one
+bit in `pomDirectSetWriteBuffer` fails the fuzzer. Nothing to fix in the
+gates.
+
 <a id="2026-12-10-jit-s4b-draft"></a>
 ## 2026-12-10 (third) — Draft stage S4b on branch `jit/s4b`: `direct040` in the engine's window loop, with data accesses, is 4.4 % faster than the interpreter on the Quadra 605 bench, exactly; it waits on the owner's ruling on queue patch 23
 
@@ -1637,9 +1657,9 @@ each restored: MOVEQ at 3 cycles, CMPA at 2, LEA (d16,An) at 6, NEG clearing
 X, BTST testing bit & 15 — every one fails a gate. Two bugs were caught on
 the way: BRA is Dirk's `execBra` (10 cycles), not a taken `execBcc` (6); the
 lockstep bisected it to a BRA.W in the Quadra 605 POST. A mutation that drops
-`readBuffer` after `BTST #n,Dn` fails nothing: the locksteps' checksum does
-not include `readBuffer`, which only a 68010 frame shows but every save state
-carries. The code sets it as `readI` does; the gap is the checksum's.
+`readBuffer` after `BTST #n,Dn` fails nothing. The reason first written here,
+that the checksum leaves `readBuffer` out, was wrong: the closing prefetch
+overwrites it, so the mutation changes nothing (2026-12-10 (fourth)).
 
 **Measured.** `jit_bench` (Quadra 605), every block compiled at its first
 visit (`POM68K_JIT_BLOCKS=1 POM68K_JIT_HOT=1`), same-process ABBA on the

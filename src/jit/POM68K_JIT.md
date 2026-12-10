@@ -62,8 +62,8 @@
 > `jit_program_fuzz_040_t0_direct040_test`. No speed is claimed
 > (`CHANGELOG.md` 2026-12-10 (second)).
 >
-> **Stage S4b, draft on branch `jit/s4b` (2026-12-10).** With queue patch
-> 23 (`Moira.h` visibility, awaiting the owner's ruling) the engine's window
+> **Stage S4b (2026-12-10).** With queue patch
+> 23 (`Moira.h` visibility, granted by the owner) the engine's window
 > loop asks the backend's direct step at every idle boundary and gives the
 > other instructions to Dirk's handler with `execute()`'s idle-boundary
 > contract (`CpuSeam::pomDirectExecute`). `direct040` adds data operands in
@@ -71,7 +71,7 @@
 > probe of `MMU040::translate()`'s inline hit and the board's `dataSpan()`,
 > and RTS, BSR, LINK.W, UNLK. −4.4 % against the interpreter on the Quadra
 > 605 bench (6 000 frames, ABBA), `-L m040` green under it
-> (`CHANGELOG.md` 2026-12-10 (third)).
+> (`CHANGELOG.md` 2026-12-10 (third) and (fourth)). No `autoFamilies` yet.
 
 A **second execution engine**, living beside the Moira interpreter and never
 in front of it. It is the default on the fully proved 68040 family **and,
