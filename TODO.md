@@ -132,8 +132,12 @@ son palier complet et se compare au précédent par `run_tier.py diff`
    seuls : 24 exécutés, verts) ; sous `POM68K_CPU_ENGINE=jit` 406 gates
    verts, 398 exécutés. Ouvert : dans un build `-DPOM68K_JIT=ON`,
    `gui_smoke_test` est rouge (le changement de moteur est refusé pour
-   le 68000) ; non rejoué sur l'arbre d'avant S2b. La jambe AArch64 de
-   S2b reste à jouer. Les enregistrements des deux paliers S2b sont sur
+   le 68000) ; non rejoué sur l'arbre d'avant S2b. Jambe AArch64 de S2b
+   verte le 2026-12-10 (`build-jit/tier-runs/20261210-021301-2b6a2383`,
+   406 gates, 405 exécutés, 1 saut sans disque pressé ; `run_tier.py diff`
+   contre le palier interprété `build/tier-runs/20261209-174128-f6dcbc55` :
+   376 verdicts égaux, 0 changé, temps médian ×1,06, hôte chargé) ;
+   `gui_smoke_test` y est aussi rouge. Les enregistrements x86-64 des deux paliers S2b sont sur
    l'hôte x86-64, dans `build/tier-runs/` (`20261209-031329-2ca29dd7`
    interprété, `20261209-074817-2ca29dd7-jit`), base du prochain
    `run_tier.py diff`. Ensuite : S2c (profiler le 68030 d'abord) ou S3
