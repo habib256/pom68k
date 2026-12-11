@@ -81,7 +81,8 @@
 > interpreter on the same bench, `-L 'm040|jit'` green under it. With MOVEM
 > and the brief indexed modes (2026-12-10 (sixth)): −14.8 %. Charging its own
 > cycles between device deadlines (2026-12-11 (third)): −23.5 % in the plain
-> build, −10.2 % in the release configuration (LTO + `POM68K_NATIVE`).
+> build, −10.2 % in the release configuration (link-time optimization and
+> native-CPU tuning, the project's default).
 
 A **second execution engine**, living beside the Moira interpreter and never
 in front of it. It is the default on the fully proved 68040 family **and,
