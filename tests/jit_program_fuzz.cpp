@@ -1425,6 +1425,15 @@ int main(int argc, char** argv) {
                 ref->setTC040(tc);
                 nat->setTC040(tc);
             }
+            // ...and DTT0 turns on and off over the whole 16 MB, user and
+            // supervisor alike (base 0, mask 0, E, S = 1x: MC68040UM 3.1.3):
+            // a cache of a transparent-translation verdict (direct040's TT
+            // memo) must see it.
+            if (ok && gTcFlip && gModel == 40 && tcR.chance(300)) {
+                const moira::u32 dtt = ref->getDTT0() ? 0 : 0xC000;
+                ref->setDTT0(dtt);
+                nat->setDTT0(dtt);
+            }
             if (ok && gIrq && !gIrqTimed) {
                 uint8_t level = 0;
                 if (!asserted && irqR.chance(500)) level = uint8_t(1 + irqR.below(7));

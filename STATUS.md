@@ -17,7 +17,7 @@ carry `tools/gate_execution_census.py`'s executed/soft-skipped pair: quote the
 pair, never the green total alone — a soft-skipped gate exited 0 and proved
 nothing about the behaviour it names.
 
-## Union across hosts — 712 gates
+## Union across hosts — 713 gates
 
 | `ctest -L` | selects |
 |---|---|
@@ -26,12 +26,12 @@ nothing about the behaviour it names.
 | `etalon-core` | 16 |
 | `gui` | 3 |
 | `interp-only` | 9 |
-| `jit` | 115 |
+| `jit` | 116 |
 | `jit-fast` | 8 |
 | `m030` | 205 |
 | `m040` | 110 |
 | `smoke` | 9 |
-| `unit` | 287 |
+| `unit` | 288 |
 | `wasm` | 46 |
 
 `-L` is a regex over each label: `jit` also selects `jit-fast`, `etalon`
@@ -40,46 +40,47 @@ scheduling slots are per-host manifest facts and live in the sections below.
 
 ## Registered on aarch64
 
-685 gates registered; 27 union gates cannot register here: `cache040_test`, `callm_rtm_test`, `jit_asset_free_lockstep_test`, `jit_backend_parity_test`, `jit_copyback_bsr_040_test`, `jit_copyback_pair_040_control_test`, `jit_copyback_pair_040_test`, `jit_copyback_write_040_control_test`, `jit_copyback_write_040_test`, `jit_lockstep_030_a64_alignment_test`, `jit_lockstep_030_a64_experimental_test`, `jit_lockstep_030_x64_alignment_test`, `jit_lockstep_030_x64_experimental_test`, `jit_lockstep_030_x64_packed_ccr_test`, `jit_lockstep_a64_coarse_test`, `jit_lockstep_x64_fine_test`, `jit_lockstep_x64_test`, `jit_program_fuzz_040_dcache_cacr_test`, `jit_program_fuzz_040_dcache_replay_test`, `jit_program_fuzz_040_dcache_test`, `jit_program_fuzz_040_ext2_test`, `jit_program_fuzz_040_mmu_dcache_test`, `jit_program_fuzz_040_mmutt_test`, `jit_restart_write_030_test`, `jit_store_guard_a64_test`, `mmu040_atc_test`, `moira_interp_callm_rtm_test`.
+686 gates registered; 27 union gates cannot register here: `cache040_test`, `callm_rtm_test`, `jit_asset_free_lockstep_test`, `jit_backend_parity_test`, `jit_copyback_bsr_040_test`, `jit_copyback_pair_040_control_test`, `jit_copyback_pair_040_test`, `jit_copyback_write_040_control_test`, `jit_copyback_write_040_test`, `jit_lockstep_030_a64_alignment_test`, `jit_lockstep_030_a64_experimental_test`, `jit_lockstep_030_x64_alignment_test`, `jit_lockstep_030_x64_experimental_test`, `jit_lockstep_030_x64_packed_ccr_test`, `jit_lockstep_a64_coarse_test`, `jit_lockstep_x64_fine_test`, `jit_lockstep_x64_test`, `jit_program_fuzz_040_dcache_cacr_test`, `jit_program_fuzz_040_dcache_replay_test`, `jit_program_fuzz_040_dcache_test`, `jit_program_fuzz_040_ext2_test`, `jit_program_fuzz_040_mmu_dcache_test`, `jit_program_fuzz_040_mmutt_test`, `jit_restart_write_030_test`, `jit_store_guard_a64_test`, `mmu040_atc_test`, `moira_interp_callm_rtm_test`.
 
 | dimension | value | gates |
 |---|---|---|
-| assets | none | 200 |
+| assets | none | 201 |
 | assets | optional | 39 |
 | assets | required | 446 |
-| host | any | 685 |
+| host | any | 686 |
 | scope | component | 187 |
-| scope | engine | 72 |
+| scope | engine | 73 |
 | scope | profile | 422 |
 | scope | repository | 4 |
-| tier | daily | 200 |
+| tier | daily | 201 |
 | tier | full | 469 |
 | tier | platform | 16 |
-| slots_src | assumed | 570 |
+| slots_src | assumed | 571 |
 | slots_src | measured | 115 |
 
-Scheduling cost if every gate ran at once: 913 slots of 256 MiB (`slots_src` says which rows are measured — an `assumed` gate is scheduled as one slot because nobody has measured it here).
+Scheduling cost if every gate ran at once: 914 slots of 256 MiB (`slots_src` says which rows are measured — an `assumed` gate is scheduled as one slot because nobody has measured it here).
 
 ## Registered on x86_64
 
-595 gates registered; 114 union gates cannot register here: `cache040_test`, `callm_rtm_test`, `cpu_vectors030_jit_test`, `cpu_vectors040_jit_test`, `jit_asset_free_lockstep_test`, `jit_backend_parity_test`, `jit_backend_test`, `jit_centris650_boot_etalon`, `jit_copyback_bsr_040_test`, `jit_copyback_pair_040_control_test`, `jit_copyback_pair_040_test`, `jit_copyback_write_040_control_test`, `jit_copyback_write_040_test`, `jit_duo230_boot_etalon`, `jit_iifx_boot_etalon`, `jit_iisi_boot_etalon`, `jit_iivx_boot_etalon`, `jit_lc3_boot_etalon`, `jit_lcii_boot_etalon`, `jit_lockstep_030_a64_alignment_test`, `jit_lockstep_030_a64_experimental_test`, `jit_lockstep_030_blocks_test`, `jit_lockstep_030_no_data_window_test`, `jit_lockstep_030_test`, `jit_lockstep_030_x64_alignment_test`, `jit_lockstep_030_x64_experimental_test`, `jit_lockstep_030_x64_packed_ccr_test`, `jit_lockstep_68000_test`, `jit_lockstep_a64_coarse_test`, `jit_lockstep_blocks_test`, `jit_lockstep_board_centris650_test`, `jit_lockstep_board_duo230_test`, `jit_lockstep_board_iici_jitter_test`, `jit_lockstep_board_iici_test`, `jit_lockstep_board_iici_threaded_blocks_test`, `jit_lockstep_board_iifx_test`, `jit_lockstep_board_iivx_test`, `jit_lockstep_board_lc3_test`, `jit_lockstep_board_pb170_test`, `jit_lockstep_board_pb180_test`, `jit_lockstep_board_q630_direct040_test`, `jit_lockstep_board_q630_jitter_test`, `jit_lockstep_board_q630_test`, `jit_lockstep_board_q630_threaded_test`, `jit_lockstep_board_q700_test`, `jit_lockstep_board_se30_test`, `jit_lockstep_direct040_test`, `jit_lockstep_noaccess_test`, `jit_lockstep_test`, `jit_lockstep_x64_fine_test`, `jit_lockstep_x64_test`, `jit_mactv_boot_etalon`, `jit_pb140_boot_etalon`, `jit_pb180_boot_etalon`, `jit_pb180c_boot_etalon`, `jit_program_fuzz_000_test`, `jit_program_fuzz_000_trace_test`, `jit_program_fuzz_020_irq7_test`, `jit_program_fuzz_030_devport_test`, `jit_program_fuzz_030_ext2_test`, `jit_program_fuzz_030_ext_test`, `jit_program_fuzz_030_fpexc_test`, `jit_program_fuzz_030_mmupage_test`, `jit_program_fuzz_030_mmuprot_plain_test`, `jit_program_fuzz_030_mmuprot_test`, `jit_program_fuzz_030_mmutt_test`, `jit_program_fuzz_030_smc_test`, `jit_program_fuzz_030_sys_test`, `jit_program_fuzz_030_t0_test`, `jit_program_fuzz_030_test`, `jit_program_fuzz_030_trace_test`, `jit_program_fuzz_030_vmrte_test`, `jit_program_fuzz_040_dcache_cacr_test`, `jit_program_fuzz_040_dcache_replay_test`, `jit_program_fuzz_040_dcache_test`, `jit_program_fuzz_040_devport_test`, `jit_program_fuzz_040_direct040_test`, `jit_program_fuzz_040_ext2_test`, `jit_program_fuzz_040_ext_test`, `jit_program_fuzz_040_fpexc_test`, `jit_program_fuzz_040_mmu_dcache_test`, `jit_program_fuzz_040_mmupage_test`, `jit_program_fuzz_040_mmuprot_cas_test`, `jit_program_fuzz_040_mmuprot_test`, `jit_program_fuzz_040_mmutt_test`, `jit_program_fuzz_040_smc_test`, `jit_program_fuzz_040_sys_mmu_test`, `jit_program_fuzz_040_sys_test`, `jit_program_fuzz_040_t0_direct040_test`, `jit_program_fuzz_040_t0_test`, `jit_program_fuzz_040_test`, `jit_program_fuzz_040_trace_test`, `jit_program_fuzz_040_vmrte_test`, `jit_program_fuzz_lc040_test`, `jit_q605_boot_etalon`, `jit_q630_boot_etalon`, `jit_q700_boot_etalon`, `jit_restart_write_030_test`, `jit_se30_boot_etalon`, `jit_sst68030`, `jit_sst68030_fpu2`, `jit_sst68030_fpuh`, `jit_sst68030_fpuraw`, `jit_sst68030_rmw`, `jit_sst68030_solo`, `jit_sst68040`, `jit_sst68040_8k`, `jit_sst68040_fline`, `jit_sst68040_fpu`, `jit_sst68040_fpu2`, `jit_sst68040_fpuh`, `jit_store_guard_a64_test`, `mmu040_atc_test`, `moira_interp_callm_rtm_test`.
+686 gates registered; 27 union gates cannot register here: `cache040_test`, `callm_rtm_test`, `jit_asset_free_lockstep_test`, `jit_backend_parity_test`, `jit_copyback_bsr_040_test`, `jit_copyback_pair_040_control_test`, `jit_copyback_pair_040_test`, `jit_copyback_write_040_control_test`, `jit_copyback_write_040_test`, `jit_lockstep_030_a64_alignment_test`, `jit_lockstep_030_a64_experimental_test`, `jit_lockstep_030_x64_alignment_test`, `jit_lockstep_030_x64_experimental_test`, `jit_lockstep_030_x64_packed_ccr_test`, `jit_lockstep_a64_coarse_test`, `jit_lockstep_x64_fine_test`, `jit_lockstep_x64_test`, `jit_program_fuzz_040_dcache_cacr_test`, `jit_program_fuzz_040_dcache_replay_test`, `jit_program_fuzz_040_dcache_test`, `jit_program_fuzz_040_ext2_test`, `jit_program_fuzz_040_mmu_dcache_test`, `jit_program_fuzz_040_mmutt_test`, `jit_restart_write_030_test`, `jit_store_guard_a64_test`, `mmu040_atc_test`, `moira_interp_callm_rtm_test`.
 
 | dimension | value | gates |
 |---|---|---|
-| assets | none | 161 |
-| assets | optional | 27 |
-| assets | required | 407 |
-| host | any | 595 |
-| scope | component | 184 |
-| scope | profile | 407 |
+| assets | none | 201 |
+| assets | optional | 39 |
+| assets | required | 446 |
+| host | any | 686 |
+| scope | component | 187 |
+| scope | engine | 73 |
+| scope | profile | 422 |
 | scope | repository | 4 |
-| tier | daily | 161 |
-| tier | full | 418 |
+| tier | daily | 201 |
+| tier | full | 469 |
 | tier | platform | 16 |
-| slots_src | assumed | 500 |
-| slots_src | measured | 95 |
+| slots_src | assumed | 580 |
+| slots_src | measured | 106 |
 
-Scheduling cost if every gate ran at once: 921 slots of 256 MiB (`slots_src` says which rows are measured — an `assumed` gate is scheduled as one slot because nobody has measured it here).
+Scheduling cost if every gate ran at once: 1040 slots of 256 MiB (`slots_src` says which rows are measured — an `assumed` gate is scheduled as one slot because nobody has measured it here).
 
 ## PRODUCT_LLE on aarch64
 
@@ -278,3 +279,4 @@ overwrites it, including a one-gate `ctest -R`.
 | Dec 10 21:20 +04 | aarch64 | default | 203 | 200 | 0 | 3 | JIT stage S4b, direct040 is auto's 68040 choice: -L 'm040\|jit' in build-jit with no environment (auto resolves to direct040), 187/190 green; docs_test fails on this configuration's STATUS/CI-metrics lines as before; cpu_vectors040_jit_test and jit_backend_test failed on harness expectations written for threaded, fixed after the run (SST runner opens the fetch window on the translated side, the coverage section accepts a portable backend that claims forms) and green on re-run; against 20261210-094203-0e50626a 110 verdicts equal, none changed; -L 'm040\|jit' -j3 at 7e4166d2+f481cfe6132b, 4232 s wall, HOST BUSY (times provisional), -13 gate(s) of the roster never ran |
 | Dec 10 23:18 +04 | aarch64 | default | 205 | 204 | 0 | 1 | direct040 with MOVEM and the brief indexed modes, queue patch 24, --tcflip and the combined MMU gate; -L 'm040\|jit' in build-jit with no environment, 191/192 green (docs_test fails on this configuration's STATUS/CI lines, as before); against 20261210-212049 201 verdicts equal, 2 changed (cpu_vectors040_jit_test, jit_backend_test: failed -> green); -L 'm040\|jit' -j3 at 454ee133+457c28522785, 4137 s wall, HOST BUSY (times provisional), -13 gate(s) of the roster never ran |
 | Dec 11 00:33 +04 | aarch64 | default | 481 | 480 | 1 | 0 | POM68K_JIT=ON by default (owner's ruling 2026-12-10): the 68040 on direct040 (MOVEM, brief indexed modes), every other family on the interpreter; queue patch 24 on every machine; -L 'm040\|m030\|etalon\|jit' with no environment, 468/468 green; against 20261209-174128 (interpreter) 376 verdicts equal, none changed; against the S2b JIT leg 20261210-021301 406 equal, none changed; -L 'm040\|m030\|etalon\|jit' -j3 at 454ee133+22985d274afe, 12589 s wall, HOST BUSY (times provisional), -13 gate(s) of the roster never ran |
+| Dec 11 04:28 +04 | aarch64 | default | 206 | 206 | 0 | 0 | direct040 through Moira's read()/write() where its probe refuses, changes of flow off the window, simple forms (speed-neutral on the Quadra 605 bench); the CI fix of 4af808da (STATUS x86_64 section, JitRuntime.cpp out of portable-only JIT builds); -L 'm040\|jit' in build (default configuration), 193/193 green; -L 'm040\|jit' -j3 at 4af808da+ef668043f573, 4249 s wall, HOST BUSY (times provisional), -13 gate(s) of the roster never ran |

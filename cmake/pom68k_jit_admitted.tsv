@@ -114,4 +114,5 @@ jit_lockstep_board_q630_direct040_test	S4a	CHANGELOG.md#2026-12-10-jit-s4a
 jit_program_fuzz_040_direct040_test	S4a	CHANGELOG.md#2026-12-10-jit-s4a
 jit_program_fuzz_040_mmu_combined_test	S4b	CHANGELOG.md#2026-12-10-double-fault-tcflip
 jit_program_fuzz_040_tcflip_test	S4b	CHANGELOG.md#2026-12-10-double-fault-tcflip
+jit_program_fuzz_040_fine_test	S4b	CHANGELOG.md#2026-12-11-direct040-device-reads
 jit_program_fuzz_040_t0_direct040_test	S4a	CHANGELOG.md#2026-12-10-jit-s4a

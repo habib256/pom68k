@@ -29,6 +29,12 @@
 #include <utility>
 #include <vector>
 
+#if defined(_MSC_VER)
+#define POM_DIRECT_INLINE __forceinline
+#else
+#define POM_DIRECT_INLINE inline __attribute__((always_inline))
+#endif
+
 namespace jit {
 
 namespace {
@@ -41,7 +47,8 @@ enum class Op : uint8_t {
     LdMove, LdMovea, LdTst, LdCmp, LdAdd, LdSub, LdAnd, LdOr, StMove,
     Rts, BsrB, BsrW, LinkW, Unlk,
     // Absolute and PC-relative operands, memory to memory, read-modify-write
-    MoveMM, Rmw, ClrM, CmpaM, LeaG, Jsr, Pea, MovemLoad, MovemStore
+    MoveMM, Rmw, ClrM, CmpaM, LeaG, Jsr, Pea, MovemLoad, MovemStore, BtstImM,
+    BtstDnM, CmpiM, Jmp, Nop, MoveSrD, MoveImm
 };
 
 struct DirectInstr {
@@ -86,7 +93,7 @@ bool eaMem(uint8_t c) { return (c >= 2 && c <= 8); }
 bool eaCtl(uint8_t c) { return c == 2 || (c >= 5 && c <= 10); }
 // The 68020 column of the handlers' tables by source row: (An), (An)+,
 // abs.W, abs.L as (An); -(An) and (d16,An) one more; (d8,An,Xn) three more
-int eaSlow(uint8_t c) { return (c == 4 || c == 5) ? 1 : c == 6 ? 3 : 0; }
+int eaSlow(uint8_t c) { return (c == 4 || c == 5 || c == 9) ? 1 : (c == 6 || c == 10) ? 3 : 0; }
 
 // Stage S4b: an instruction with one data operand in memory, or two (MOVE)
 DirectInstr decodeMemory(uint16_t op) {
@@ -97,8 +104,14 @@ DirectInstr decodeMemory(uint16_t op) {
     const int slow = eaSlow(sc);
     if (const int sz = (op & 0xC000) == 0 ? moveSize(op) : 0) {
         const uint8_t dc = eaCode(dmode, dreg);
-        // MOVE/MOVEA <mem>,Rx — execMove0, execMovea: 6, +1
-        if (eaMem(sc) && (dmode == 0 || (dmode == 1 && sz != 1))) {
+        // MOVE/MOVEA #imm,Rx — execMove0, execMovea, readI: 4, .l 6
+        if (smode == 7 && sreg == 4 && (dmode == 0 || (dmode == 1 && sz != 1))) {
+            d.op = Op::MoveImm; d.size = uint8_t(sz); d.rx = uint8_t(dreg); d.sub = uint8_t(dmode);
+            d.cycles = uint8_t(sz == 4 ? 6 : 4); d.words = uint8_t(sz == 4 ? 3 : 2);
+            return d;
+        }
+        // MOVE/MOVEA <mem>,Rx — execMove0, execMovea: 6, +1 (and (d16,PC), read in program space)
+        if ((eaMem(sc) || sc == 9) && (dmode == 0 || (dmode == 1 && sz != 1))) {
             d.op = dmode == 0 ? Op::LdMove : Op::LdMovea;
             d.size = uint8_t(sz); d.mode = sc; d.an = uint8_t(sreg); d.rx = uint8_t(dreg);
             d.cycles = uint8_t(6 + slow); d.words = uint8_t(1 + eaExt(sc));
@@ -139,6 +152,13 @@ DirectInstr decodeMemory(uint16_t op) {
         d.cycles = uint8_t((sc == 5 || sc == 9) ? 10 : (sc == 6 || sc == 10) ? 12 : 9);
         return d;
     }
+    // JMP abs.L — execJmp: 4. The other forms stay with Moira: no gate
+    // executes them (the fuzzer's programs jump only through abs.L).
+    if (op == 0x4EF9) {
+        d.op = Op::Jmp; d.mode = sc; d.an = uint8_t(sreg); d.words = uint8_t(1 + eaExt(sc));
+        d.cycles = 4;
+        return d;
+    }
     // LEA (d8,An,Xn), abs.W, abs.L, (d16,PC), (d8,PC,Xn) — execLea: 9, 6, 6, 7, 9
     // ((An) and (d16,An) are LeaAi, LeaDi)
     if ((op & 0xF1C0) == 0x41C0 && sc >= 6 && sc <= 10) {
@@ -161,6 +181,26 @@ DirectInstr decodeMemory(uint16_t op) {
         return d;
     }
     if (!eaMem(sc)) return d;
+    // BTST Dn,<mem> — execBitDxEa (BTST, byte): the bit number from Dn, readOp;
+    // the same costs as the static form
+    if ((op & 0xF1C0) == 0x0100) {
+        d.op = Op::BtstDnM; d.size = 1; d.mode = sc; d.an = uint8_t(sreg); d.rx = uint8_t(dreg);
+        d.words = uint8_t(1 + eaExt(sc)); d.cycles = uint8_t(8 + slow);
+        return d;
+    }
+    // CMPI #,<mem> — execCmpiEa: readI, readOp, cmp, prefetch<POLL>: 6, +1, +3
+    if ((op & 0xFF00) == 0x0C00 && stdSize(op)) {
+        d.op = Op::CmpiM; d.size = uint8_t(stdSize(op)); d.mode = sc; d.an = uint8_t(sreg);
+        d.words = uint8_t(1 + (d.size == 4 ? 2 : 1) + eaExt(sc)); d.cycles = uint8_t(6 + slow);
+        return d;
+    }
+    // BTST #n,<mem> — execBitImEa (BTST, byte): readI (the bit number), then
+    // readOp; (An) 8, (An)+ 8, -(An) 9, (d16,An) 9, (d8,An,Xn) 11, abs 8
+    if ((op & 0xFFC0) == 0x0800) {
+        d.op = Op::BtstImM; d.size = 1; d.mode = sc; d.an = uint8_t(sreg);
+        d.words = uint8_t(2 + eaExt(sc)); d.cycles = uint8_t(8 + slow);
+        return d;
+    }
     d.mode = sc; d.an = uint8_t(sreg); d.words = uint8_t(1 + eaExt(sc));
     // CLR <mem> — execClr (68020 path): 8, +1
     if ((op & 0xFF00) == 0x4200 && stdSize(op)) {
@@ -209,6 +249,11 @@ DirectInstr decode(uint16_t op) {
     DirectInstr d;
     // RTS — execRts, CYCLES_IP .l 20: 10
     if (op == 0x4E75) { d.op = Op::Rts; d.cycles = 10; return d; }
+    // NOP — execNop: prefetch<POLL>, CYCLES_IP .l 20: 2
+    if (op == 0x4E71) { d.op = Op::Nop; d.cycles = 2; return d; }
+    // MOVE SR,Dn — execMoveSrRg: supervisor only (else Moira's privilege
+    // exception), prefetch<POLL>, Dn.w = SR; CYCLES_DN .w 20: 8
+    if ((op & 0xFFF8) == 0x40C0) { d.op = Op::MoveSrD; d.ry = uint8_t(op & 7); d.cycles = 8; return d; }
     // BSR with an 8- or 16-bit displacement — execBsr, 7
     if ((op & 0xFF00) == 0x6100 && (op & 0xFF) != 0xFF) {
         d.op = (op & 0xFF) ? Op::BsrB : Op::BsrW; d.words = (op & 0xFF) ? 1 : 2; d.cycles = 7; return d;
@@ -568,38 +613,75 @@ private:
     // the IPL sampled.
     static bool runLoad(CpuSeam& cpu, const DirectInstr& d) {
         moira::Registers& r = cpu.pomReg();
-        if (!wordsCovered(cpu, d) || !briefOk(cpu, d.mode, 0)) return false;
-        const uint32_t ea = planEa(cpu, d.mode, d.an, d.size, 0, r.a[d.an]);
-        const uint8_t* p = cpu.pomDirectProbe(ea, d.size, false);
-        if (!p) return false;
+        // Extension words before the address's: BTST #n's bit number, CMPI's immediate
+        const unsigned k = d.op == Op::BtstImM ? 1 : d.op == Op::CmpiM ? (d.size == 4 ? 2 : 1) : 0;
+        if (!wordsCovered(cpu, d) || !briefOk(cpu, d.mode, k)) return false;
+        const uint32_t ea = planEa(cpu, d.mode, d.an, d.size, k, r.a[d.an]);
+        // (d16,PC) is read in program space: Moira's read<PROG>, never the probe
+        const bool prog = d.mode == 9;
+        const uint8_t* p = prog ? nullptr : cpu.pomDirectProbe(ea, d.size, false);
+        // A device page behind a translation the probe proved: the bus cycles alone
+        const bool device = !p && !prog && d.size <= 2 && cpu.pomDirectLastDevice;
+        const uint32_t devPhys = cpu.pomDirectLastPhys;
+        // An access the probe refuses (a device register, a transparent
+        // translation, an ATC miss) is Moira's read(), faults included.
+        if (!p && !cpu.pomDirectSlowOk()) return false;
         const uint32_t step = stepOf(d.an, d.size);
-        cpu.pomDirectBegin();
-        applyEa(cpu, d.mode);
-        if (d.mode == 4) r.a[d.an] -= step;
-        cpu.pomDirectDataCycle();
-        const uint32_t v = load(p, d.size);
-        if (d.mode == 3) r.a[d.an] += step;
-        switch (d.op) {
-            case Op::LdMove: moveFlags(r, d.size, v); writeD(r, d.rx, d.size, v); break;
-            case Op::LdMovea: r.a[d.rx] = d.size == 2 ? sext16(uint16_t(v)) : v; break;
-            case Op::LdTst: moveFlags(r, d.size, v); break;
-            case Op::LdCmp: cmpFlags(r, d.size, v, r.d[d.rx]); break;
-            case Op::LdAdd: writeD(r, d.rx, d.size, addsub(r, false, d.size, v, r.d[d.rx])); break;
-            case Op::LdSub: writeD(r, d.rx, d.size, addsub(r, true, d.size, v, r.d[d.rx])); break;
-            case Op::LdAnd: { const uint32_t x = v & r.d[d.rx]; moveFlags(r, d.size, x); writeD(r, d.rx, d.size, x); break; }
-            case Op::LdOr: { const uint32_t x = v | r.d[d.rx]; moveFlags(r, d.size, x); writeD(r, d.rx, d.size, x); break; }
-            case Op::CmpaM: {
-                // execCmpa: cmp<Long> of the sign-extended operand, POLL_IPL, prefetch
-                cmpFlags(r, 4, d.size == 2 ? sext16(uint16_t(v)) : v, r.a[d.rx]);
-                cpu.pomDirectPollIpl();
-                cpu.pomDirectPrefetch();
-                cpu.pomDirectEnd(d.cycles);
-                return true;
+        auto body = [&] {
+            cpu.pomDirectBegin();
+            unsigned bitNo = d.op == Op::BtstDnM ? (r.d[d.rx] & 7) : 0;
+            uint32_t imm = 0;
+            if (d.op == Op::BtstImM) {
+                // readI<Byte>: the low byte of irc, readExtLast, readBuffer = irc
+                bitNo = cpu.getIRC() & 7;
+                cpu.pomDirectReadExt();
+                cpu.pomDirectSetReadBuffer();
+            } else if (d.op == Op::CmpiM) {
+                // readI<S>: irc (two words for .l), the queue refilled after each, readBuffer = irc
+                imm = cpu.getIRC();
+                if (d.size == 4) { cpu.pomDirectReadExt(); imm = imm << 16 | cpu.getIRC(); }
+                cpu.pomDirectReadExt();
+                cpu.pomDirectSetReadBuffer();
+                imm &= mask(d.size);
             }
-            default: break;
-        }
-        cpu.pomDirectPrefetchPoll();
-        cpu.pomDirectEnd(d.cycles);
+            applyEa(cpu, d.mode);
+            if (d.mode == 4) r.a[d.an] -= step;
+            uint32_t v;
+            if (p) { cpu.pomDirectDataCycle(); v = load(p, d.size); }
+            else if (device) { cpu.pomDirectDataCycle(); v = cpu.pomDirectDeviceRead(ea, devPhys, d.size); }
+            else v = prog ? cpu.pomDirectReadProg(ea, d.size) : cpu.pomDirectRead(ea, d.size);
+            if (d.mode == 3) r.a[d.an] += step;
+            switch (d.op) {
+                case Op::LdMove: moveFlags(r, d.size, v); writeD(r, d.rx, d.size, v); break;
+                case Op::LdMovea: r.a[d.rx] = d.size == 2 ? sext16(uint16_t(v)) : v; break;
+                case Op::LdTst: moveFlags(r, d.size, v); break;
+                case Op::LdCmp: cmpFlags(r, d.size, v, r.d[d.rx]); break;
+                case Op::LdAdd: writeD(r, d.rx, d.size, addsub(r, false, d.size, v, r.d[d.rx])); break;
+                case Op::LdSub: writeD(r, d.rx, d.size, addsub(r, true, d.size, v, r.d[d.rx])); break;
+                case Op::LdAnd: { const uint32_t x = v & r.d[d.rx]; moveFlags(r, d.size, x); writeD(r, d.rx, d.size, x); break; }
+                case Op::LdOr: { const uint32_t x = v | r.d[d.rx]; moveFlags(r, d.size, x); writeD(r, d.rx, d.size, x); break; }
+                case Op::CmpaM: {
+                    // execCmpa: cmp<Long> of the sign-extended operand, POLL_IPL, prefetch
+                    cmpFlags(r, 4, d.size == 2 ? sext16(uint16_t(v)) : v, r.a[d.rx]);
+                    cpu.pomDirectPollIpl();
+                    cpu.pomDirectPrefetch();
+                    cpu.pomDirectEnd(d.cycles);
+                    return;
+                }
+                case Op::CmpiM: cmpFlags(r, d.size, imm, v); break;
+                case Op::BtstImM:
+                case Op::BtstDnM:
+                    // bit<BTST>: Z only, after the prefetch (fetchIrc<POLL>, no fault on the window)
+                    cpu.pomDirectPrefetchPoll();
+                    r.sr.z = !((v >> bitNo) & 1);
+                    cpu.pomDirectEnd(d.cycles);
+                    return;
+                default: break;
+            }
+            cpu.pomDirectPrefetchPoll();
+            cpu.pomDirectEnd(d.cycles);
+        };
+        if (p) body(); else cpu.pomDirectGuarded(body);
         return true;
     }
 
@@ -614,9 +696,12 @@ private:
         const uint32_t ea = planEa(cpu, d.mode, d.an, d.size, 0, r.a[d.an]);
         uint32_t phys;   // of the store, for the guard
         uint8_t* p = cpu.pomDirectProbe(ea, d.size, true, phys);
-        if (!p) return false;
+        // A store the probe refuses is Moira's write(), faults included
+        if (!p && !cpu.pomDirectSlowOk()) return false;
         const uint32_t step = stepOf(d.an, d.size);
         const uint32_t v = r.r[d.ry] & mask(d.size);
+        auto put = [&](uint32_t x) { if (p) storeN(cpu, p, phys, d.size, x); else cpu.pomDirectWrite(ea, d.size, x); };
+        auto body = [&] {
         cpu.pomDirectBegin();
         switch (d.mode) {
             case 2:
@@ -624,7 +709,7 @@ private:
                 cpu.pomDirectPollIpl();
                 cpu.pomDirectSetWriteBuffer(wbOf(d.size, v));
                 if (d.mode == 3) r.a[d.an] += step;
-                storeN(cpu, p, phys, d.size, v);
+                put(v);
                 moveFlags(r, d.size, v);
                 cpu.pomDirectPrefetch();
                 break;
@@ -633,14 +718,14 @@ private:
                 cpu.pomDirectPrefetchPoll();
                 cpu.pomDirectSetWriteBuffer(uint16_t(v));
                 r.a[d.an] -= step;
-                storeN(cpu, p, phys, d.size, v);
+                put(v);
                 break;
             case 5:
             case 6:   // execMoveDisp, (d16,An) or (d8,An,Xn)
                 cpu.pomDirectSetWriteBuffer(wbOf(d.size, v));
                 applyEa(cpu, d.mode);
                 if (d.size == 4) cpu.pomDirectPollIpl();
-                storeN(cpu, p, phys, d.size, v);
+                put(v);
                 moveFlags(r, d.size, v);
                 if (d.size == 4) cpu.pomDirectPrefetch(); else cpu.pomDirectPrefetchPoll();
                 break;
@@ -649,12 +734,14 @@ private:
                 // the write), the flags, prefetch<POLL>
                 cpu.pomDirectSetWriteBuffer(wbOf(d.size, v));
                 applyEa(cpu, d.mode);
-                storeN(cpu, p, phys, d.size, v);
+                put(v);
                 moveFlags(r, d.size, v);
                 cpu.pomDirectPrefetchPoll();
                 break;
         }
         cpu.pomDirectEnd(d.cycles);
+        };
+        if (p) body(); else cpu.pomDirectGuarded(body);
         return true;
     }
 
@@ -677,20 +764,24 @@ private:
         if (d.dr == d.an && d.mode == 4) an -= sstep;
         const uint32_t dea = planEa(cpu, d.dm, d.dr, d.size, dk, an);
         const uint8_t* ps = cpu.pomDirectProbe(sea, d.size, false);
-        if (!ps) return false;
         uint32_t phys;
         uint8_t* pd = cpu.pomDirectProbe(dea, d.size, true, phys);
-        if (!pd) return false;
+        // An access the probe refuses is Moira's read() or write()
+        const bool slow = !ps || !pd;
+        if (slow && !cpu.pomDirectSlowOk()) return false;
+        auto put = [&](uint32_t x) { if (pd) storeN(cpu, pd, phys, d.size, x); else cpu.pomDirectWrite(dea, d.size, x); };
+        auto body = [&] {
         cpu.pomDirectBegin();
         applyEa(cpu, d.mode);
         if (d.mode == 4) r.a[d.an] -= sstep;
-        cpu.pomDirectDataCycle();
-        const uint32_t v = load(ps, d.size);
+        uint32_t v;
+        if (ps) { cpu.pomDirectDataCycle(); v = load(ps, d.size); }
+        else v = cpu.pomDirectRead(sea, d.size);
         if (d.mode == 3) r.a[d.an] += sstep;
         switch (d.dm) {
             case 2:   // execMove2: flags, writeOp, flags, prefetch<POLL>
                 cpu.pomDirectSetWriteBuffer(wbOf(d.size, v));
-                storeN(cpu, pd, phys, d.size, v);
+                put(v);
                 moveFlags(r, d.size, v);
                 cpu.pomDirectPrefetchPoll();
                 break;
@@ -698,7 +789,7 @@ private:
                 cpu.pomDirectSetWriteBuffer(wbOf(d.size, v));
                 r.a[d.dr] += dstep;
                 cpu.pomDirectPollIpl();
-                storeN(cpu, pd, phys, d.size, v);
+                put(v);
                 cpu.pomDirectPrefetch();
                 moveFlags(r, d.size, v);
                 break;
@@ -707,11 +798,11 @@ private:
                 cpu.pomDirectPrefetchPoll();
                 cpu.pomDirectSetWriteBuffer(uint16_t(v));
                 r.a[d.dr] -= dstep;
-                storeN(cpu, pd, phys, d.size, v);
+                put(v);
                 break;
             case 8:   // execMove8 (memory source): readExt, the write, flags, readExt, prefetch<POLL>
                 cpu.pomDirectReadExt();
-                storeN(cpu, pd, phys, d.size, v);
+                put(v);
                 moveFlags(r, d.size, v);
                 cpu.pomDirectReadExt();
                 cpu.pomDirectPrefetchPoll();
@@ -719,12 +810,14 @@ private:
             default:  // 5, 6, 7 — execMoveDisp, execMove7: writeOp, flags, prefetch<POLL>
                 cpu.pomDirectSetWriteBuffer(wbOf(d.size, v));
                 applyEa(cpu, d.dm);
-                storeN(cpu, pd, phys, d.size, v);
+                put(v);
                 moveFlags(r, d.size, v);
                 cpu.pomDirectPrefetchPoll();
                 break;
         }
         cpu.pomDirectEnd(d.cycles);
+        };
+        if (!slow) body(); else cpu.pomDirectGuarded(body);
         return true;
     }
 
@@ -779,10 +872,25 @@ private:
         cpu.pomDirectNote(phys, 2);
         cpu.pomDirectNote(phys + 2, 2);
     }
-    // fullPrefetch<C68020, poll ? POLL : 0>() at `newpc` (fetchFirstAt, then prefetch)
-    static void fullPrefetchAt(CpuSeam& cpu, uint32_t newpc, bool poll) {
-        cpu.pomDirectFetchFirstAt(newpc);
-        if (poll) cpu.pomDirectPrefetchPoll(); else cpu.pomDirectPrefetch();
+    // fullPrefetch<C68020, poll ? POLL : 0>() at `newpc` (fetchFirstAt, then
+    // prefetch): through the window when it covers both words, else Dirk's
+    // own path, which reopens the window and may fault (the caller runs
+    // guarded, near() false).
+    static bool near(CpuSeam& cpu, uint32_t newpc) {
+        return cpu.pomDirectCovers(newpc) && cpu.pomDirectCovers(newpc + 2);
+    }
+    static POM_DIRECT_INLINE void fullPrefetchAt(CpuSeam& cpu, uint32_t newpc, bool poll, bool isNear) {
+        if (isNear) {
+            cpu.pomDirectFetchFirstAt(newpc);
+            if (poll) cpu.pomDirectPrefetchPoll(); else cpu.pomDirectPrefetch();
+        } else {
+            cpu.pomDirectFullPrefetchAt(newpc, poll);
+        }
+    }
+    // `body(isNear)`: inside the window, run as is; off it, under the
+    // exception contract (Dirk's fetch may fault).
+    template <class Body> static POM_DIRECT_INLINE void run(CpuSeam& cpu, uint32_t newpc, Body&& body) {
+        if (near(cpu, newpc)) body(true); else cpu.pomDirectGuarded([&] { body(false); });
     }
 
     // RTS, BSR, LINK.W, UNLK: one long word on the stack, in their order.
@@ -794,13 +902,16 @@ private:
                 const uint8_t* p = cpu.pomDirectProbe(r.sp, 4, false);
                 if (!p) return false;
                 const uint32_t newpc = load(p, 4);
-                if (!cpu.pomDirectCovers(newpc) || !cpu.pomDirectCovers(newpc + 2)) return false;
-                cpu.pomDirectBegin();
-                cpu.pomDirectDataCycle();
-                r.sp += 4;
-                fullPrefetchAt(cpu, newpc, true);
-                cpu.pomDirectChangeOfFlow();
-                break;
+                if (newpc & 1) return false;
+                run(cpu, newpc, [&](bool isNear) {
+                    cpu.pomDirectBegin();
+                    cpu.pomDirectDataCycle();
+                    r.sp += 4;
+                    fullPrefetchAt(cpu, newpc, true, isNear);
+                    cpu.pomDirectChangeOfFlow();
+                    cpu.pomDirectEnd(d.cycles);
+                });
+                return true;
             }
             case Op::BsrB:
             case Op::BsrW: {
@@ -810,17 +921,23 @@ private:
                                                        : uint32_t(int32_t(int16_t(cpu.getIRC())));
                 const uint32_t newpc = oldpc + disp;
                 const uint32_t retpc = r.pc + (d.op == Op::BsrW ? 2 : 0);
-                if (!cpu.pomDirectCovers(newpc) || !cpu.pomDirectCovers(newpc + 2)) return false;
+                if (newpc & 1) return false;
+                if (d.op == Op::BsrW && !cpu.pomDirectCovers(oldpc + 2)) return false;
                 uint32_t phys;
                 uint8_t* p = cpu.pomDirectProbe(r.sp - 4, 4, true, phys);
                 if (!p) return false;
-                cpu.pomDirectBegin();
-                r.sp -= 4;
-                storeLong(cpu, p, phys, retpc);
-                cpu.pomDirectPollIpl();
-                fullPrefetchAt(cpu, newpc, false);
-                cpu.pomDirectChangeOfFlow();
-                break;
+                run(cpu, newpc, [&](bool isNear) {
+                    cpu.pomDirectBegin();
+                    // execBsr: push<Long> (no POLL), then fullPrefetch<POLL>: the IPL
+                    // is sampled by the prefetch, after the first fetch at the
+                    // target (which, off the window, may run the board's catch-up)
+                    r.sp -= 4;
+                    storeLong(cpu, p, phys, retpc);
+                    fullPrefetchAt(cpu, newpc, true, isNear);
+                    cpu.pomDirectChangeOfFlow();
+                    cpu.pomDirectEnd(d.cycles);
+                });
+                return true;
             }
             case Op::LinkW: {
                 // readI<Word>, POLL_IPL, push(An, or A7 - 4 on the 68040), An = sp, sp += d, prefetch
@@ -945,22 +1062,37 @@ private:
             cpu.pomDirectEnd(d.cycles);
             return true;
         }
+        if (d.op == Op::Jmp) {
+            // computeEA<SKIP_LAST_RD>, an odd target is Moira's (address error),
+            // fullPrefetchAt<POLL>, changeOfFlow
+            if (ea & 1) return false;
+            run(cpu, ea, [&](bool isNear) {
+                cpu.pomDirectBegin();
+                applyEa(cpu, d.mode, true);
+                fullPrefetchAt(cpu, ea, true, isNear);
+                cpu.pomDirectChangeOfFlow();
+                cpu.pomDirectEnd(d.cycles);
+            });
+            return true;
+        }
         uint32_t phys;
         uint8_t* p = cpu.pomDirectProbe(r.sp - 4, 4, true, phys);
         if (!p) return false;
         if (d.op == Op::Jsr) {
             // computeEA<SKIP_LAST_RD>, an odd target is Moira's (address
             // error), push<Long, POLL>(pc), fullPrefetch at the target, changeOfFlow
-            if ((ea & 1) || !cpu.pomDirectCovers(ea) || !cpu.pomDirectCovers(ea + 2)) return false;
-            cpu.pomDirectBegin();
-            applyEa(cpu, d.mode, true);
-            const uint32_t ret = r.pc;
-            r.sp -= 4;
-            storeLong(cpu, p, phys, ret);
-            cpu.pomDirectPollIpl();
-            fullPrefetchAt(cpu, ea, false);
-            cpu.pomDirectChangeOfFlow();
-            cpu.pomDirectEnd(d.cycles);
+            if (ea & 1) return false;
+            run(cpu, ea, [&](bool isNear) {
+                cpu.pomDirectBegin();
+                applyEa(cpu, d.mode, true);
+                const uint32_t ret = r.pc;
+                r.sp -= 4;
+                storeLong(cpu, p, phys, ret);
+                cpu.pomDirectPollIpl();
+                fullPrefetchAt(cpu, ea, false, isNear);
+                cpu.pomDirectChangeOfFlow();
+                cpu.pomDirectEnd(d.cycles);
+            });
             return true;
         }
         // PEA: absolute modes POLL_IPL, push, prefetch; the others fetchIrc<POLL>, push
@@ -992,13 +1124,15 @@ private:
                     const uint32_t disp = d.op == Op::BccB ? uint32_t(int32_t(int8_t(cpu.getIRD() & 0xFF)))
                                                            : uint32_t(int32_t(int16_t(cpu.getIRC())));
                     const uint32_t newpc = oldpc + disp;
-                    if (!cpu.pomDirectCovers(newpc) || !cpu.pomDirectCovers(newpc + 2)) return false;
-                    cpu.pomDirectBegin();
-                    cpu.pomDirectFetchFirstAt(newpc);
-                    cpu.pomDirectPrefetchPoll();
-                    cpu.pomDirectChangeOfFlow();
-                    // BRA is execBra, CYCLES_IP 20: 10; a taken Bcc is execBcc, 6
-                    cpu.pomDirectEnd(d.imm == 0 ? 10 : 6);
+                    if (newpc & 1) return false;
+                    if (d.op == Op::BccW && !cpu.pomDirectCovers(oldpc + 2)) return false;
+                    run(cpu, newpc, [&](bool isNear) {
+                        cpu.pomDirectBegin();
+                        fullPrefetchAt(cpu, newpc, true, isNear);
+                        cpu.pomDirectChangeOfFlow();
+                        // BRA is execBra, CYCLES_IP 20: 10; a taken Bcc is execBcc, 6
+                        cpu.pomDirectEnd(d.imm == 0 ? 10 : 6);
+                    });
                     return true;
                 }
                 if (d.op == Op::BccB) {
@@ -1033,13 +1167,13 @@ private:
                 return runLoad(cpu, d);
             case Op::StMove:
                 return runStore(cpu, d);
-            case Op::CmpaM:
+            case Op::CmpaM: case Op::BtstImM: case Op::BtstDnM: case Op::CmpiM:
                 return runLoad(cpu, d);
             case Op::MoveMM:
                 return runMoveMM(cpu, d);
             case Op::Rmw: case Op::ClrM:
                 return runRmw(cpu, d);
-            case Op::LeaG: case Op::Jsr: case Op::Pea:
+            case Op::LeaG: case Op::Jsr: case Op::Pea: case Op::Jmp:
                 return runControl(cpu, d);
             case Op::MovemLoad: case Op::MovemStore:
                 return runMovem(cpu, d);
@@ -1048,6 +1182,8 @@ private:
             default:
                 break;
         }
+        // MOVE SR,Dn in user mode is Moira's privilege exception
+        if (d.op == Op::MoveSrD && !r.sr.s) return false;
         // Every word the instruction reads: its extension words, then the prefetch
         for (unsigned k = 1; k <= d.words; k++)
             if (!cpu.pomDirectCovers(r.pc + 2 * k)) return false;
@@ -1182,6 +1318,19 @@ private:
                 const uint32_t v = ~r.d[d.ry];
                 moveFlags(r, d.size, v);
                 writeD(r, d.ry, d.size, v);
+                break;
+            }
+            case Op::MoveSrD: writeD(r, d.ry, 2, cpu.getSR()); break;
+            case Op::MoveImm: {
+                // readI<S>: irc (two words for .l), readBuffer = irc; MOVE sets
+                // N and Z, MOVEA sign-extends a word and leaves the flags
+                uint32_t v = cpu.getIRC();
+                if (d.size == 4) { cpu.pomDirectReadExt(); v = v << 16 | cpu.getIRC(); }
+                cpu.pomDirectReadExt();
+                cpu.pomDirectSetReadBuffer();
+                v &= mask(d.size);
+                if (d.sub == 1) r.a[d.rx] = d.size == 2 ? sext16(uint16_t(v)) : v;
+                else { moveFlags(r, d.size, v); writeD(r, d.rx, d.size, v); }
                 break;
             }
             default: break;

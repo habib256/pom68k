@@ -20,12 +20,15 @@ if(POM68K_JIT AND POM68K_JIT_NATIVE_BACKEND)
             "(TODO.md, Phase 2, stage S4); use auto or threaded")
     endif()
     list(REMOVE_ITEM POM68K_JIT_SOURCES
-         src/jit/backends/JitBackendX64.cpp src/jit/backends/JitBackendA64.cpp
-         src/jit/JitRuntime.cpp)
+         src/jit/backends/JitBackendX64.cpp src/jit/backends/JitBackendA64.cpp)
     set(POM68K_JIT_DEFS "")
     set(POM68K_JIT_NATIVE_BACKEND "")
     set(POM68K_JIT_HOST "${CMAKE_SYSTEM_PROCESSOR} (portable only until stage S4)")
 endif()
+# The fork's runtime doors (JitRuntime.cpp) serve the native generators and
+# are written against the fork's core: out of every JIT build, native or
+# portable-only (Windows, wasm, POM68K_JIT_BACKENDS=threaded), until S5.
+list(REMOVE_ITEM POM68K_JIT_SOURCES src/jit/JitRuntime.cpp)
 if(NOT POM68K_JIT)
     set(POM68K_JIT_SOURCES src/jit/JitEngineStub.cpp)
     set(POM68K_JIT_DEFS POM68K_NO_JIT)

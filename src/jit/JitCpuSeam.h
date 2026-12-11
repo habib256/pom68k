@@ -214,6 +214,22 @@ public:
         bool super = false;
     };
     PomDirectMemo pomDirectMemo[2][16];
+    // The last access a transparent translation took away from the probe,
+    // per direction: a TT match depends on A31-A24, the TT registers, TC's
+    // enable and the supervisor bit only (MC68040UM 3.1.3), so the refusal
+    // holds while they do. Device registers live under a TT on the Quadras.
+    struct PomDirectTtMemo { u32 hi = 1, dtt0 = 0, dtt1 = 0, tc = 0; bool super = false, valid = false; };
+    PomDirectTtMemo pomDirectTtMemo[2];
+    // The last physical page the board's dataSpan() refused, per direction
+    // (a device page): its answer holds while the map generation does
+    // (pomJitMmuGen moves with every map move and host-byte change).
+    struct PomDirectIoMemo { u32 page = 1, gen = 0; bool valid = false; };
+    PomDirectIoMemo pomDirectIoMemo[2];
+    // Set by pomDirectProbe(): the last refusal was the board's dataSpan()
+    // alone, after a translation the probe proved (an ATC hit or no MMU);
+    // pomDirectLastPhys is its physical address.
+    bool pomDirectLastDevice = false;
+    u32 pomDirectLastPhys = 0;
 
     uint8_t* pomDirectProbe(u32 logical, u32 size, bool write) {
         u32 phys;
@@ -221,6 +237,7 @@ public:
     }
     // ...and the physical address of `logical`, for the write guard
     uint8_t* pomDirectProbe(u32 logical, u32 size, bool write, u32& phys) {
+        pomDirectLastDevice = false;
         if (size > 1 && (logical & 1)) return nullptr;
         if (fcSource != 0 || dataCycle.completed) return nullptr;
         phys = logical;
@@ -230,6 +247,9 @@ public:
             if ((logical & pm) + size > pm + 1) return nullptr;
             const u32 page = logical & ~pm;
             const bool s = reg.sr.s;
+            const PomDirectTtMemo& tt = pomDirectTtMemo[write];
+            if (tt.valid && tt.hi == (logical >> 24) && tt.super == s && tt.tc == m.tc &&
+                tt.dtt0 == m.dtt0 && tt.dtt1 == m.dtt1) return nullptr;
             PomDirectMemo& memo = pomDirectMemo[write][(logical >> 12) & 15];
             const moira::Atc040Entry* e = memo.e;
             if (!(e && memo.page == page && memo.super == s && memo.tc == m.tc &&
@@ -237,7 +257,10 @@ public:
                   e->logical == page && e->super == s && e->physical == memo.phys &&
                   e->status == memo.status)) {
                 const u8 fc = s ? moira::FC::SUPERVISOR_DATA : moira::FC::USER_DATA;
-                if (m.testTT(logical, fc, write)) return nullptr;
+                if (m.testTT(logical, fc, write)) {
+                    pomDirectTtMemo[write] = {logical >> 24, m.dtt0, m.dtt1, m.tc, s, true};
+                    return nullptr;
+                }
                 e = m.atcFind(logical, fc);
                 if (!e) return nullptr;
                 const u32 st = e->status;
@@ -249,9 +272,19 @@ public:
             }
             phys = memo.phys | (logical & pm);
         }
+        PomDirectIoMemo& io = pomDirectIoMemo[write];
+        if (io.valid && io.page == (phys >> 12) && io.gen == pomJitMmuGen) {
+            pomDirectLastDevice = true; pomDirectLastPhys = phys;
+            return nullptr;
+        }
         u32 len = 0;
         uint8_t* p = pomDataSpanFn ? pomDataSpanFn(pomDataSpanSelf, phys, len, write) : nullptr;
-        return (p && len >= size) ? p : nullptr;
+        if (!p) {
+            io = {phys >> 12, pomJitMmuGen, true};
+            pomDirectLastDevice = true; pomDirectLastPhys = phys;
+            return nullptr;
+        }
+        return len >= size ? p : nullptr;
     }
     // What read()/write() do before the bus cycles on that path: the
     // function code pins, and the data ATC's replacement counter step of
@@ -263,6 +296,35 @@ public:
     }
     void pomDirectPollIpl() { reg.ipl = ipl; }
     void pomDirectNote(u32 phys, u32 n);   // JitGuard.h: CodeGuard::note
+    // Dirk's own data read, read<C68020, DATA, S>(), for an access
+    // pomDirectProbe() refused (a device register, a transparent
+    // translation, an ATC miss): every effect it has, its faults included.
+    // Defined in MoiraDirectAccess040.cpp, which instantiates his templates.
+    u32 pomDirectRead(u32 logical, int size);
+    u32 pomDirectReadProg(u32 logical, int size);   // read<C68020, PROG, S>()
+    // A device page the probe translated (pomDirectLastDevice): the bus
+    // cycles of readBus<C68020, S>() after its translation (MoiraDirectAccess040.cpp)
+    u32 pomDirectDeviceRead(u32 logical, u32 phys, int size);
+    void pomDirectWrite(u32 logical, int size, u32 value);   // write<C68020, DATA, S>()
+    // A change of flow whose target the window does not cover: Dirk's
+    // fullPrefetchAt<C68020, poll ? POLL : 0>(), faults included.
+    void pomDirectFullPrefetchAt(u32 newpc, bool poll);
+    // An access through pomDirectRead() needs what read() needs at an
+    // instruction boundary: no MOVES function code, no completed data cycle.
+    bool pomDirectSlowOk() const { return fcSource == 0 && !dataCycle.completed; }
+    // A direct instruction that may fault, with execute()'s contract: the
+    // register snapshot when flags are set, processException(), advancePC0()
+    // (pomDirectExecute without the handler).
+    template <class Body> void pomDirectGuarded(Body&& body) {
+        if (flags) {
+            const moira::Registers snapshot = reg;
+            try { body(); }
+            catch (const std::exception& exc) { processException(exc, &snapshot); advancePC0(); }
+        } else {
+            try { body(); }
+            catch (const std::exception& exc) { processException(exc); advancePC0(); }
+        }
+    }
     // prefetch<C68020>() without POLL
     void pomDirectPrefetch() {
         reg.pc += 2;

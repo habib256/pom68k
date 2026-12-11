@@ -126,8 +126,22 @@ son palier complet et se compare au précédent par `run_tier.py diff`
    de bus sur une pile d'erreur d'adresse). Reste :
    JIT actif par défaut là où il gagne et est stable (décision du
    propriétaire du 2026-12-10 : la règle Q1 tombe dès qu'un gain est mesuré) ;
-   accélérer encore `direct040` (boucle d'attente sur registre de
-   périphérique d'abord), puis le générateur natif AArch64 ; `JSR`/`PEA`
+   accélérer encore `direct040` (fait le 2026-12-11 : lectures de
+   périphérique par `read()` de Moira, changements de flot hors fenêtre,
+   formes simples ; reste JSR/JMP/PEA aux modes qu'aucun gate n'exécute et
+   les écritures de périphérique), puis le générateur natif AArch64. Plan
+   de (b), étape S5 : une table de déplacements calculée à l'exécution
+   dans `CpuSeam` (adresse d'un membre moins adresse de l'objet, pas
+   d'`offsetof` sur une classe non standard) remplace `PomJitLayout` ; les
+   chemins du cache 68040 et de l'ATC du fork disparaissent ; le contrat par
+   instruction (fetch de fenêtre avec pas d'ATC et pénalité de port étroit,
+   échantillonnage IPL, `syncCyclePenalty`) est reproduit dans le code
+   généré, la synchronisation pouvant être regroupée jusqu'à la prochaine
+   échéance périphérique (`Engine::setPeriphDeadline`), en rejouant
+   l'arithmétique de `syncCyclePenalty` (`budget.accumulated`,
+   `budget.stalled`) et à condition que le wrapper dise qu'aucune prise
+   (`onSyncCharge`, `onPeriphCatchUp`) n'est active ; le même regroupement
+   servirait `direct040`. Locksteps et fuzzers avant toute `autoFamilies`. `JSR`/`PEA`
    indexés (aucun gate n'en mesure le coût) ; un rejeu sur un vrai hôte
    x86-64 (à partir du 2026-12-12) ; la divergence de `MMU040::setTC`, qui
    vide l'ATC alors que MC68040UM § 3.7.4 dit le contraire (consignée, rien

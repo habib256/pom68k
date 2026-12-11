@@ -1506,6 +1506,118 @@ Newest first.
 
 ---
 
+<a id="2026-12-11-direct040-device-reads"></a>
+## 2026-12-11 (second) — `direct040` reads and writes through Moira's own `read()`/`write()` where its probe refuses, follows changes of flow off the window and runs the ROM's poll loop: 97 % of the Quadra 605 bench's instructions run directly
+
+**What it adds.** An access `CpuSeam::pomDirectProbe` refuses — a device
+register, a transparent translation, an ATC miss — no longer sends the whole
+instruction back to Dirk's handler. `direct040` still fetches the
+instruction's words through the core's window itself, and the access goes
+through `Moira::read<C68020, DATA, S>()`: its function code, translation and
+table search, watchpoint check, bus cycle, narrow-port split and faults are
+his (`CpuSeam::pomDirectRead`, defined in `MoiraDirectAccess040.cpp`, which
+includes his `*_cpp.h` files inside his namespace as his per-core units do,
+without `MOIRA_MAIN_TU`, so it instantiates his templates and defines no
+non-template function twice; queue patch 23 makes `read()` reachable). A
+fault takes `execute()`'s contract (`CpuSeam::pomDirectGuarded`: the
+register snapshot when `flags` are set, `processException()`,
+`advancePC0()`). Loads (MOVE, MOVEA, TST, CMP, ADD, SUB, AND, OR, CMPA) use
+it, and the static memory `BTST #n,<mem>` (`execBitImEa`, byte: `readI`,
+`readOp`, `prefetch<POLL>`, Z; 68020 column 8, -(An) and (d16,An) 9,
+(d8,An,Xn) 11): the ROM's `BTST #11,(d16,A3)` on a device register, 98 M of
+the 255 M instructions the backend handed back on 6 000 Quadra 605 frames.
+A refusal by a transparent translation is remembered while A31-A24, DTT0,
+DTT1, TC and the supervisor bit are unchanged; a stale refusal only costs
+the fast path (the access then goes through `read()`, exact either way).
+
+**Changes of flow off the window.** A taken Bcc or BRA, RTS, BSR, JSR and
+JMP whose target the core's fetch window does not cover (another page) used
+to go back to the handler: 6.5 M RTS and some 4.5 M JSR on the bench. They
+now take Dirk's `fullPrefetchAt<C68020, F>()` for the target
+(`CpuSeam::pomDirectFullPrefetchAt`: the latch flushed, `readInstr`, which
+reopens the window, then `prefetch`), under the exception contract; an odd
+target is still refused (the address error is Moira's). BSR now samples the
+IPL in that prefetch, after the first fetch at the target, as `execBsr`
+does: equivalent inside the window, not off it, where the fetch may run the
+board's catch-up. No gate catches a far prefetch without its IPL sample (the
+fuzzer's programs fit in one page and reach other pages through exception
+vectors only); the call sites were checked against each handler instead.
+
+**Stores off the probe.** MOVE Ry,<mem> and MOVE <mem>,<mem> whose store
+(or, for the second, whose read) the probe refuses go through
+`write<C68020, DATA, S>()` and `read()`: Dirk's translation (the table
+search that sets the M bit on a first write), watchpoint, bus cycles and the
+board's own write-guard note; on the 68040 a write the MMU rejects is held
+in a write-back buffer (`holdWriteBack`), the instruction completes as in
+his handler and `CHECK_IRQ` hands the next boundary to `execute()`, which
+takes the access error. The IPL is sampled where his `writeOp` samples it,
+before the bus write. MOVEM and the read-modify-write forms stay on the
+probe only (`movemCycle`, two accesses). A Macintosh map move caused by a
+device store is reported by the board itself (`pomJitMapMoved`), as after a
+replay. Mutations: a slow store's value, a slow memory-to-memory write and
+read, each caught by most 68040 fuzzers; the store run without the
+exception contract fails nothing — on the 68040 an MMU-rejected write does
+not throw, and no gate raises a host bus error on a store — and keeps it.
+
+**Simple forms.** NOP (`prefetch<POLL>`, 2), MOVE SR,Dn in supervisor mode
+(user mode is Moira's privilege exception; 8), MOVE and MOVEA #imm to a
+register (`readI`; 4, .l 6), CMPI #,<mem>, the dynamic BTST Dn,<mem>, MOVE
+and MOVEA from (d16,PC) (`read<C68020, PROG, S>()`, never the probe, which
+works in data space), and JMP abs.L. JMP (An), (d16,An) and (d16,PC) stay with
+Moira: no gate executes them (mutating their cost fails nothing), as for the
+indexed JSR and PEA. Mutations, each restored and each failing at least one
+gate: the NOP cost, the value MOVE SR stores, the words of MOVE #imm.L
+swapped, MOVEA #imm.W not sign-extended, CMPI's operands swapped, BTST Dn's
+bit number modulo 16, a (d16,PC) operand read in data space (the trace
+fuzzer), a far change of flow run without the exception contract.
+
+**Measured: no gain.** Same frames, the binary of `4af808da` and this one
+alternated (JIT arm, M4, quiet host): 3 000 frames 4.72 s and 4.74 s (8
+runs each), 1 500 frames (the ROM's poll loop) 2.43 s and 2.44 s (10 each).
+Speed-neutral, although the instructions handed back to the handlers fall
+from 46.7 M to 21.2 M of 683 M (97 % now run directly). A first version was
+0.8 % slower: every device access paid the probe (ATC lookup, `dataSpan()`)
+and then Dirk's `read()` (a second translation). Two fixes, both kept: the
+refusal of a physical page by `dataSpan()` is remembered while the map
+generation holds (`pomJitMmuGen`), and a device read behind a translation
+the probe proved goes to the board's bus cycles alone
+(`CpuSeam::pomDirectDeviceRead`: `read8`, or `read16` / two `read8` on an
+8-bit port, the frame of a host bus error completed as `readBus` completes
+it); the "in the window" test of a change of flow is made once. What remains
+is the device itself (the board's read and its catch-up) and the fixed cost
+of each instruction (the step, `syncCyclePenalty()` and the wrapper's
+`sync()`), which only generated code removes (stage S5, `TODO.md`). Kept
+because it is exact, gated, and the access unit (`read()`, `write()`,
+`fullPrefetchAt()` reachable from the backend) is the fallback generated code
+needs.
+
+**The CI of `4af808da` (run 48678337901).** Two faults of the JIT-on default
+outside this host's configuration. `docs_test` on Linux: `STATUS.md`'s
+x86_64 section still counted the JIT-off roster (595; the JIT-on roster
+registers 686 with this entry's gate); it is regenerated from the M4's
+`build-x64-proof`, reconfigured `-DPOM68K_JIT=ON -DPOM68K_JIT_BACKENDS=threaded`
+(`x64` is refused until stage S5). And `cmake/Pom68kJitStage.cmake` removed
+the fork's `JitRuntime.cpp` only when a native generator was configured, so a
+portable-only JIT build — Windows, wasm, `POM68K_JIT_BACKENDS=threaded` — no
+longer compiled; it is now out of every JIT build until S5. The Linux CI had
+passed because `auto` picks `x64` there. x86-64 under Rosetta in that
+portable-only configuration: the core and application libraries build, and
+the 68040 JIT gates (`direct040` lockstep, the Quadra 630 board, the fuzzers
+including `fine`, `tcflip` and `mmu_combined`, `jit_sst68040`,
+`cpu_vectors040_jit_test`, `jit_backend_test`) and `moira_double_fault_test`
+are green, 14 of 14.
+
+**Proof.** The 68040 JIT gates, all green. Mutations, each restored: the
+BTST cost, its Z inverted, the read through `read()` altered, the fault
+contract without its snapshot or without `advancePC0` — each fails at least
+one gate. Two survived the existing gates: a missing `readBuffer` (the
+closing prefetch overwrites it, unobservable) and the bit number taken
+modulo 16 instead of 8, whose Z the next instructions overwrite before a
+four-slice comparison sees it; `jit_program_fuzz_040_fine_test` (200
+slices, `--devport`) catches it and is admitted. `--tcflip` now also turns
+DTT0 on and off over the whole bus at slice boundaries; the TT memo
+without its DTT comparison still fails nothing, as stated above.
+
 <a id="2026-12-11-jit-on-by-default"></a>
 ## 2026-12-11 — `POM68K_JIT` is ON by default again: the 68040 runs on `direct040`, every other family on the interpreter; the machine tier green under it
 

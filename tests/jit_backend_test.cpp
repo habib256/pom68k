@@ -1268,7 +1268,13 @@ int main() {
             check(b->canEmit(0x4CDF), "direct040: MOVEM.L (A7)+,list");
             check(!b->canEmit(0x4CE7), "direct040: MOVEM <ea>,list has no -(An) form");
             check(!b->canEmit(0x48DF), "direct040: MOVEM list,<ea> has no (An)+ form");
-            check(!b->canEmit(0x082B), "direct040: BTST #imm,d16(A3) stays with Moira");
+            check(b->canEmit(0x082B), "direct040: BTST #imm,d16(A3), a device register through Moira's read()");
+            check(!b->canEmit(0x08EA), "direct040: BSET #imm,d16(A2) stays with Moira");
+            check(b->canEmit(0x4E71), "direct040: NOP");
+            check(b->canEmit(0x40C0), "direct040: MOVE SR,D0 (supervisor; user mode is refused at run time)");
+            check(b->canEmit(0x4EF9), "direct040: JMP abs.l");
+            check(!b->canEmit(0x4ED0), "direct040: JMP (A0) stays with Moira (no gate executes it)");
+            check(b->canEmit(0x203A), "direct040: MOVE.L d16(PC),D0, read in program space");
             check(!b->canEmit(0x4EB0), "direct040: JSR indexed stays with Moira");
             check(b->canEmit(0x41F0), "direct040: LEA (d8,A0,Xn),A0, brief format");
             check(!b->canEmit(0x2F7A), "direct040: a PC-relative data read stays with Moira");
