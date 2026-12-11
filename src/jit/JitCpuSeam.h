@@ -183,9 +183,40 @@ public:
         if (mayMoveMap(op)) [[unlikely]] pomJitMapMoved();
     }
     void pomDirectEnd(int cycles) {
-        syncCyclePenalty(cycles + budget.penalty);
+        if (pomBatchDeadline) pomDirectCharge(cycles + budget.penalty);
+        else syncCyclePenalty(cycles + budget.penalty);
         reg.prev_pc0 = reg.pc0;
         reg.pc0 = reg.pc - 2;
+    }
+    // Set by the engine at every direct window (Engine::runDirectWindow):
+    // the wrapper's next device deadline and its handler, when the wrapper
+    // says no tap listens to its sync() (Engine::setSyncTapsIdle); null
+    // otherwise.
+    const moira::i64* pomBatchDeadline = nullptr;
+    void (*pomBatchDue)(moira::Moira*) = nullptr;
+    // Moira::syncCyclePenalty() (Moira.cpp: whole bus cycles spent, a stalled
+    // instruction count, the debt bound) with the wrapper's sync() inlined as
+    // it runs when no tap listens (MoiraCpu::sync, Moira040Cpu::catchUp): the
+    // clock advanced, and the deadline handler — flushTicks(), the same as
+    // catchUp's — called only once the deadline is reached.
+    void pomDirectCharge(int cycles) {
+        constexpr int maxStalled = 4, minAccum = -454;
+        budget.accumulated += cycles;
+        int step;
+        if (budget.accumulated >= 2) {
+            step = budget.accumulated & ~1;
+            budget.accumulated -= step;
+            budget.stalled = 0;
+        } else if (++budget.stalled >= maxStalled) {
+            budget.stalled = 0;
+            budget.accumulated -= 2;
+            if (budget.accumulated < minAccum) budget.accumulated = minAccum;
+            step = 2;
+        } else {
+            return;
+        }
+        clock += step;
+        if (clock >= *pomBatchDeadline) pomBatchDue(this);
     }
 
     // ── Stage S4b: direct data accesses (68040) ──────────────────────

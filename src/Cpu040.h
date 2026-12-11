@@ -66,4 +66,7 @@ private:
     void onPeriphCatchUp() { if (periphStatsOn_) periphCatchUps_++; }
     void onPeriphFlushed(int machineCycles);
     void onJitDeadline();
+    // The two taps above listen to every sync(): while either is on, the JIT
+    // leaves each charge to sync() (jit::Engine::setSyncTapsIdle).
+    bool syncTapsIdle() const { return !onLockstepEvent && !periphStatsOn_; }
 };

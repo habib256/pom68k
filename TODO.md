@@ -141,7 +141,12 @@ son palier complet et se compare au précédent par `run_tier.py diff`
    l'arithmétique de `syncCyclePenalty` (`budget.accumulated`,
    `budget.stalled`) et à condition que le wrapper dise qu'aucune prise
    (`onSyncCharge`, `onPeriphCatchUp`) n'est active ; le même regroupement
-   servirait `direct040`. Locksteps et fuzzers avant toute `autoFamilies`. `JSR`/`PEA`
+   servirait `direct040` (fait le 2026-12-11 pour `direct040`, −5,9 %). Locksteps et fuzzers avant toute `autoFamilies`.
+   Ouvert : en configuration de version (LTO + `POM68K_NATIVE`), `direct040`
+   est plus lent que sans (4,81 s contre 4,50 s sur 3 000 trames), et le gain
+   contre l'interpréteur tombe de −23,5 % à −10,2 % ; trouver laquelle des
+   deux options le coûte. Un mémo de la page hôte des accès (−1,9 %) attend
+   un gate qui change la réponse de `dataSpan()` sous une page déjà en mémo. `JSR`/`PEA`
    indexés (aucun gate n'en mesure le coût) ; un rejeu sur un vrai hôte
    x86-64 (à partir du 2026-12-12) ; la divergence de `MMU040::setTC`, qui
    vide l'ATC alors que MC68040UM § 3.7.4 dit le contraire (consignée, rien

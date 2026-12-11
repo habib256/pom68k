@@ -1506,6 +1506,52 @@ Newest first.
 
 ---
 
+<a id="2026-12-11-direct-charge"></a>
+## 2026-12-11 (third) — A direct instruction charges its own cycles between two device deadlines: 5.9 % off the Quadra 605 bench, exactly
+
+**What it removes.** After (second), what remained per instruction was the
+fixed cost of the step and `Moira::syncCyclePenalty()` calling the
+wrapper's virtual `sync()`, whose `catchUp()` only tests the next device
+deadline in almost every call. Between two deadlines `sync(step)` does
+`clock += step`, fires two taps (`Cpu040::onSyncCharge`, a lockstep trace;
+`onPeriphCatchUp`, peripheral statistics) and returns.
+
+**What `direct040` now does** (`CpuSeam::pomDirectCharge`). The arithmetic of
+`syncCyclePenalty()` itself — whole bus cycles spent, the stalled-instruction
+count and its forced step after four, the debt bound of −454, his constants
+— then `clock += step`, and the wrapper's deadline handler (`onJitDeadline`:
+`flushTicks()`, the flush `catchUp()` makes) called only once the deadline
+is reached. Only while the wrapper says no tap listens
+(`Engine::setSyncTapsIdle`, asked at every slice from `executeUntil()`;
+`Moira040Cpu::syncTapsIdle()` is true, `Cpu040`'s is false while
+`onLockstepEvent` or the peripheral statistics are on); otherwise every
+charge still goes through `syncCyclePenalty()`. Instructions handed back to
+Moira's handlers charge through his path, on the same `budget`.
+
+**Proof.** The 68040 JIT gates; the board locksteps run with the taps idle,
+so on the grouped path. Mutations, each restored: a step not rounded to
+whole bus cycles and a deadline tested with `>` instead of `>=` fail the
+Quadra 605 lockstep and the Quadra 630, 700 and Centris 650 board locksteps.
+Three mutations of the stalled branch (the count of four, the debt bound,
+the reset of the count) fail nothing: on the 68040 boards every instruction
+charges at least two cycles (the table's minimum, plus four of narrow-port
+penalty per fetch), so the branch is unreachable there; it is kept as his
+code is. x86-64 under Rosetta (`build-x64-proof`, portable-only JIT): the
+Quadra 605 lockstep on both paths, the Quadra 630 `direct040` and Quadra 700
+board locksteps, green. `-L 'm040|jit'` in `build`: 193 of 193 green (`STATUS.md`, Dec 11 05:50).
+
+**Measured** (`jit_bench`, Quadra 605, 3 000 frames, the binaries before and
+after alternated 8 times, M4): 4.78 s → **4.50 s, −5.9 %**.
+
+**In the release configuration.** The reference tree `build` is configured
+without LTO and without `POM68K_NATIVE`; the project's default (and the
+release builds) has both. Same-process ABBA, 3 000 frames, the same code:
+without them, interpreter 5.89 s and `direct040` 4.50 s (**−23.5 %**); with
+them, 5.35 s and 4.81 s (**−10.2 %**). LTO and `-mcpu=native` speed the
+interpreter up and slow `direct040` down; the engine still wins in both, so
+the default holds, but the gain a user sees is the second figure. Which of
+the two options costs `direct040` is open (`TODO.md`).
+
 <a id="2026-12-11-direct040-device-reads"></a>
 ## 2026-12-11 (second) — `direct040` reads and writes through Moira's own `read()`/`write()` where its probe refuses, follows changes of flow off the window and runs the ROM's poll loop: 97 % of the Quadra 605 bench's instructions run directly
 

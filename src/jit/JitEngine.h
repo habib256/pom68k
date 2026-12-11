@@ -122,6 +122,12 @@ public:
         ctx_.periphBatch = -1;
         ctx_.periphDue = due;
     }
+    // Told once by an event-driven wrapper: whether its sync() taps (a
+    // lockstep trace, peripheral statistics) are idle right now. While they
+    // are, direct execution charges its cycles itself between two device
+    // deadlines (CpuSeam::pomDirectCharge); asked at every direct window.
+    using SyncTapsIdle = bool (*)(void*);
+    void setSyncTapsIdle(SyncTapsIdle fn, void* self) { syncTapsIdle_ = fn; syncTapsSelf_ = self; }
     void setWriteObserver(void* opaque, WriteObserver fn) {
         ctx_.observeWriteSelf = opaque;
         ctx_.observeWrite = fn;
@@ -403,8 +409,11 @@ private:
     std::unique_ptr<Backend> ownedBackend_;
     Backend*      backend_ = nullptr;
     Backend::DirectStep directStep_ = nullptr;   // stage S4a (runWindow)
+    SyncTapsIdle syncTapsIdle_ = nullptr;          // setSyncTapsIdle
+    void* syncTapsSelf_ = nullptr;
     void adoptBackend();                         // JitEngineDirect.cpp
     void runDirectWindow(int64_t clockTarget);   // JitEngineDirect.cpp
+    void refreshDirectCharge();
     Context       ctx_{};
     Stats         stats_;
     CodeGuard     guard_;

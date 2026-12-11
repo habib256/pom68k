@@ -172,6 +172,9 @@ protected:
         this->jit_.setPeriphDeadline(&periphDeadline_, [](moira::Moira* cpu) {
             static_cast<Derived*>(cpu)->onJitDeadline();
         });
+        this->jit_.setSyncTapsIdle([](void* self) {
+            return static_cast<Derived*>(self)->syncTapsIdle();
+        }, static_cast<Derived*>(this));
     }
 
     // The CPU identity: the full 68040 with its integrated FPU, or the
@@ -228,6 +231,9 @@ protected:
     void onPeriphCatchUp() {}
     void onPeriphFlushed(int) {}
     void onJitDeadline() { flushTicks(); }
+    // No tap listens to sync() (Cpu040 has two): the JIT may charge cycles
+    // itself between deadlines (jit::Engine::setSyncTapsIdle).
+    bool syncTapsIdle() const { return true; }
 
     moira::i64 periphDeadlineFor(int machineCycles) const {
         const moira::i64 machine = std::max(1, machineCycles);

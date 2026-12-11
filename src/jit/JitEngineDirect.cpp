@@ -32,6 +32,17 @@ void Engine::adoptBackend() {
 // refuses when the window does not cover it), and everything else is Moira's
 // handler, so this loop needs no view of the code: the engine's window only
 // bounds recorded blocks.
+// Between two device deadlines the wrapper's sync() only advances the clock
+// when no tap listens: then a direct instruction (window loop or block)
+// charges its cycles itself (CpuSeam::pomDirectCharge). Asked at every
+// slice, from executeUntil().
+void Engine::refreshDirectCharge() {
+    const bool batch = ctx_.periphBatch < 0 && ctx_.periphDue && syncTapsIdle_ &&
+                       syncTapsIdle_(syncTapsSelf_);
+    cpu_.pomBatchDeadline = batch ? static_cast<const moira::i64*>(ctx_.periphClock) : nullptr;
+    cpu_.pomBatchDue = ctx_.periphDue;
+}
+
 void Engine::runDirectWindow(int64_t clockTarget) {
     uint32_t n = 0, direct = 0;
     while (cpu_.getClock() < clockTarget) {

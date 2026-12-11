@@ -79,7 +79,9 @@
 > data translation once (`CpuSeam::pomDirectProbe`'s memo), and is `auto`'s
 > choice on the 68040 (`caps().autoFamilies`): −7.3 % against the
 > interpreter on the same bench, `-L 'm040|jit'` green under it. With MOVEM
-> and the brief indexed modes (2026-12-10 (sixth)): −14.8 %.
+> and the brief indexed modes (2026-12-10 (sixth)): −14.8 %. Charging its own
+> cycles between device deadlines (2026-12-11 (third)): −23.5 % in the plain
+> build, −10.2 % in the release configuration (LTO + `POM68K_NATIVE`).
 
 A **second execution engine**, living beside the Moira interpreter and never
 in front of it. It is the default on the fully proved 68040 family **and,
