@@ -1506,6 +1506,42 @@ Newest first.
 
 ---
 
+<a id="2026-12-11-direct040-no-lto"></a>
+## 2026-12-11 (fourth) — `direct040`'s units are compiled without LTO: in the release configuration the engine beats the interpreter by 18.5 % instead of 11.1 %
+
+(third) found that the release configuration (LTO and `POM68K_NATIVE`, the
+project's default) gave `direct040` back much of its lead. Same code, same
+host, `jit_bench` Quadra 605, 3 000 frames, same-process ABBA ×3:
+
+| Build | interpreter | `direct040` | delta |
+|---|---|---|---|
+| neither LTO nor NATIVE (`build`) | 5.80 s | 4.48 s | −22.7 % |
+| LTO only | 5.35 s | 4.75 s | −11.1 % |
+| LTO and NATIVE | 5.36 s | 4.74 s | −11.6 % |
+| LTO, except `JitBackendDirect040.cpp`, `JitEngineDirect.cpp`, `MoiraDirectAccess040.cpp` | 5.29 s | **4.31 s** | **−18.5 %** |
+
+`POM68K_NATIVE` changes nothing; LTO speeds the interpreter up and slows
+the direct step down, whatever it inlines across those units. The three
+units now take `-fno-lto` when LTO is on (`cmake/Pom68kJitStage.cmake`; not
+MSVC, whose LTO is CMake's IPO property). A speed setting: compile options do
+not change what the code computes; the 68040 JIT gates are green in that
+configuration (35 of 35), and so is `-L 'm040|jit'` built that way: 193 of
+193, every gate executed (`STATUS.md`, Dec 11 07:41; 26 of them re-run once
+the untracked data they need was cloned into the worktree). Why LTO costs the step loop is not understood
+([F]: settled by comparing the two binaries' hot loop).
+
+**A correction about the night's worktree runs.** The worktree used for
+(second) and (third) had its ROMs cloned one directory too deep (`roms/roms`),
+so every asset-required gate run there — the Quadra 605 lockstep, the board
+locksteps — soft-skipped and reported `Passed`. Nothing was committed on
+those runs alone (each change went through a tier in `build`, with its
+assets), but four "fails no gate" verdicts had been read there. Redone in
+`build` with the assets (0 skips, the locksteps included): a far prefetch
+without its IPL sample, a slow store without the exception contract, and the
+host-page memo with or without its map-generation test still fail nothing;
+the decisions taken on them stand. The tier of this entry ran in that
+worktree after the fix (`STATUS.md`).
+
 <a id="2026-12-11-direct-charge"></a>
 ## 2026-12-11 (third) — A direct instruction charges its own cycles between two device deadlines: 5.9 % off the Quadra 605 bench, exactly
 

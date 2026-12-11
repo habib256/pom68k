@@ -35,3 +35,13 @@ if(NOT POM68K_JIT)
     set(POM68K_JIT_NATIVE_BACKEND "")
     set(POM68K_JIT_HOST "none (POM68K_JIT=OFF)")
 endif()
+# direct040's step loop and its Moira entry points are compiled without LTO:
+# with LTO the whole program runs the Quadra 605 bench in 4.75 s on the JIT,
+# without it on these three units 4.31 s, while the interpreter keeps LTO's
+# gain (5.29 s against 5.80 s unoptimized). Measured, not understood
+# (CHANGELOG 2026-12-11 (fourth)); a speed setting, not a semantic one.
+if(POM68K_JIT AND POM68K_LTO AND NOT MSVC)
+    set_source_files_properties(src/jit/backends/JitBackendDirect040.cpp
+        src/jit/JitEngineDirect.cpp src/MoiraDirectAccess040.cpp
+        PROPERTIES COMPILE_OPTIONS -fno-lto)
+endif()
