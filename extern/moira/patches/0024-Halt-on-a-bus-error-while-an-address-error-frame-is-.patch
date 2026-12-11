@@ -1,0 +1,39 @@
+From 5dc31b19f52de6f458c611878c817c118bde03a5 Mon Sep 17 00:00:00 2001
+From: VERHILLE Arnaud <gist974@gmail.com>
+Date: Thu, 10 Dec 2026 22:47:51 +0400
+Subject: [PATCH] Halt on a bus error while an address error frame is stacked
+
+processException() catches a bus error that execBusError() raises while it
+stacks the frame of a bus error, and halts: a double bus fault. An address
+error had no such guard. When its frame could not be written (a supervisor
+stack pointer in a region that asserts /BERR, or on a page the MMU rejects),
+the BusError left processException() and execute() and reached the host.
+
+MC68040UM 8.2.2: "If an address error occurs during the exception processing
+for a bus error, address error, or reset, a double bus fault occurs." 7.6.3:
+"A double bus fault occurs when an access or address error occurs during the
+exception processing sequence", and the processor halts until it is reset.
+
+execAddressError() is now guarded like execBusError(). Every model halts
+instead of throwing out of execute().
+---
+ Moira/MoiraExceptions_cpp.h | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/Moira/MoiraExceptions_cpp.h b/Moira/MoiraExceptions_cpp.h
+index df2b38a..f40ddc8 100644
+--- a/Moira/MoiraExceptions_cpp.h
++++ b/Moira/MoiraExceptions_cpp.h
+@@ -636,7 +636,8 @@ Moira::processException(const std::exception &exc, const Registers *saved)
+ 
+         if (auto ae = dynamic_cast<const AddressError *>(&exc); ae) {
+ 
+-            execAddressError<C>(ae->stackFrame);
++            // A bus error while processing an address error is a double bus fault
++            try { execAddressError<C>(ae->stackFrame); } catch (const BusError &) { halt(); }
+             return;
+         }
+ 
+-- 
+2.54.0 (Apple Git-157)
+

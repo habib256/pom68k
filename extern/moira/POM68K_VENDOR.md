@@ -16,10 +16,10 @@ its 158 rows against Dirk's rewrite).
 | distinct `pom*` extension identifiers | **0** (0 of them `pomJit*`) | `grep -rhoE '\bpom[A-Za-z0-9_]*' Moira/ \| sort -u \| wc -l` |
 | `POM68K`-marked lines | **0** | `grep -rn POM68K Moira/ \| wc -l` |
 | source files carrying a marker | **0 of 50** | `grep -rln POM68K Moira/ \| wc -l` |
-| patches in the queue below | **23** | `ls extern/moira/patches/*.patch` |
+| patches in the queue below | **24** | `ls extern/moira/patches/*.patch` |
 
 Each patch is one commit on top of the base, with its gate or reproducer
-listed below. Patches 1-4, 7, 12-21 cite the manual passages they
+listed below. Patches 1-4, 7, 12-21 and 24 cite the manual passages they
 implement (12's 68040 half is [F]); patch 9 infers its rule from three
 passages;
 5, 6, 8, 22 (speed only) and 23 (visibility only) cite none (20 is a host interface whose counter step and root-pointer rule cite MC68040UM 3.3 and 3.1.1); 10 and 11 rest on SingleStepTests only. `patches/queue.tsv` records
@@ -236,6 +236,7 @@ on the pristine and the patched tree, then the machine tiers.
 | 21 | 68040: a faulted MOVEM write restarts the instruction | `Moira.h`, `Moira.cpp`, `MoiraExec_cpp.h`, `MoiraExceptions_cpp.h` | MC68040UM 8.4.6.2: "CM is set if a data access encounters a bus error for a MOVEM"; 8.4.6.7: RTE "restarts the MOVEM instruction at a point after the effective address calculation. All operand accesses for the MOVEM that occurred before the faulted access are repeated." Upstream #61 held MOVEM's rejected writes like any other. `execMovemRgEa()` sets `movemCycle`; `holdWriteBack()` refuses a write while it is set, so MOVEM aborts and restarts as before #61. CM and the saved effective address are not modelled ([F]); no state | `moira_rules_test` |
 | 22 | 68030: an ATC hit skips the search and a redundant history update | `MMU/MMU030.h`, `MMU/MMU030.cpp` | speed only (stage S2c of the JIT rebuild): about a third of the LC II's interpreter time was the ATC hit path, a 22-entry search and a second 22-entry scan of the history bits on every translated access. `atcFind()` probes the line of the last hit for the same function code, direction and low page-number bits first; a valid entry is the only one for its page and function code (`atcInsert()` follows a miss, `load()` flushes the page), so the search would find that line. `atcTouch()` returns when the history bit is set already (the previous touch left one cleared). The hint is not state (not serialized, checked like any entry); ATC contents, replacement order and PTEST answers are unchanged. `jit_bench_lcii` −8.6 %, fingerprint identical | `icache020_test`, `sst68030`, `moira_rules_test`, `lcii_boot_etalon` |
 | 23 | Expose the dataflow, the jump tables and advancePC0 to a derived class | `Moira.h` | a host interface (stage S4a of the JIT rebuild): three access specifiers change from private to protected, so `jit::CpuSeam` can run an instruction handler with `execute()`'s idle-boundary contract (register snapshot, `processException`, the completed data cycle, `advancePC0`) without its flag tests, and later call the dataflow templates. No code change, no state; not for upstream | `jit_lockstep_direct040_test`, `jit_program_fuzz_040_direct040_test` |
+| 24 | Halt on a bus error while an address error frame is stacked | `MoiraExceptions_cpp.h` | MC68040UM 8.2.2: "If an address error occurs during the exception processing for a bus error, address error, or reset, a double bus fault occurs"; 7.6.3: the processor halts until reset. `processException()` halted on a bus error raised while `execBusError()` stacks its frame, not while `execAddressError()` does: the `BusError` left `execute()` and reached the host (`jit_program_fuzz --mmu --mmuprot --mmupage --mmutt` seed 239, both engines). Same gap in upstream `master` `8668f3d`. Now guarded alike; every model halts; no state | `moira_double_fault_test` |
 
 Patch 11 is exercised alone by `sst68000 --only DIVS,DIVU` on the
 SingleStepTests 68000/v1 corpus; `system_boot_etalon` is the Plus boot

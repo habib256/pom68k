@@ -44,8 +44,8 @@ comportement et de source pour reconstruire le JIT. `main` est
 la nouvelle référence : la Moira de Dirk (`master`, commit dans
 `extern/moira/patches/BASE`, branche FPU fusionnée) plus la file de
 correctifs (`extern/moira/POM68K_VENDOR.md` § Inventory of local patches),
-interpréteur seul — le JIT est compilé hors (`POM68K_JIT=OFF` par défaut),
-ses gates enregistrés absents dans `cmake/pom68k_jit_gates.tsv`. Bascule et
+interpréteur seul jusqu'au 2026-12-10 ; depuis, `POM68K_JIT=ON` par défaut et
+le 68040 sur `direct040` (les gates JIT admis s'enregistrent). Bascule et
 état de départ : `CHANGELOG` 2026-11-24 (`2026-11-24-dirk-moira-base`).
 
 **Deux phases, dans l'ordre** (décision du propriétaire, 2026-11-23/24) :
@@ -115,21 +115,23 @@ son palier complet et se compare au précédent par `run_tier.py diff`
    SingleStepTests et MAME après le dernier ; le manuel ne fixe que le
    nombre. À trancher par une capture de bus sur 68000.
 4. **JIT : suite de S4.** S2c, S4a et S4b faites le 2026-12-10
-   (`CHANGELOG.md` 2026-12-10, (second) à (fifth)) : correctif 22
+   (`CHANGELOG.md` 2026-12-10, (second) à (sixth)) : correctif 22
    (−8,6 % sur `jit_bench_lcii`) ; `threaded` plus lent que
    l'interpréteur, donc aucune `autoFamilies` (S3) ; `direct040` dans la
    boucle de fenêtre du moteur avec le correctif 23, accès de données,
    modes absolus et relatifs au PC, MOVE mémoire-mémoire, lecture-
-   modification-écriture, JSR/PEA/LEA, mémo de traduction : −7,3 % contre
-   l'interpréteur en ABBA sur 6 000 trames du Quadra 605, et choix
-   d'`auto` sur le 68040 (palier `m040|jit` vert sous lui). Reste :
-   MOVEM et les modes indexés ; un rejeu sur un vrai hôte x86-64 (seul
-   Rosetta l'a prouvé) ; un mode du fuzzer qui réécrit TC sous un ATC
-   vivant (la comparaison de TC du mémo n'est attrapée par aucun gate) ;
-   `jit_program_fuzz --mmu --mmuprot --mmupage --mmutt` ensemble laisse
-   échapper un `BusError` à la graine 239 (sous `threaded` aussi : le
-   harnais, pas le backend) ; la décision de passer `POM68K_JIT` à `ON`
-   par défaut ; le générateur natif qui fusionne les instructions. Historique de l'étape
+   modification-écriture, JSR/PEA/LEA, MOVEM, modes indexés, mémo de
+   traduction : −14,8 % contre l'interpréteur en ABBA sur 6 000 trames du
+   Quadra 605, et choix d'`auto` sur le 68040. Correctif 24 (double faute
+   de bus sur une pile d'erreur d'adresse). Reste :
+   JIT actif par défaut là où il gagne et est stable (décision du
+   propriétaire du 2026-12-10 : la règle Q1 tombe dès qu'un gain est mesuré) ;
+   accélérer encore `direct040` (boucle d'attente sur registre de
+   périphérique d'abord), puis le générateur natif AArch64 ; `JSR`/`PEA`
+   indexés (aucun gate n'en mesure le coût) ; un rejeu sur un vrai hôte
+   x86-64 (à partir du 2026-12-12) ; la divergence de `MMU040::setTC`, qui
+   vide l'ATC alors que MC68040UM § 3.7.4 dit le contraire (consignée, rien
+   envoyé à Dirk pour l'instant). Historique de l'étape
    (S0, S1, S2a et S2b sont faites ; S0,
    l'inventaire de la couture, est dans `extern/moira/POM68K_VENDOR.md`
    § The JIT seam on Dirk's core). Décisions du propriétaire du
@@ -138,7 +140,8 @@ son palier complet et se compare au précédent par `run_tier.py diff`
    du cœur vivent dans notre file, rien n'est demandé à Dirk pour le JIT ;
    Q3 le 68040 d'abord ; Q4 les sauvegardes restent indépendantes du
    moteur (aucun état JIT sérialisé) ; Q5 AArch64 premier backend natif,
-   x86-64 second ; Q6 `POM68K_JIT` reste OFF par défaut ; Q7 pas de
+   x86-64 second ; Q6 `POM68K_JIT` reste OFF par défaut (remplacée le 2026-12-10 : ON
+   là où il gagne et est stable) ; Q7 pas de
    fenêtre de données ni de thunk d'accès exact au début ; Q8 sans objet.
    S2b (2026-12-09, branche `jit/s2b`, `CHANGELOG.md` 2026-12-09) : le
    correctif 21 de la file, accordé le 2026-12-08, sert les mots

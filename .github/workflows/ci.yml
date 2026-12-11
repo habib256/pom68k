@@ -39,9 +39,9 @@ jobs:
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           -DPOM68K_NATIVE=OFF -DPOM68K_LTO=OFF -DPOM68K_WERROR=ON
 
-      # The x86-64 JIT proof, its metrics and their archive are suspended
-      # while the JIT is compiled out (POM68K_JIT=OFF since 2026-11-23,
-      # CLAUDE.md § JIT policy); restore them with the JIT.
+      # The x86-64 native JIT proof, its metrics and their archive are
+      # suspended until a native generator is rebuilt on Dirk's core (stage
+      # S4, TODO.md); the portable direct040 has no native share to measure.
 
       - name: Build POM68K + all tests
         # POM68K_WARNINGS is ON by default since 2026-08-27, and since

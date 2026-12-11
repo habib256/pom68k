@@ -29,7 +29,7 @@
 //   jit_program_fuzz [--model 0|20|30|40] [--seeds N] [--first S] [--extra S,S..]
 //                    [--len N] [--raw PERMILLE] [--slices N] [--budget CYCLES]
 //                    [-v] [--trace] [--shrink] [--bisect] [--watch-jit]
-//                    [--patch ADDR=WORD] [--progress] [--smc] [--irq] [--irq-timed] [--fpu] [--ext] [--ext2] [--lc040] [--sys] [--fpexc] [--savestate] [--dcache] [--mmu] [--mmuprot] [--mmutt] [--mmupage] [--vmrte] [--devport]
+//                    [--patch ADDR=WORD] [--progress] [--smc] [--irq] [--irq-timed] [--fpu] [--ext] [--ext2] [--lc040] [--sys] [--fpexc] [--savestate] [--dcache] [--mmu] [--mmuprot] [--mmutt] [--mmupage] [--tcflip] [--vmrte] [--devport]
 //
 // A failure prints the seed; `--first S --seeds 1 -v` replays it alone.
 // `--shrink` turns body instructions into NOPs while a divergence remains,
@@ -273,6 +273,7 @@ bool gMmu = false;      // --mmu: identity translation through real tables (6803
 bool gMmuProt = false;  // --mmuprot: with --mmu, random data pages write-protected / supervisor-only
 bool gMmuTt = false;    // --mmutt: with --mmu, random transparent-translation registers
 bool gMmuPage = false;  // --mmupage: with --mmu, a seeded page size (030 256 B-32 KB, 040 4/8 KB)
+bool gTcFlip = false;   // --tcflip: with --mmu (68040), TC's page size flips at slice boundaries, no PFLUSH
 bool gVmRte = false;    // --vmrte: with --mmuprot, the bus-error handler repairs and RTEs
 bool gTraceBit = false; // --tracebit: SR.T1 or T0 set at slice boundaries; vector 9 counts and RTEs
 bool gT0Only = false;   // --t0only: --tracebit raising T0 only (68020 and up)
@@ -1206,6 +1207,7 @@ int main(int argc, char** argv) {
         else if (a == "--mmuprot") gMmu = gMmuProt = true;
         else if (a == "--mmutt") gMmu = gMmuTt = true;
         else if (a == "--mmupage") gMmu = gMmuPage = true;
+        else if (a == "--tcflip") gMmu = gTcFlip = true;
         else if (a == "--vmrte") gMmu = gMmuProt = gVmRte = true;
         else if (a == "--tracebit") gTraceBit = true;
         else if (a == "--t0only") gTraceBit = gT0Only = true;
@@ -1321,6 +1323,7 @@ int main(int argc, char** argv) {
         // times and the program goes on.
         Rng irqR{s * 0x5851F42D4C957F2Dull + 3};
         Rng traceR{s * 0xDA942042E4DD58B5ull + 5};
+        Rng tcR{s * 0x9E3779B97F4A7C15ull + 7};
         bool asserted = false;
         for (uint32_t k = 0; k < slices && ok; k++) {
             target += asserted ? 20 + (long long)irqR.below(400)
@@ -1409,6 +1412,18 @@ int main(int argc, char** argv) {
                 const moira::u16 bit = gModel != 0 && (traceR.chance(500) || gT0Only) ? 0x4000 : 0x8000;
                 ref->setSR(moira::u16((ref->getSR() & 0x3FFF) | bit));
                 nat->setSR(moira::u16((nat->getSR() & 0x3FFF) | bit));
+            }
+            // --tcflip (68040): the page size flips (TC bit 14, 4 <-> 8 KB) at
+            // a slice boundary, identically on both cores, without PFLUSH, so
+            // translations made for the other page size are still in the
+            // ATCs. [B] MC68040UM-1993 3.1.1: the ATC is not flushed by a TC
+            // write. Whatever the tables then answer, both cores must agree;
+            // a cache of a translation that ignores TC (direct040's probe
+            // memo, CHANGELOG 2026-12-10 (sixth)) does not.
+            if (ok && gTcFlip && gModel == 40 && tcR.chance(300)) {
+                const moira::u16 tc = moira::u16(ref->getTC040() ^ 0x4000);
+                ref->setTC040(tc);
+                nat->setTC040(tc);
             }
             if (ok && gIrq && !gIrqTimed) {
                 uint8_t level = 0;

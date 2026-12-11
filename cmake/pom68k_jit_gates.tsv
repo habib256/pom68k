@@ -86,6 +86,8 @@ jit_program_fuzz_040_sys_test	unit,jit,asset-none,host-any,scope-engine,tier-dai
 jit_program_fuzz_040_t0_direct040_test	unit,jit,asset-none,host-any,scope-engine,tier-daily
 jit_program_fuzz_040_t0_test	unit,jit,asset-none,host-any,scope-engine,tier-daily
 jit_program_fuzz_040_direct040_test	unit,jit,asset-none,host-any,scope-engine,tier-daily
+jit_program_fuzz_040_mmu_combined_test	unit,jit,asset-none,host-any,scope-engine,tier-daily
+jit_program_fuzz_040_tcflip_test	unit,jit,asset-none,host-any,scope-engine,tier-daily
 jit_program_fuzz_040_test	unit,jit,asset-none,host-any,scope-engine,tier-daily
 jit_program_fuzz_040_trace_test	unit,jit,asset-none,host-any,scope-engine,tier-daily
 jit_program_fuzz_040_vmrte_test	unit,jit,asset-none,host-any,scope-engine,tier-daily

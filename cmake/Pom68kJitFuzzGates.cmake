@@ -29,6 +29,10 @@ add_test(NAME jit_program_fuzz_040_direct040_test
 add_test(NAME jit_program_fuzz_040_t0_direct040_test
          COMMAND jit_program_fuzz --model 40 --t0only --ext --ext2 --sys --smc
                  --mmu --fpu --irq-timed --savestate --slices 20 --seeds 200)
+# The MMU modes together (seed 239: queue patch 24) and --tcflip (TC rewritten under a live ATC): CHANGELOG 2026-12-10 (sixth).
+add_test(NAME jit_program_fuzz_040_mmu_combined_test COMMAND jit_program_fuzz --model 40 --mmuprot --mmupage --mmutt --seeds 400)
+add_test(NAME jit_program_fuzz_040_tcflip_test COMMAND jit_program_fuzz --model 40 --tcflip --mmuprot --sys --ext --seeds 300)
+set_tests_properties(jit_program_fuzz_040_mmu_combined_test jit_program_fuzz_040_tcflip_test PROPERTIES LABELS "jit;unit" TIMEOUT 300)
 set_tests_properties(jit_program_fuzz_040_direct040_test PROPERTIES
                      ENVIRONMENT "POM68K_JIT_BACKEND=direct040")
 set_tests_properties(jit_program_fuzz_040_t0_direct040_test PROPERTIES

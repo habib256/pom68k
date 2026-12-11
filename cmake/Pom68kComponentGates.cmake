@@ -513,7 +513,7 @@ target_compile_definitions(docs_test PRIVATE
     POM68K_GATE_ROSTER_ABSENT="${CMAKE_CURRENT_BINARY_DIR}/pom68k_gates_absent.tsv"
     POM68K_GATE_MANIFEST="${CMAKE_CURRENT_BINARY_DIR}/pom68k_gate_manifest.tsv"
     POM68K_PERF_BUDGET_FILE="${CMAKE_CURRENT_SOURCE_DIR}/performance_budgets.tsv"
-    $<$<NOT:$<BOOL:${POM68K_JIT}>>:POM68K_NO_JIT>)
+    $<$<NOT:$<BOOL:${POM68K_JIT}>>:POM68K_NO_JIT> $<$<BOOL:${POM68K_JIT_NATIVE_BACKEND}>:POM68K_JIT_HAS_NATIVE>)
 add_test(NAME docs_test COMMAND docs_test
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 # The abstraction catalogue (src/AbstractionCatalog.*) against the files it

@@ -222,14 +222,15 @@ tests run against classified known lists (`tests/known/`).
 
 ### JIT policy
 
-**Since 2026-11-23 the JIT is compiled out (`POM68K_JIT=OFF`, the default)**
-while it is rebuilt on Dirk's core; every machine runs on the interpreter and
-the JIT gates are recorded absent (`cmake/pom68k_jit_gates.tsv`). The policy
-to restore keeps engine and backend as separate decisions: 68030/68040 default
-to the accelerated engine, 68000/68020 run on the interpreter only (the 68000
-with its fetch window, `POM68K_JIT.md` § 2.2); `threaded` is always compiled
-and correct for every family; `auto` selects native `a64` on AArch64 and `x64`
-on non-Windows x86-64 for 68030/68040, `threaded` on Windows x64.
+**The JIT is being rebuilt on Dirk's core by stages** (`TODO.md`, compiled out
+from 2026-11-23, `POM68K_JIT=ON` again by default since 2026-12-10). The
+engine runs a family by default only where a backend measured faster than the
+interpreter and the family's tier is green under it (owner's ruling
+2026-12-10): the 68040, on the portable `direct040`; every other family runs
+the interpreter (the 68000 with its fetch window, `POM68K_JIT.md` § 2.2) until
+a measurement admits it. Only the gates in `cmake/pom68k_jit_admitted.tsv`
+register. `threaded` is always compiled and correct for every family; the
+native generators (`a64`, `x64`) return with stage S4.
 `POM68K_CPU_ENGINE=interp|jit` and `POM68K_JIT_BACKEND=auto|threaded|x64|a64`
 remain diagnostic/user overrides. Backend `guestFamilies` declares correctness, `autoFamilies` measured
 automatic policy; never infer one from the other (each backend's `caps()` is

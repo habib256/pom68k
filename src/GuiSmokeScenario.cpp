@@ -38,14 +38,21 @@ void GuiSmokeScenario::frame(GuiSessionState& session, GLFWwindow* window,
     if (!engineRequested_ && session.cpu.setCpuEngine &&
         session.cpu.getCpuEngine) {
 #ifndef POM68K_NO_JIT
-        targetEngine_ = session.cpu.getCpuEngine() == 0 ? 1 : 0;
-        session.cpu.setCpuEngine(targetEngine_);
+        const bool engine = session.cpu.engineAvailable;
 #else
-        // The engine is compiled out (POM68K_JIT=OFF): a request for it goes
-        // through the queue and the machine reports the interpreter it runs.
-        targetEngine_ = 0;
-        session.cpu.setCpuEngine(1);
+        const bool engine = false;
 #endif
+        if (engine) {
+            targetEngine_ = session.cpu.getCpuEngine() == 0 ? 1 : 0;
+            session.cpu.setCpuEngine(targetEngine_);
+        } else {
+            // No engine for this machine (POM68K_JIT=OFF, or a family the
+            // engine does not run, such as the built-in 68000 demo): a
+            // request for it goes through the queue and the machine reports
+            // the interpreter it runs.
+            targetEngine_ = 0;
+            session.cpu.setCpuEngine(1);
+        }
         engineRequested_ = true;
         return;
     }

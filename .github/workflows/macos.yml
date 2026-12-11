@@ -36,9 +36,9 @@ jobs:
           POM68K cpu_smoke savestate_test
           atalk_stack_test afp_server_test pap_server_test declrom_test
 
-      # The AArch64 JIT proof, its metrics and their archive are suspended
-      # while the JIT is compiled out (POM68K_JIT=OFF since 2026-11-23,
-      # CLAUDE.md § JIT policy); restore them with the JIT.
+      # The AArch64 native JIT proof, its metrics and their archive are
+      # suspended until a native generator is rebuilt on Dirk's core (stage
+      # S4, TODO.md); the portable direct040 has no native share to measure.
 
       - name: Test
         run: >-

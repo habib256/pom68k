@@ -201,31 +201,14 @@ Engine::Engine(CpuSeam& cpu, const MemoryHooks& mem, uint32_t guestFamily,
                      backend_->name(), backend_->description(),
                      int(useWindow_), int(useBlocks_), maxInstrs_, ram >> 20);
     }
-    // Phase D: native 68040 backends are lockstep- and full-boot-proved, and
-    // the portable backend inherits Moira's handlers. An explicit
+    // The engine runs a family by default only where a backend has earned
+    // it: a same-process measurement faster than the interpreter and the
+    // family's tier green under it (owner's ruling 2026-12-10, which also
+    // ends ruling Q1 for any family that shows a gain). Today that is the
+    // 68040 on direct040 (CHANGELOG 2026-12-10 (fifth), (sixth)); the 68030
+    // joins when a backend measures faster than its interpreter. An explicit
     // POM68K_CPU_ENGINE still overrides this policy in either direction.
-    //
-    // **68030 joined on 2026-08-18.** BackendCaps keeps correctness scope
-    // (`guestFamilies`) separate from automatic speed policy
-    // (`autoFamilies`). AArch64 has earned generated 030 code through the
-    // long lockstep, platform gates and fixed-budget measurement; x86-64's
-    // `x64` re-earned it on 2026-09-06 (each backend's caps() declares its
-    // autoFamilies). This per-(family, backend) admission is the property
-    // that stops unfinished native work reaching a shipping default. On the
-    // portable path, `threaded` changes the FETCH path, where the 68030's time is:
-    // callgrind on the shipping LC II interpreter puts
-    // `mmuFetchWord` + `Cpu030::read16` at 44.4 % of all instructions, and
-    // the code window replaces exactly that with a host pointer. Measured
-    // (jit_bench_lcii, 2000 frames, fingerprint `3de5c5ab62b4eca8` on every
-    // engine): interpreter 17.90 s / x1.86, `threaded` 15.14 s / x2.20.
-    // Conformance is not inherited, it is gated: `jit_lockstep_030_test`
-    // and `_blocks_test` step two LC IIs from power-up comparing registers,
-    // the three stacks, SR, `clock`, 2 KB of low RAM and the three PomIcache
-    // counters — and the 030 i-cache overlay is charged inside
-    // `mmuFetchWord` BEFORE the window hook, so the window is conformant on
-    // it by construction (docs/JIT_BRINGUP.md line 32).
-    const bool jitByDefault =
-        (guestFamily & (kGuest68040 | kGuest68030)) != 0;
+    const bool jitByDefault = guestFamily == kGuest68040;
     setEnabled(config_.engineForGuest(jitByDefault) == EngineKind::Jit);
 }
 

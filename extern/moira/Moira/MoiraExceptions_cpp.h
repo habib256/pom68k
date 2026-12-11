@@ -636,7 +636,8 @@ Moira::processException(const std::exception &exc, const Registers *saved)
 
         if (auto ae = dynamic_cast<const AddressError *>(&exc); ae) {
 
-            execAddressError<C>(ae->stackFrame);
+            // A bus error while processing an address error is a double bus fault
+            try { execAddressError<C>(ae->stackFrame); } catch (const BusError &) { halt(); }
             return;
         }
 

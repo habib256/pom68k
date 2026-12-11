@@ -364,9 +364,9 @@ set_property(CACHE POM68K_JIT_BACKENDS PROPERTY STRINGS auto threaded x64 a64)
 # whose executeUntil() is the interpreter's (src/jit/JitEngineStub.cpp).
 # It is how the Mac layer is first brought up on Dirk Hoffmann's Moira,
 # whose core carries none of the fork's pomJit* seam.
-# OFF until the engine is rebuilt on that core (TODO.md): every machine and
-# every CI tier runs on the interpreter meanwhile.
-option(POM68K_JIT "Compile the JIT engine (OFF: interpreter only)" OFF)
+# ON since 2026-12-10 (owner's ruling: the engine runs by default wherever it
+# is faster and stable; JitEngine.cpp decides per family, the 68040 today).
+option(POM68K_JIT "Compile the JIT engine (OFF: interpreter only)" ON)
 set(POM68K_JIT_SOURCES
     src/jit/JitEngine.cpp src/jit/JitEngineCensus.cpp src/jit/JitEngineDirect.cpp src/jit/JitBlockCache.cpp src/jit/JitShiftVersions.cpp # layer 1
     src/jit/JitBackend.cpp       # layer 2 — backend registry and selection

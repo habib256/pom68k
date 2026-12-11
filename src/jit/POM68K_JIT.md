@@ -2,8 +2,10 @@
 
 > **State on `main` (2026-12-05, stage S1).** Everything below this box
 > describes the engine as it ran on the fork's core (`0139930a`), and is the
-> design it is being rebuilt to. On `main` the engine is compiled out by
-> default (`POM68K_JIT=OFF`) and rebuilt on Dirk Hoffmann's core by stages
+> design it is being rebuilt to. On `main` the engine is rebuilt on Dirk
+> Hoffmann's core by stages; since 2026-12-10 it is compiled in by default
+> again (`POM68K_JIT=ON`) and runs the 68040 on `direct040`, the other
+> families on the interpreter. Rebuilt by stages
 > (`TODO.md` § Phase 2). Stage S1 is a correctness scaffold: a
 > `-DPOM68K_JIT=ON` build has the engine and the `threaded` backend only,
 > on `jit::CpuSeam` (`src/jit/JitCpuSeam.h`), which is written from his
@@ -76,7 +78,8 @@
 > ADD/SUB/AND/OR/EOR and CLR to memory, CMPA, LEA, JSR and PEA, proves each
 > data translation once (`CpuSeam::pomDirectProbe`'s memo), and is `auto`'s
 > choice on the 68040 (`caps().autoFamilies`): −7.3 % against the
-> interpreter on the same bench, `-L 'm040|jit'` green under it.
+> interpreter on the same bench, `-L 'm040|jit'` green under it. With MOVEM
+> and the brief indexed modes (2026-12-10 (sixth)): −14.8 %.
 
 A **second execution engine**, living beside the Moira interpreter and never
 in front of it. It is the default on the fully proved 68040 family **and,

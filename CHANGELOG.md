@@ -1506,6 +1506,94 @@ Newest first.
 
 ---
 
+<a id="2026-12-11-jit-on-by-default"></a>
+## 2026-12-11 — `POM68K_JIT` is ON by default again: the 68040 runs on `direct040`, every other family on the interpreter; the machine tier green under it
+
+**The ruling.** The owner, 2026-12-10 evening: the engine runs by default
+wherever it saves time and is stable, family by family, and ruling Q1 (the
+68030 on the interpreter first) falls for any family that shows a gain. The
+68040 shows one (`direct040`, −14.8 % on the Quadra 605 bench, 2026-12-10
+(sixth)). The 68030 does not: `threaded` on `jit_bench_lcii` (2 000 frames,
+same-process ABBA ×3) is **6.0 % slower** than the interpreter (8.48 s
+against 8.00 s, fingerprint `64993b136b672652` on both arms), so it stays on
+the interpreter, as the 68000 and the 68020 do.
+
+**What changed.** `option(POM68K_JIT … ON)`; `Engine`'s default policy is
+the 68040 alone (`JitEngine.cpp`; `POM68K_CPU_ENGINE` still overrides it);
+only the gates of `cmake/pom68k_jit_admitted.tsv` register, as before.
+Two checks assumed the engine compiled in meant a native generator or a
+68040 machine: `gui_smoke_test` asked the built-in 68000 demo to switch to
+the JIT and waited for it (`GuiSmokeScenario` now asks a machine without an
+engine for the JIT and expects the interpreter, as in the JIT-off build);
+`docs_test` required both CI workflows to publish native JIT metrics
+whenever the engine is compiled in (now only when a native generator is,
+`POM68K_JIT_HAS_NATIVE`; the portable `direct040` has no native share to
+report). `CLAUDE.md` § JIT policy, `POM68K_JIT.md` and `TODO.md` say so.
+
+**Proof.** `-L 'm040|m030|etalon|jit'` in `build` (now the default
+configuration) with no environment: 468 of 468 green, 480 executions, the
+one known soft-skip (`STATUS.md`, Dec 11 00:33). Against the interpreter's
+machine tier of 2026-12-09 (`20261209-174128`), 376 verdicts equal, none
+changed; against the S2b leg run with `POM68K_CPU_ENGINE=jit`
+(`20261210-021301`), 406 equal, none changed. The asset-free tier of the new
+default: 200 of 200. The tier also carries queue patch 24 to every machine.
+
+<a id="2026-12-10-double-fault-tcflip"></a>
+## 2026-12-10 (sixth) — A bus error while an address-error frame is stacked halts (queue patch 24); `--tcflip` and why the memo's TC comparison caught nothing; `direct040` runs MOVEM and the indexed modes, 14.8 % faster than the interpreter
+
+**The fuzzer's seed 239 was the core's.** `jit_program_fuzz --mmu --mmuprot
+--mmupage --mmutt` let a `BusError` escape at seed 239, on `threaded` as on
+`direct040` (2026-12-10 (fifth) called it a harness limit: wrong). An
+address error stacked its frame on a page the MMU refused; the bus error
+of that write left `processException()` and `execute()`, on the reference
+interpreter too. [B] MC68040UM-1993 § 8.2.2 (PDF page 221): "If an address
+error occurs during the exception processing for a bus error, address
+error, or reset, a double bus fault occurs"; § 7.6.3 (page 185) and page 26:
+the processor halts until reset. Dirk's `processException()` halts on a bus
+error raised while `execBusError()` stacks its frame, not while
+`execAddressError()` does; his `master` (`8668f3d`) has the same gap.
+Queue patch 24 guards the address-error path alike (two lines, no state).
+`moira_double_fault_test` (68000, 68010, 68020, 68030, 68LC040, 68040: an odd
+JMP with the supervisor stack in a /BERR region) fails on all six without
+the patch and passes with it; `jit_program_fuzz_040_mmu_combined_test` (the
+four modes, 400 seeds, 239 among them) is green on both backends. Owner's
+ruling the same evening: nothing goes to Dirk for now; the patch stays local.
+
+**The TC comparison.** No gate caught the memo without its TC comparison
+(2026-12-10 (fifth)). The reason: `MMU040::setTC()` empties the ATCs at every
+TC write, so a stale entry is already invalid. The manual says otherwise:
+[B] MC68040UM-1993 § 3.7.4 (PDF page 83), "Reading or writing any of the MMU
+registers (URP, SRP, TCR, MMUSR, DTTR0, DTTR1, ITTR0, ITTR1) does not flush
+the ATCs", and § 3.1.2 (page 53). A divergence of the core from the manual,
+recorded (`TODO.md`), not patched. The fuzzer gains `--tcflip`: the page
+size flips (TC bit 14) at slice boundaries, identically on both cores,
+without PFLUSH; `jit_program_fuzz_040_tcflip_test` runs it. With `setTC()`'s
+flush removed for the experiment (restored), both backends still agree and
+the memo without its TC comparison fails (seeds 73, 156, 159): on a core
+that follows the manual the comparison is what keeps the memo exact. Kept.
+
+**MOVEM and the indexed modes in `direct040`.** MOVEM in both directions
+(`execMovemEaRg`, `execMovemRgEa`, 68020 path): the mask by `readI`, every
+transfer proved first inside one page of plain memory, the long form's
+read-ahead word and the word form's read past the end as data cycles, -(An)
+storing An minus the size when it is in the list, (An)+ written after the
+loop; cost from the 68020 column plus 4 per register. The brief indexed
+format (d8,An,Xn) and (d8,PC,Xn) as `computeEAbrief` forms it, for loads,
+stores, memory-to-memory MOVE, read-modify-write, CLR, CMPA, LEA and MOVEM;
+the full 68020 format is refused before any change. The fuzzer found one
+bug on the way: LEA (d8,An,Xn) had no base register in its decoded form.
+Mutations, each restored: MOVEM load and store costs, MOVEM.W without sign
+extension, -(An) in the list unadjusted, (An)+ not written back, the word
+form's last read and the long form's read-ahead dropped (both only seen
+through the ATC counters, by the MMU fuzzers), the index scale ignored, a
+.W index not sign-extended, the cost of a store to (d8,An,Xn), the full
+format accepted: each fails at least one gate. The cost of an indexed JSR
+fails none, so indexed JSR and PEA stay with Moira.
+
+**Measured** (`jit_bench`, Quadra 605, 6 000 frames, same-process ABBA ×3,
+fingerprint `905fd13f77a879d5` on both arms): interpreter 14.57 s,
+`direct040` 12.42 s, **−14.8 %**; 76.8 % of the instructions run directly.
+
 <a id="2026-12-10-jit-direct040-auto"></a>
 ## 2026-12-10 (fifth) — `direct040` runs absolute, PC-relative, memory-to-memory and read-modify-write forms, proves each data translation once, and becomes `auto`'s choice on the 68040: 7.3 % faster than the interpreter on the Quadra 605 bench, exactly
 
@@ -1565,8 +1653,8 @@ the DTT comparison and `--vmrte` fails; drop the TC comparison and nothing
 fails, because no mode changes TC (the page size) under a live ATC. That
 comparison is kept (one compare; settled by a mode that rewrites TC without
 PFLUSH). The fuzzer's `--mmu --mmuprot --mmupage --mmutt` together lets a
-`BusError` escape at seed 239 on `threaded` as on `direct040`: a limit of the
-harness, not of the backend (`TODO.md`).
+`BusError` escape at seed 239 on `threaded` as on `direct040`: the core's, not
+the harness's (2026-12-10 (sixth), queue patch 24).
 
 **`auto` on the 68040.** `direct040`'s `caps().autoFamilies` is now the
 68040, so a `POM68K_JIT=ON` build runs every 68040 machine on it, and every

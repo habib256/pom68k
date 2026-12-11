@@ -1264,9 +1264,13 @@ int main() {
             check(b->canEmit(0x4EB9), "direct040: JSR abs.l");
             check(b->canEmit(0x487A), "direct040: PEA d16(PC)");
             check(b->canEmit(0x4E56), "direct040: LINK A6,#d16");
-            check(!b->canEmit(0x48E7), "direct040: MOVEM stays with Moira");
+            check(b->canEmit(0x48E7), "direct040: MOVEM.L list,-(A7)");
+            check(b->canEmit(0x4CDF), "direct040: MOVEM.L (A7)+,list");
+            check(!b->canEmit(0x4CE7), "direct040: MOVEM <ea>,list has no -(An) form");
+            check(!b->canEmit(0x48DF), "direct040: MOVEM list,<ea> has no (An)+ form");
             check(!b->canEmit(0x082B), "direct040: BTST #imm,d16(A3) stays with Moira");
             check(!b->canEmit(0x4EB0), "direct040: JSR indexed stays with Moira");
+            check(b->canEmit(0x41F0), "direct040: LEA (d8,A0,Xn),A0, brief format");
             check(!b->canEmit(0x2F7A), "direct040: a PC-relative data read stays with Moira");
         }
         bool allNativeDescribed = true;

@@ -33,7 +33,7 @@ foreach(cpu_gate IN ITEMS
     fpu_context_test    # independent arithmetic state under nested/parallel CPUs
     berr020_test        # 020/EC020 software-completed format-$B cycles
     moira_rules_test fault_transparency_test # rule cells; each cycle faulted, RTE, same state
-    moira_state_test)   # instruction-boundary PMMU/FPU continuations
+    moira_state_test moira_double_fault_test) # boundary continuations; a double bus fault halts (queue patch 24)
     add_executable(${cpu_gate} tests/${cpu_gate}.cpp)
     target_link_libraries(${cpu_gate} PRIVATE moira)
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/known/${cpu_gate}.txt)
