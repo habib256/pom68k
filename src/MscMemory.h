@@ -323,9 +323,7 @@ public:
         // New profile only: preserve the byte layout of existing GSC states.
         if (hasCsc()) ar(csc_);
         if (isPb150()) ar(pb150_);
-        if constexpr (Ar::loading) {
-            if (jitGuard_) jitGuard_->invalidate();
-        }
+        if constexpr (Ar::loading) jitMapChanged();   // overlay_, ram_ and totalRam_ replaced
     }
 
 private:

@@ -341,7 +341,9 @@ uint8_t* MscMemory::dataSpan(uint32_t phys, uint32_t& len, bool write) {
 
 void MscMemory::jitMapChanged() {
     if (jitGuard_) jitGuard_->invalidate();
-    if (cpu_) cpu_->pomJitDtlbFlush();
+    // The map generation and the DTLB: what direct040's probe remembers of
+    // dataSpan() on the Duo 280's 68LC040 (CpuSeam::pomDirectProbe).
+    if (cpu_) cpu_->pomJitMapMoved();
 }
 
 uint8_t MscMemory::read8(uint32_t addr) {

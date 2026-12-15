@@ -392,9 +392,7 @@ public:
                scsi2DmaReadCycles_, scsi2DmaWriteCycles_, scsi2Debt_,
                eclipseC15Acc_);
         }
-        if constexpr (Ar::loading) {
-            if (jitGuard_) jitGuard_->invalidate();
-        }
+        if constexpr (Ar::loading) jitMapChanged();   // overlay_, ram_ and totalRam_ replaced
     }
 
 private:

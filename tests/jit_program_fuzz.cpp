@@ -141,10 +141,11 @@ public:
     uint64_t overlayDowns = 0;           // removals applied, every program
     mutable uint64_t overlaySpans = 0;   // dataSpan() answers that served kOverlay's page as RAM
     // What a board's jitMapChanged() does when the overlay moves: the write
-    // guard's map flag, the CPU's data TLB, the 68040 fetch window.
+    // guard's map flag, the CPU's map generation and data TLB, the 68040
+    // fetch window.
     void mapChanged() {
         if (guard) guard->invalidate();
-        pomJitDtlbFlush();
+        pomJitMapMoved();
         closeFetchWindow();
     }
     void raiseOverlay() { overlayUp = true; overlayLatch = false; mapChanged(); }

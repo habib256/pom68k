@@ -447,9 +447,11 @@ void CentrisMemory::jitMapChanged() {
     if (jitGuard_) jitGuard_->invalidate();
     // J3: the interpreter's data window bypasses this map entirely, so a
     // remap the MMU cannot see (the boot overlay flip writes no ATC) has
-    // to reach the CPU's DTLB directly — the guard above is only serviced
-    // by the JIT engine's own loop, which the interpreter never enters.
-    if (cpu_) cpu_->pomJitDtlbFlush();
+    // to reach the CPU directly — the guard above is only serviced by the
+    // JIT engine's own loop, which the interpreter never enters. The map
+    // generation moves with it (its DTLB flushed), which retires what
+    // direct040's probe remembers of dataSpan() (CpuSeam::pomDirectProbe).
+    if (cpu_) cpu_->pomJitMapMoved();
     // The 68040's fetch window (queue patch 19) holds a host pointer for a
     // logical page; an overlay flip moves the bytes behind the physical page
     // without touching the MMU, so its epoch cannot see it.

@@ -256,6 +256,16 @@ public:
     // (pomJitMmuGen moves with every map move and host-byte change).
     struct PomDirectIoMemo { u32 page = 1, gen = 0; bool valid = false; };
     PomDirectIoMemo pomDirectIoMemo[2];
+    // The span the board's dataSpan() answered inside a physical page, per
+    // (direction, page): [base, base + len) is host bytes at `host`, under
+    // map generation `gen`. The boards move the generation when their map
+    // moves (jitMapChanged(): the overlay, a ROM reload; a save-state load),
+    // so a hit is the answer the board would give; a short or outside access
+    // asks the board. jit_program_fuzz --overlay is its gate. kPomSpanMemo
+    // false asks the board at every access (an A/B switch).
+    static constexpr bool kPomSpanMemo = true;
+    struct PomDirectSpanMemo { u32 page = 0, gen = 0, base = 0, len = 0; uint8_t* host = nullptr; };
+    PomDirectSpanMemo pomDirectSpanMemo[2][16];
     // Set by pomDirectProbe(): the last refusal was the board's dataSpan()
     // alone, after a translation the probe proved (an ATC hit or no MMU);
     // pomDirectLastPhys is its physical address.
@@ -308,12 +318,28 @@ public:
             pomDirectLastDevice = true; pomDirectLastPhys = phys;
             return nullptr;
         }
+        PomDirectSpanMemo& sm = pomDirectSpanMemo[write][(phys >> 12) & 15];
+        if (kPomSpanMemo && sm.page == (phys >> 12) && sm.gen == pomJitMmuGen && phys >= sm.base &&
+            phys - sm.base < sm.len && sm.len - (phys - sm.base) >= size)
+            return sm.host + (phys - sm.base);
         u32 len = 0;
         uint8_t* p = pomDataSpanFn ? pomDataSpanFn(pomDataSpanSelf, phys, len, write) : nullptr;
         if (!p) {
             io = {phys >> 12, pomJitMmuGen, true};
             pomDirectLastDevice = true; pomDirectLastPhys = phys;
             return nullptr;
+        }
+        if (kPomSpanMemo) {
+            // From the page's first byte when the board answers the same
+            // span there, so that an access below this one hits as well (a
+            // stack pushed downwards); else from this byte.
+            const u32 lo = phys & ~0xFFFu, off = phys - lo;
+            u32 lenLo = 0;
+            uint8_t* q = off ? pomDataSpanFn(pomDataSpanSelf, lo, lenLo, write) : nullptr;
+            if (q && q + off == p && lenLo == len + off)
+                sm = {phys >> 12, pomJitMmuGen, lo, lenLo, q};
+            else
+                sm = {phys >> 12, pomJitMmuGen, phys, len, p};
         }
         return len >= size ? p : nullptr;
     }

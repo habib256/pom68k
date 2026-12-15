@@ -289,9 +289,7 @@ public:
            scsiDmaReadCycles_, scsiDmaWriteCycles_,
            ascCycAcc_, swimLastCpu_, swimCycAcc_,
            viaEClock_, tickAcc_, secAcc_, sccDebt_, scsiDebt_);
-        if constexpr (Ar::loading) {
-            if (jitGuard_) jitGuard_->invalidate();
-        }
+        if constexpr (Ar::loading) jitMapChanged();   // overlay_, ram_ and totalRam_ replaced
     }
 
 private:
