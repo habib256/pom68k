@@ -593,11 +593,10 @@ private:
             default: break;
         }
     }
+    // Every word the instruction reads after its opcode: its extension
+    // words, then the prefetch, pc + 2 to pc + 2 * words
     static bool wordsCovered(CpuSeam& cpu, const DirectInstr& d) {
-        const uint32_t pc = cpu.pomReg().pc;
-        for (unsigned k = 1; k <= d.words; k++)
-            if (!cpu.pomDirectCovers(pc + 2 * k)) return false;
-        return true;
+        return cpu.pomDirectCoversSpan(cpu.pomReg().pc + 2, d.words);
     }
     // writeM's bytes and the write guard, as the board's write16 notes them
     static void storeN(CpuSeam& cpu, uint8_t* p, uint32_t phys, int size, uint32_t v) {
@@ -877,7 +876,7 @@ private:
     // own path, which reopens the window and may fault (the caller runs
     // guarded, near() false).
     static bool near(CpuSeam& cpu, uint32_t newpc) {
-        return cpu.pomDirectCovers(newpc) && cpu.pomDirectCovers(newpc + 2);
+        return cpu.pomDirectCoversSpan(newpc, 2);
     }
     static POM_DIRECT_INLINE void fullPrefetchAt(CpuSeam& cpu, uint32_t newpc, bool poll, bool isNear) {
         if (isNear) {
@@ -941,7 +940,7 @@ private:
             }
             case Op::LinkW: {
                 // readI<Word>, POLL_IPL, push(An, or A7 - 4 on the 68040), An = sp, sp += d, prefetch
-                if (!cpu.pomDirectCovers(r.pc + 2) || !cpu.pomDirectCovers(r.pc + 4)) return false;
+                if (!cpu.pomDirectCoversSpan(r.pc + 2, 2)) return false;
                 const uint32_t sp = r.sp - 4;
                 uint32_t phys;
                 uint8_t* p = cpu.pomDirectProbe(sp, 4, true, phys);
@@ -1142,7 +1141,7 @@ private:
                     cpu.pomDirectEnd(4);
                     return true;
                 }
-                if (!cpu.pomDirectCovers(oldpc + 2) || !cpu.pomDirectCovers(oldpc + 4)) return false;
+                if (!cpu.pomDirectCoversSpan(oldpc + 2, 2)) return false;
                 cpu.pomDirectBegin();
                 cpu.pomDirectReadExt();
                 cpu.pomDirectPrefetchPoll();
@@ -1153,7 +1152,7 @@ private:
                 if (cond(r, d.imm)) return false;
                 if ((r.d[d.ry] & 0xFFFF) == 0) return false;
                 const uint32_t newpc = r.pc + uint32_t(int32_t(int16_t(cpu.getIRC())));
-                if (!cpu.pomDirectCovers(newpc) || !cpu.pomDirectCovers(newpc + 2)) return false;
+                if (!cpu.pomDirectCoversSpan(newpc, 2)) return false;
                 cpu.pomDirectBegin();
                 cpu.pomDirectFetchFirstAt(newpc);
                 r.d[d.ry] = (r.d[d.ry] & 0xFFFF0000u) | ((r.d[d.ry] - 1) & 0xFFFFu);
@@ -1185,8 +1184,7 @@ private:
         // MOVE SR,Dn in user mode is Moira's privilege exception
         if (d.op == Op::MoveSrD && !r.sr.s) return false;
         // Every word the instruction reads: its extension words, then the prefetch
-        for (unsigned k = 1; k <= d.words; k++)
-            if (!cpu.pomDirectCovers(r.pc + 2 * k)) return false;
+        if (!wordsCovered(cpu, d)) return false;
         cpu.pomDirectBegin();
         switch (d.op) {
             case Op::Moveq:

@@ -124,6 +124,24 @@ public:
                fetchWindow.epoch == mmu.mmu040.epoch &&
                fetchWindow.super == reg.sr.s && fcSource == 0;
     }
+    // pomDirectCovers() of each of the `words` words from `addr` (words >= 1),
+    // for an instruction's extension words and its prefetch: the terms that
+    // do not depend on the address once, the parity of the first word (every
+    // word has it), and the range of the first and the last word. Exact: the
+    // range is the interval [base, base + limit) and limit is a page mask
+    // (openFetchWindow), far below 2^32 - 2 * words, so a run of words whose
+    // first offset is below limit cannot wrap before its last; the first and
+    // the last inside means every word between them is. A closed window has
+    // no host and a limit of 0.
+    bool pomDirectCoversSpan(u32 addr, u32 words) const {
+        if constexpr (!MOIRA_FETCH_WINDOW) return false;
+        const u32 limit = fetchWindow.limit;
+        return fetchWindow.host != nullptr && !dataCycle.completed && (addr & 1) == 0 &&
+               addr - fetchWindow.base < limit &&
+               addr + 2 * (words - 1) - fetchWindow.base < limit &&
+               fetchWindow.epoch == mmu.mmu040.epoch &&
+               fetchWindow.super == reg.sr.s && fcSource == 0;
+    }
     // readInstr<C68020, poll ? POLL : 0>(addr) on its window path.
     u16 pomDirectReadInstr(u32 addr, bool poll) {
         if constexpr (MOIRA_EMULATE_FC) fcl = moira::FC::USER_PROG;
