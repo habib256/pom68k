@@ -29,7 +29,7 @@
 //   jit_program_fuzz [--model 0|20|30|40] [--seeds N] [--first S] [--extra S,S..]
 //                    [--len N] [--raw PERMILLE] [--slices N] [--budget CYCLES]
 //                    [-v] [--trace] [--shrink] [--bisect] [--watch-jit]
-//                    [--patch ADDR=WORD] [--progress] [--smc] [--irq] [--irq-timed] [--fpu] [--ext] [--ext2] [--lc040] [--sys] [--fpexc] [--savestate] [--dcache] [--mmu] [--mmuprot] [--mmutt] [--mmupage] [--tcflip] [--vmrte] [--devport]
+//                    [--patch ADDR=WORD] [--progress] [--smc] [--irq] [--irq-timed] [--fpu] [--ext] [--ext2] [--lc040] [--sys] [--fpexc] [--savestate] [--dcache] [--mmu] [--mmuprot] [--mmutt] [--mmupage] [--tcflip] [--vmrte] [--devport] [--overlay]
 //
 // A failure prints the seed; `--first S --seeds 1 -v` replays it alone.
 // `--shrink` turns body instructions into NOPs while a divergence remains,
@@ -101,11 +101,66 @@ void onCrash(int sig, siginfo_t* info, void* uc) {
 bool gDevPort = false;
 constexpr uint32_t kPort = 0x00018000;
 
+// --overlay: an overlay over one page of the data area, the boards'
+// overlay_ (Q605Memory, CentrisMemory, Q700Memory, Q630Memory, MscMemory)
+// with the code left running beside it. While it is up the page reads ROM
+// bytes and drops stores, and dataSpan() refuses it; while it is down
+// dataSpan() serves it as RAM and the switch page as ROM, for reads. A read
+// of the switch page under the overlay latches its removal, applied at the
+// next slice boundary; the overlay goes back up at random slice boundaries
+// (the warm restart's re-arm, Q605Memory::consumeRestart). Each move makes
+// the boards' own announcement (FuzzCpu::mapChanged). The interpreter sees
+// the overlay on every bus access; a cache of a dataSpan() answer that
+// outlives a move reads or writes the RAM behind the ROM.
+// On the boards themselves codeSpan() refuses everything while the overlay
+// is up, so no direct instruction runs under it; here the program keeps
+// running directly and meets every answer dataSpan() has given before.
+// The moves are made between slices because a board's announcement closes
+// the fetch window, which a direct instruction does not survive in its
+// middle.
+bool gOverlay = false;
+constexpr uint32_t kOverlay = 0x00014000;
+constexpr uint32_t kSwitch = 0x00016000;
+const uint8_t* overlayRom() {
+    static const auto rom = [] {
+        std::vector<uint8_t> r(0x1000);
+        for (uint32_t i = 0; i < r.size(); i++) r[i] = uint8_t(i * 0x3B + 0xC5);
+        return r;
+    }();
+    return rom.data();
+}
+
 class FuzzCpu : public MoiraCompat {
 public:
     FuzzCpu() : mem(1 << 24, 0) {}
     std::vector<uint8_t> mem;
     mutable uint64_t portReads = 0;   // --devport
+    // --overlay: the overlay's state and its moves (both directions)
+    bool overlayUp = false;
+    bool overlayLatch = false;           // the switch page was read under the overlay
+    uint64_t overlayDowns = 0;           // removals applied, every program
+    mutable uint64_t overlaySpans = 0;   // dataSpan() answers that served kOverlay's page as RAM
+    // What a board's jitMapChanged() does when the overlay moves: the write
+    // guard's map flag, the CPU's data TLB, the 68040 fetch window.
+    void mapChanged() {
+        if (guard) guard->invalidate();
+        pomJitDtlbFlush();
+        closeFetchWindow();
+    }
+    void raiseOverlay() { overlayUp = true; overlayLatch = false; mapChanged(); }
+    void lowerOverlay() { overlayUp = overlayLatch = false; overlayDowns++; mapChanged(); }
+    static bool inOverlay(moira::u32 a) { return gOverlay && (a & 0xFFF000) == kOverlay; }
+    static bool inSwitch(moira::u32 a) { return gOverlay && (a & 0xFFF000) == kSwitch; }
+    // Where the plain RAM that holds `p` ends: the next page that is not
+    // RAM (the device port, the switch page, the overlay while it is up).
+    // `code`: for fetches, which never take the two overlay pages.
+    uint32_t ramEnd(uint32_t p, bool code) const {
+        uint32_t end = uint32_t(mem.size());
+        if (gDevPort && p < kPort) end = std::min(end, kPort);
+        if (gOverlay && p < kSwitch) end = std::min(end, kSwitch);
+        if (gOverlay && p < kOverlay && (code || overlayUp)) end = std::min(end, kOverlay);
+        return end;
+    }
     jit::CodeGuard* guard = nullptr;
     // --trace: report interpreter stores into the program itself.
     uint32_t watchLo = 1, watchHi = 0;
@@ -162,8 +217,8 @@ public:
 private:
     const moira::u8* fetchSpan(moira::u32 phys, moira::u32& len) const override {
         len = 0;
-        if (phys >= (1u << 24) || inPort(phys)) return nullptr;
-        len = (gDevPort && phys < kPort) ? kPort - phys : (1u << 24) - phys;
+        if (phys >= (1u << 24) || inPort(phys) || inOverlay(phys) || inSwitch(phys)) return nullptr;
+        len = ramEnd(phys, true) - phys;
         ++fetchSpans;
         return mem.data() + phys;
     }
@@ -187,14 +242,23 @@ public:
 private:
     moira::u8 read8(moira::u32 a) const override {
         if (inPort(a)) return moira::u8(portReads++ * 0x9D + 0x31);
+        if (inSwitch(a)) {
+            if (overlayUp) const_cast<FuzzCpu*>(this)->overlayLatch = true;
+            return overlayRom()[a & 0xFFF];
+        }
+        if (overlayUp && inOverlay(a)) return overlayRom()[a & 0xFFF];
         return mem[a & 0xFFFFFF];
     }
     moira::u16 read16(moira::u32 a) const override {
-        if (inPort(a)) { const moira::u8 hi = read8(a); return moira::u16(hi << 8 | read8(a + 1)); }
+        if (inPort(a) || inSwitch(a) || inOverlay(a)) {
+            const moira::u8 hi = read8(a);
+            return moira::u16(hi << 8 | read8(a + 1));
+        }
         return moira::u16((mem[a & 0xFFFFFF] << 8) | mem[(a + 1) & 0xFFFFFF]);
     }
     void write8(moira::u32 a, moira::u8 v) const override {
         auto& self = *const_cast<FuzzCpu*>(this);
+        if (inSwitch(a) || (overlayUp && inOverlay(a))) return;   // ROM: the store is dropped
         if (self.guard) self.guard->note(a & 0xFFFFFF, 1);
         if ((a & 0xFFFFFF) >= watchLo && (a & 0xFFFFFF) < watchHi)
             std::printf("    %s store $%06X <- $%02X by PC=%08X clock=%lld\n",
@@ -222,16 +286,30 @@ jit::MemoryHooks hooks(FuzzCpu* cpu) {
         // The port is I/O for fetches too: a board's codeSpan refuses its
         // register pages, and a jump into one (PEA/RTS onto $18xxx) must
         // reach the bus on both sides.
-        if (p >= c.mem.size() || FuzzCpu::inPort(p)) { len = 0; return nullptr; }
-        len = uint32_t(c.mem.size()) - p;
-        if (gDevPort && p < kPort) len = std::min(len, kPort - p);   // stop before the port
+        if (p >= c.mem.size() || FuzzCpu::inPort(p) || FuzzCpu::inOverlay(p) || FuzzCpu::inSwitch(p)) {
+            len = 0;
+            return nullptr;
+        }
+        len = c.ramEnd(p, true) - p;   // stop before the port and the overlay's pages
         return c.mem.data() + p;
     };
-    h.dataSpan = [](void* s, uint32_t p, uint32_t& len, int) -> uint8_t* {
+    h.dataSpan = [](void* s, uint32_t p, uint32_t& len, int write) -> uint8_t* {
         auto& c = *static_cast<FuzzCpu*>(s);
-        if (p >= c.mem.size() || FuzzCpu::inPort(p)) { len = 0; return nullptr; }
-        len = uint32_t(c.mem.size()) - p;
-        if (gDevPort && p < kPort) len = std::min(len, kPort - p);   // stop before the port
+        len = 0;
+        if (p >= c.mem.size() || FuzzCpu::inPort(p)) return nullptr;
+        // --overlay: the switch page is ROM, readable once the overlay is
+        // down (Q605Memory::dataSpan's ROM window); the covered page is RAM
+        // only then.
+        if (FuzzCpu::inSwitch(p)) {
+            if (write || c.overlayUp) return nullptr;
+            len = 0x1000 - (p & 0xFFF);
+            return const_cast<uint8_t*>(overlayRom()) + (p & 0xFFF);
+        }
+        if (FuzzCpu::inOverlay(p)) {
+            if (c.overlayUp) return nullptr;
+            c.overlaySpans++;
+        }
+        len = c.ramEnd(p, false) - p;   // stop before the port and the overlay's pages
         return c.mem.data() + p;
     };
     h.setGuard = [](void* s, jit::CodeGuard* g) { static_cast<FuzzCpu*>(s)->guard = g; };
@@ -856,6 +934,9 @@ MoiraFpu fpuModelFor(moira::CPUModel model) {
 void load(FuzzCpu& cpu, moira::CPUModel model, const Program& p, uint32_t ramSeed) {
     std::fill(cpu.mem.begin(), cpu.mem.end(), 0);
     cpu.portReads = 0;          // --devport: one divergence must not leak into later seeds
+    // --overlay: every program starts under the overlay, as a board leaves
+    // reset (Q605Memory::reset: overlay_ = true, jitMapChanged()).
+    if (gOverlay) cpu.raiseOverlay();
     auto put16 = [&](uint32_t a, uint16_t v) { cpu.mem[a] = uint8_t(v >> 8); cpu.mem[a + 1] = uint8_t(v); };
     auto put32 = [&](uint32_t a, uint32_t v) { put16(a, uint16_t(v >> 16)); put16(a + 2, uint16_t(v)); };
     for (uint32_t v = 0; v < 256; v++) put32(v * 4, kHandler);
@@ -1100,6 +1181,8 @@ bool same(FuzzCpu& a, FuzzCpu& b, std::string& why) {
         return false;
     };
     if (a.portReads != b.portReads) return diff("device-port reads", a.portReads, b.portReads);
+    if (a.overlayUp != b.overlayUp) return diff("overlay up", a.overlayUp, b.overlayUp);
+    if (a.overlayLatch != b.overlayLatch) return diff("overlay latch", a.overlayLatch, b.overlayLatch);
     if (a.getPC0() != b.getPC0()) return diff("PC", a.getPC0(), b.getPC0());
     if (a.getClock() != b.getClock()) return diff("clock", a.getClock(), b.getClock());
     for (int i = 0; i < 8; i++)
@@ -1212,6 +1295,7 @@ int main(int argc, char** argv) {
         else if (a == "--tracebit") gTraceBit = true;
         else if (a == "--t0only") gTraceBit = gT0Only = true;
         else if (a == "--devport") gDevPort = true;
+        else if (a == "--overlay") gOverlay = true;
         else if (a == "--stats") stats = true;
         else if (a == "--extra" && i + 1 < argc) {
             // Comma-separated seeds run after the range: the regressions.
@@ -1295,6 +1379,7 @@ int main(int argc, char** argv) {
     // whose states differ.
     moira::i64 c0 = 0, target = 0;
     uint64_t saves = 0;          // --savestate: round trips taken
+    uint64_t overlayRaises = 0;  // --overlay: re-arms at slice boundaries
     Totals retired;              // counters of engines replaced by --savestate
     long long fixedTarget = 0;   // --bisect: one slice to exactly c0 + this
     auto attempt = [&](const Program& p, uint64_t s, std::string& why) {
@@ -1324,6 +1409,7 @@ int main(int argc, char** argv) {
         Rng irqR{s * 0x5851F42D4C957F2Dull + 3};
         Rng traceR{s * 0xDA942042E4DD58B5ull + 5};
         Rng tcR{s * 0x9E3779B97F4A7C15ull + 7};
+        Rng ovR{s * 0xD1B54A32D192ED03ull + 11};
         bool asserted = false;
         for (uint32_t k = 0; k < slices && ok; k++) {
             target += asserted ? 20 + (long long)irqR.below(400)
@@ -1361,6 +1447,10 @@ int main(int argc, char** argv) {
                 auto fresh = std::make_unique<FuzzCpu>();
                 fresh->mem = nat->mem;
                 fresh->portReads = nat->portReads;
+                fresh->overlayUp = nat->overlayUp;
+                fresh->overlayLatch = nat->overlayLatch;
+                fresh->overlayDowns = nat->overlayDowns;
+                fresh->overlaySpans = nat->overlaySpans;
                 fresh->setModel(m);
                 fresh->setFPUModel(fpuModelFor(m));
                 sav::Reader rd(blob.data(), blob.size());
@@ -1433,6 +1523,17 @@ int main(int argc, char** argv) {
                 const moira::u32 dtt = ref->getDTT0() ? 0 : 0xC000;
                 ref->setDTT0(dtt);
                 nat->setDTT0(dtt);
+            }
+            // --overlay: a latched removal, or the warm restart's re-arm,
+            // identically on both cores, under whatever the translated side
+            // has proved about the page.
+            if (ok && gOverlay && ref->overlayLatch) {
+                ref->lowerOverlay();
+                nat->lowerOverlay();
+            } else if (ok && gOverlay && !ref->overlayUp && ovR.chance(500)) {
+                ref->raiseOverlay();
+                nat->raiseOverlay();
+                overlayRaises++;
             }
             if (ok && gIrq && !gIrqTimed) {
                 uint8_t level = 0;
@@ -1623,6 +1724,18 @@ int main(int argc, char** argv) {
                     (unsigned long long)ref->fetchSpans, (unsigned long long)nat->fetchSpans);
         if (ref->fetchSpans != 0 || config.fetchWindow != (nat->fetchSpans > 0)) {
             std::printf("[jit_program_fuzz] FAIL: the fetch window did not run as configured\n");
+            return 1;
+        }
+    }
+    // --overlay proves something only if the overlay moved both ways and
+    // the translated side was handed the covered page as RAM.
+    if (gOverlay) {
+        std::printf("[jit_program_fuzz] overlay: taken down %llu time(s), raised %llu, "
+                    "covered page served as RAM %llu time(s)\n",
+                    (unsigned long long)ref->overlayDowns, (unsigned long long)overlayRaises,
+                    (unsigned long long)nat->overlaySpans);
+        if (ref->overlayDowns == 0 || overlayRaises == 0 || nat->overlaySpans == 0) {
+            std::printf("[jit_program_fuzz] FAIL: the overlay never moved, or never reached the probe\n");
             return 1;
         }
     }
