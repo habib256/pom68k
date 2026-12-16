@@ -635,6 +635,8 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-16 (night) — The Duo 280 never opened the 68040 fetch window, so `direct040` ran none of its instructions and the default JIT booted it slower than the interpreter; armed, its boot to the Finder takes 15.7 s instead of 40 s; its first lockstep finds a `direct040` defect: a MOVE memory-to-memory whose source misses the data ATC wrote through a destination the miss had evicted](#2026-12-16-duo280-window)
+- [2026-12-16 (evening) — Branch `jit/open-items` merged after its release-configuration tier on the M4 (472 gates, only `docs_test` red, for the registry it adds); `direct040` 6.4 % faster on the merged tree, −32 to −34 % against the interpreter on the M4](#2026-12-16-open-items-merged)
 - [2026-12-16 — `direct040`: a gate holds both range terms of the fetch-window test (`--pagecross`); a direct instruction crashes when its own bus access closes the window, fixed on a branch and not merged](#2026-12-16-direct040-pagecross)
 - [2026-12-16 — `iifx_persist_etalon`: the Finder's New Folder item is disabled for a few ticks after the desktop is drawn, and a Cmd-N taken then creates nothing; the gate waits for the item, the blind second gesture is removed; the core before the rebase fails the same way 5 frames later](#2026-12-16-iifx-new-folder)
 - [2026-12-16 — `direct040` picks each instruction's handler when it decodes it and remembers the board's span per page: 27 % faster than the interpreter on the x86-64 host where it was 12.9 %; a gate for a board map that moves under a remembered span](#2026-12-16-direct040-step)
@@ -1507,6 +1509,136 @@ Newest first.
 - **2026-07-14** — [M4.5: SingleStepTests/680x0 — 1 000 058 / 1 000 060](#2026-07-14--m45-singlesteptests680x0--1-000-058--1-000-060)
 - **2026-07-14** — [M4 complete: cycle-accurate boot hardware](#2026-07-14--m4-complete-cycle-accurate-boot-hardware)
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
+
+---
+
+<a id="2026-12-16-duo280-window"></a>
+## 2026-12-16 (night) — The Duo 280 never opened the 68040 fetch window, so `direct040` ran none of its instructions and the default JIT booted it slower than the interpreter; armed, its boot to the Finder takes 15.7 s instead of 40 s; its first lockstep finds a `direct040` defect: a MOVE memory-to-memory whose source misses the data ATC wrote through a destination the miss had evicted
+
+**The window.** `MscCpu` derives from `MoiraCpu`, not from `Moira040Cpu`,
+and never called `setFetchWindow()`: the Duo 280's 68LC040 fetched every
+word through the MMU and `read16()` under both engines, and `direct040`,
+which reads only through the window, declined every instruction, leaving
+the engine's step in front of Moira's handler. `MscMemory::jitMapChanged()`
+did not close the window (`TODO.md` named that omission), and
+`MscMemory::reset()` re-armed the overlay without announcing it, where
+`Q605Memory::reset()` does. All three are fixed (`9ab6c340`).
+`fetch_window040_test` gains the Duo 280 case (MSC map and wrapper, the
+Quadra 605 case's program, the overlay raised by the host under an open
+RAM window, compared after every instruction); without `closeFetchWindow()`
+it diverges at instruction 0, without the announcement at instruction 501,
+without `setFetchWindow()` the window never opens.
+
+Duo 280 boot to the Finder (`duo280_boot_etalon`, wall clock of the
+whole gate), release configuration on the M4, 2026-12-17 01:57-02:07, each
+run started under a 1-minute load of 1.5; `POM68K_JIT_FETCH=0` gives the
+tree before on the same binary. The pixel pin `b3ff3ec5fa047eb3` is the
+same in every run:
+
+| `94945bcf` | JIT | interpreter |
+|---|---|---|
+| fetch window off (the tree before) | 40.12 s | 38.62 s |
+| fetch window on | 15.65-16.21 s | 22.90 s |
+
+In the `m040|m030|etalon|jit` tier on `09cd8a0d` the four Duo 280/280c
+boots took 16.8-17.0 s where they took 40.1-41.0 s on `be3518c5`.
+
+**The defect.** `jit_lockstep_board_test` had no Duo 280; with one
+(interpreter without the window against `direct040` with it, the
+engine's default window loop), the tree with the window fails at step
+1 199 421 (clock 2 427 241 144) on the core checksum alone: the data ATC
+holds the pages `$0` and `$600000` in swapped ways of one set.
+`POM68K_JIT_LOCKSTEP_CORE_DIFF=1`, new, names the differing items of
+`Moira::serialize()`; one instruction apart the first difference is the
+ROM's `MOVE.L (A0)+,(A1)+` copy at `$4080C990`, after which the
+interpreter's set holds `$600000` where `direct040`'s still holds
+`$40800000`. `runMoveMM` proved both addresses before the source's access;
+a source through Moira's `read()` that misses the ATC inserts its page at
+the replacement counter's way, which can be the destination's entry, and
+`direct040` then stored through the pointer proved before, where
+`execMove`'s `write()` misses and inserts again. Its only test, the map
+generation (the `--overlaynow` case), cannot see an eviction. The probe is
+now asked again after a source through Moira (`09cd8a0d`): 2 000 000 steps
+identical, clock and whole RAM included. Without any destination check the
+lockstep fails at the same step and `jit_program_fuzz_040_overlaynow_test`
+at seed 115. Under `threaded` (`execute()` behind the window) the same
+comparison was already identical, so the window was never in question. No
+other `direct040` handler proves two addresses (MOVEM's span lies in one
+page). Why the Quadra boards' locksteps never met the case is not
+established. The clock agreed here too (Moira's table walk charges no
+cycles), so only the ATC's content showed it. Gates:
+`jit_lockstep_board_duo280_direct040_test` (`m040`, 2 000 000 steps,
+20 s on the M4), and its asset-free twin `jit_program_fuzz_040_atcset_test`
+(`--atcset`: A0..A6 on seven pages 64 KB apart, all in set 0 of the data
+ATC; with the code before or with no destination check, 6 of 300 seeds
+fail on the core checksum, the first at seed 3; 1.4 s).
+
+**The deadline.** `MscCpu` also lacked `Moira040Cpu`'s two engine hooks,
+the peripheral deadline (`setPeriphDeadline`) and the idle `sync()` taps
+(`setSyncTapsIdle`), which let a direct instruction charge its own cycles
+between two device deadlines (worth −5.9 % on the Quadra 605, 2026-12-11).
+Its `catchUp()` is `Moira040Cpu::catchUp()` without taps, so the Duo 280
+gets them (`94945bcf`); the lockstep stays identical over its 2 000 000
+steps, clock included, against a reference that runs `sync()` at every
+instruction. Same boot, `09cd8a0d` (without) against `94945bcf` (with), JIT, A B B A
+twice: 16.27-16.78 s without, 15.65-16.21 s with, medians 16.29 and 15.74 s
+(−3.4 %), the order the same in each of the four pairs.
+
+**Tiers**, release configuration, AArch64, in the `pom68k-dev` worktree:
+`m040|m030|etalon|jit` on `09cd8a0d`
+(`build-dev/tier-runs/20261216-214439-09cd8a0d`): 473 of 473 finished, 484
+executed, the same soft-skip, `docs_test` red for the registry only;
+`run_tier.py diff` against `be3518c5`: 485 same verdicts, 0 changed, the
+new lockstep in B only; three gates that ran together while this host
+compiled another tree drifted +30 to +36 % (`duo_persist_etalon`, a Duo 230,
+back to 87.8 s in the next run). Recorded in `STATUS.md`. Then the gates
+`94945bcf` and `1e6d97fb` touch (`duo|pb150|msc|fetch_window|store_inventory|
+direct040|jit_program_fuzz_040|jit_lockstep_test|docs_test`, 62 gates,
+`20261217-010236-1e6d97fb`): all green but `docs_test` (registry), the
+three WebAssembly pins skipped (no Emscripten tree here); 64 verdicts
+equal to the tier's, 0 changed.
+
+---
+
+<a id="2026-12-16-open-items-merged"></a>
+## 2026-12-16 (evening) — Branch `jit/open-items` merged after its release-configuration tier on the M4 (472 gates, only `docs_test` red, for the registry it adds); `direct040` 6.4 % faster on the merged tree, −32 to −34 % against the interpreter on the M4
+
+The three commits of `jit/open-items` (`02b3aa32`, `17f4c50f`, `320488d4`;
+`CHANGELOG.md` 2026-12-16, `direct040-pagecross`) are on `main` as
+`b5eb8512`, `b0b1bdb1` and `be3518c5`; the pagecross commit the branch also
+carried was already there. The one conflict was the admission line of
+`jit_program_fuzz_040_overlaynow_test`, which now points at the entry that
+describes it.
+
+The tier that `TODO.md` owed, `m040|m030|etalon|jit` in the release
+configuration (`POM68K_LTO=ON`, `POM68K_NATIVE=ON`) on `be3518c5`, AArch64
+(`build-dev/tier-runs/20261216-172234-be3518c5` in the `pom68k-dev`
+worktree): 472 of 472 finished, 483 executed, one soft-skip
+(`cd_pressed_toc_etalon`, no pressed disc on this host), one red,
+`docs_test`, whose only complaint was `STATUS.md`'s registry missing the
+gate the branch adds; recorded in `STATUS.md`. The eight gates the x86-64
+release tier of the morning never ran (six `persist`, `q700_soak_etalon`,
+`lcii_floppy_etalon`) are among the green.
+
+`jit_bench` (Quadra 605, 3 000 frames, ABBA ×3 in one process) built in
+that configuration. In the evening, `80a8da17` (`main`) against
+`be3518c5` (the branch), alternated A B B A twice, gave `direct040`
+3.76-3.80 s against 3.55-3.61 s, but under `HOST BUSY` in all eight runs.
+Measured again on 2026-12-17 01:39-01:57, each run started under a
+1-minute load of 1.5 and none flagged, `80a8da17` against the branch's
+head `94945bcf` (which adds the next entry's changes; none touches the
+Quadra 605's path but the re-proved destination, on a source through
+Moira), A B B A twice; fingerprint `ab22180f604bf087` in every arm:
+
+| tree | `direct040` | interpreter | against the interpreter |
+|---|---|---|---|
+| `main` `80a8da17` | 3.73-3.76 s | 5.25-5.27 s | −28.5 to −29.2 % |
+| branch `94945bcf` | 3.49-3.55 s | 5.16-5.29 s | −32.1 to −34.1 % |
+
+`direct040` is 6.4 % faster on the branch (medians 3.745 and 3.505 s),
+the interpreter unchanged. Where it comes from is not profiled: the
+instance of `runLoad`/`runStore`/`runMoveMM` that only touches plain
+memory reads its words through the window without the bus copy's tests.
 
 ---
 

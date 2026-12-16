@@ -60,7 +60,7 @@ le 68040 sur `direct040` (les gates JIT admis s'enregistrent). Bascule et
 Tout le reste (jalons produit, vitesse hors CPU, NeoST, dépôt) est après les
 deux phases, hors du chemin principal.
 
-**Reprendre ici (état au 2026-12-15, sur l'hôte x86-64).**
+**Reprendre ici (état au 2026-12-17, sur le M4 ; avant, 2026-12-15 sur l'hôte x86-64).**
 La base de Moira est `990e3d5` depuis le 2026-12-15 (`CHANGELOG.md`
 2026-12-15) avec 23 correctifs locaux : Dirk a fusionné cinq PR 68030 du
 fork du propriétaire (#63-#67 : temps de CMP/CMPA, de JSR/BSR/RTS et de
@@ -89,8 +89,14 @@ palier : `sonora_persist_etalon`, `centris_persist_etalon`,
 `q605_persist_etalon`, `q630_persist_etalon`, `q700_persist_etalon`,
 `lcii_persist_etalon`, `q700_soak_etalon`, `lcii_floppy_etalon` (les six
 `persist` sont vertes dans le rejeu sans LTO du même jour, sur l'arbre
-suivant). Dû : rejouer le palier entier sur la tête de `main` et
-l'enregistrer.
+suivant). Rejoué sur AArch64 le 2026-12-16 au soir, en configuration de
+release : 472 gates finies sur `be3518c5` (fusion de `jit/open-items`),
+seul `docs_test` rouge pour le registre (`STATUS.md`, `CHANGELOG.md`
+2026-12-16 (evening)), puis sur `09cd8a0d` (Duo 280 et `runMoveMM`) :
+473 gates finies, seul `docs_test` rouge pour le registre, 485
+verdicts égaux à ceux de `be3518c5` (`run_tier.py diff`), le boot du Duo 280
+de 40 s à 17 s dans le palier même ; la tête `1e6d97fb` rejouée sur
+les 62 gates qu'elle touche, vertes. Dû : la jambe x86-64 du même palier sur la tête de `main`.
 Avant cela la base était `8668f3d` (2026-12-09, `CHANGELOG.md` 2026-12-09
 (second)) avec 22 correctifs locaux (le 22, indice ATC du 68030, accordé et
 ajouté le 2026-12-10 : `CHANGELOG.md` 2026-12-10 ; palier `m030` vert). Dirk y a fusionné les PR #62 (accès
@@ -188,28 +194,22 @@ son palier complet et se compare au précédent par `run_tier.py diff`
    l'interpréteur sur l'hôte x86-64 (`CHANGELOG.md` 2026-12-16 ; à rejouer
    sur le M4). Refusé, mesuré plus lent : des instances de `runLoad` par
    forme (branche `jit/step`). Ouverts par ce travail :
-   - **une instruction directe meurt quand son propre accès bus ferme la
-     fenêtre de fetch** : `runLoad`, `runStore` et `runMoveMM` relisent
-     leurs mots d'instruction par la fenêtre après un accès passé par
-     Moira, et le harnais `jit_program_fuzz --overlaynow` (overlay levé
-     par une lecture de périphérique au milieu de l'instruction) fait
-     tomber `main` en SIGSEGV. Défaut d'origine (`15a160bb`, d'après le
-     code ; non rejoué sur un arbre antérieur). Pas atteignable
-     aujourd'hui sur les cartes réelles d'après lecture du code : les
-     Quadra ne ferment la fenêtre en cours de route que sous overlay, où
-     rien ne tourne en direct ; le Duo 280 (`onWake` du PMU) ne la ferme
-     pas du tout, ce qui est une omission au contrat. Correctif prouvé
-     par sa gate et deux mutations sur la branche `jit/open-items`
-     (`02b3aa32`), **non fusionné** : il réécrit trois handlers du
-     backend par défaut et il lui manque la mesure de vitesse sur hôte
-     au repos et le palier `m040|jit` en configuration de release. Sur
-     la même branche, à fusionner avec lui : `setRamWatch()` qui bouge
-     la génération de carte sur Q605/Q630 (`17f4c50f`) et le commentaire
-     corrigé de `src/Pb030Cpu.cpp` (`320488d4`). Ensuite : fermer la
-     fenêtre dans `MscMemory::jitMapChanged()` avec un passage du
-     Duo 280 ;
-   - `pomDirectDataCycle()` et `pomDirectEnd()` restent des appels hors
-     ligne sur chaque chemin chaud (piste suivante, à mesurer).
+   - fait le 2026-12-16 au soir (`CHANGELOG.md` 2026-12-16 (evening) et
+     (night)) : la branche `jit/open-items` est fusionnée après son palier
+     de release sur le M4 ; `direct040` y est 6,4 % plus rapide (−32 à
+     −34 % contre l'interpréteur sur le M4, hôte au repos). Le Duo 280 arme
+     la fenêtre de fetch (il ne l'ouvrait jamais : `direct040` n'y
+     exécutait rien, le JIT par défaut y était plus lent que
+     l'interpréteur) et l'échéance périphérique de `Moira040Cpu` : boot au
+     Finder 15,7 s au lieu de 40 s. Son premier lockstep a trouvé un défaut
+     de `runMoveMM` (destination prouvée avant une source qui rate l'ATC et
+     peut évincer son entrée), corrigé, tenu aussi sans asset
+     (`jit_program_fuzz_040_atcset_test`). Ouvert : pourquoi les locksteps
+     des Quadra n'ont jamais rencontré ce cas ;
+   - `pomDirectDataCycle()` et `pomDirectEnd()` : intégrées dans le
+     binaire de release AArch64 (`94945bcf`, `nm` : aucun symbole) ; seuls
+     `pomDirectPrefetch()` et `pomDirectPrefetchPoll()` restent hors ligne,
+     un site d'appel chacun. Non vérifié sur x86-64.
    La suite reste le générateur natif (S5). Reste aussi la divergence de `MMU040::setTC`, qui
    vide l'ATC alors que MC68040UM § 3.7.4 dit le contraire (consignée, rien
    envoyé à Dirk pour l'instant). Historique de l'étape
