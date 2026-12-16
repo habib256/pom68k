@@ -73,6 +73,16 @@ Trois gates 68030 rouges à un instant d'échantillonnage déplacé par les
 nouveaux temps, rejoués verts une fois leurs sondes corrigées (la sonde
 vidéo externe du 180c relit la liste des écrans, `iifx_persist_etalon`
 refait son geste Cmd-N si rien n'est écrit ; `CHANGELOG.md` 2026-12-15).
+**Ouvert : `iifx_persist_etalon` n'est vert que par son second geste**
+(sa ligne « the gesture is made a second time » le dit). L'appui Cmd-N
+arrive dans la file d'événements de l'invité et le Finder, tout juste
+affiché, ne crée rien ; le cœur d'avant le rebase passe dix phases sur
+dix, le nouveau en échoue une. Un temps faux dans #63-#67 sur un chemin
+68030 n'est pas exclu. À faire : tracer le traitement de ce keyDown par le
+Finder à la phase qui échoue, sur les deux cœurs. Dus aussi : le palier
+`m040|jit` en configuration de release sur l'arbre du 2026-12-16 (joué
+sans LTO seulement) et un `m030` des Duo (leur `MscMemory` bouge la
+génération de carte).
 Avant cela la base était `8668f3d` (2026-12-09, `CHANGELOG.md` 2026-12-09
 (second)) avec 22 correctifs locaux (le 22, indice ATC du 68030, accordé et
 ajouté le 2026-12-10 : `CHANGELOG.md` 2026-12-10 ; palier `m030` vert). Dirk y a fusionné les PR #62 (accès

@@ -1548,7 +1548,8 @@ Three are kept, one refused:
   MOVEA, TST and CMP from `(An)`, `(An)+` and `(d16,An)`. Every switch of
   the load path folds and the object grows from 78 KB to 111 KB of text;
   the bench is 5 % slower with it (7.80 s against 7.39-7.47 s). It is on
-  the branch `jit/step` (`6d29a6c6`), not on `main`.
+  the owner's local branch `jit/step` (`6d29a6c6`, cut from `7701c1ef`), not
+  on `main`.
 
 **The gate the memo needed.** A span remembered across accesses is wrong
 the day the board's answer changes under it, and no gate changed it:
@@ -1610,7 +1611,10 @@ before, and `docs_test` was red there only because that worktree's
 a build without LTO** (a worktree with every asset linked, beside the
 release build): the bench binaries above are the release configuration,
 the tier is not, and the release configuration's own tier is still to be
-replayed. The agents' runs before it: 51 68040 gates (fuzzers, locksteps,
+replayed, as is an `m030` run of the Duos (`MscMemory` moves the
+generation on the 68030 Duos too). `build/jit_bench` rebuilt from `main`:
+7.42 s against the interpreter's 10.38 s, −28.5 %, same fingerprint. The
+runs made commit by commit before it: 51 68040 gates (fuzzers, locksteps,
 `jit_sst68040`, vectors) green after each commit.
 
 <a id="2026-12-15-moira-990e3d5"></a>
@@ -1685,9 +1689,14 @@ verdict moved; the three reds are 68030 gates that were green:
   machine creates the folder. The gate is about what reaches the medium
   (`tests/BeyondBoot.h`), so it now makes the gesture a second time when
   nothing has been written 1 200 frames after the first, and prints that
-  it did; replayed alone, green, the folder survives the reboot. [F] Why
-  that Finder ignores that Cmd-N is not established (a File menu not yet
-  enabled is the candidate); the times of #63-#67 only moved the instant.
+  it did; replayed alone, green, the folder survives the reboot. In the
+  recorded tier no other persist gate waits that long (the eleven others
+  write 0 or 600 frames after the commit), so the second gesture is the
+  IIfx's alone today. **[F] Open:** why that Finder ignores that Cmd-N is
+  not established (a File menu not yet enabled is the candidate), and a
+  wrong time in one of #63-#67 on a 68030 path is not excluded; the gate
+  is green only through its second gesture, and its line "the gesture is
+  made a second time" is the tell (`TODO.md`).
 
 `tools/run_tier.py status` divided by a baseline of 0 s (a gate that
 soft-skipped in the baseline run); it no longer does.
