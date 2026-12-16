@@ -223,8 +223,10 @@ son palier complet et se compare au précédent par `run_tier.py diff`
      sur la branche `proto/data-epoch` (`Moira/` modifié directement, pas
      en correctif de file) : −3,0 % sur `jit_bench` (Quadra 605, release,
      M4, ABBA ×2 contre `main`, empreintes égales), 37 gates 68040 vertes.
-     Avant d'en faire un correctif : `Moira::copyState` et tout code hôte
-     qui écrit l'ATC de données directement doivent bouger `depoch` ;
+     La branche porte le correctif 24 complet (fichier, `queue.tsv`,
+     inventaire ; `moira_queue.py check` vert) ; `Moira::copyState` passe
+     par `serialize()`, qui bouge `depoch`, et le seul code hôte qui touche
+     l'ATC (`pomFlushAtcs`) passe par `atcFlush()` ;
    - la couverture n'est plus le levier : sur `jit_bench` (Quadra 605,
      3 000 trames, M4, 2026-12-17) `direct040` décline 1,65 M
      instructions sur 305,7 M (0,5 %), mesuré par un histogramme local des
