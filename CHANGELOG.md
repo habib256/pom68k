@@ -635,6 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-17 — The Nightly's asan-ubsan leg was red since 2026-12-11: `Moira040Cpu`'s constructor downcast `this` to the board's wrapper before it existed](#2026-12-17-ubsan-downcast)
 - [2026-12-16 (night) — The Duo 280 never opened the 68040 fetch window, so `direct040` ran none of its instructions and the default JIT booted it slower than the interpreter; armed, its boot to the Finder takes 15.7 s instead of 40 s; its first lockstep finds a `direct040` defect: a MOVE memory-to-memory whose source misses the data ATC wrote through a destination the miss had evicted](#2026-12-16-duo280-window)
 - [2026-12-16 (evening) — Branch `jit/open-items` merged after its release-configuration tier on the M4 (472 gates, only `docs_test` red, for the registry it adds); `direct040` 6.4 % faster on the merged tree, −32 to −34 % against the interpreter on the M4](#2026-12-16-open-items-merged)
 - [2026-12-16 — `direct040`: a gate holds both range terms of the fetch-window test (`--pagecross`); a direct instruction crashes when its own bus access closes the window, fixed on a branch and not merged](#2026-12-16-direct040-pagecross)
@@ -1509,6 +1510,25 @@ Newest first.
 - **2026-07-14** — [M4.5: SingleStepTests/680x0 — 1 000 058 / 1 000 060](#2026-07-14--m45-singlesteptests680x0--1-000-058--1-000-060)
 - **2026-07-14** — [M4 complete: cycle-accurate boot hardware](#2026-07-14--m4-complete-cycle-accurate-boot-hardware)
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
+
+---
+
+<a id="2026-12-17-ubsan-downcast"></a>
+## 2026-12-17 — The Nightly's asan-ubsan leg was red since 2026-12-11: `Moira040Cpu`'s constructor downcast `this` to the board's wrapper before it existed
+
+`Moira040Cpu`'s constructor handed the engine `static_cast<Derived*>(this)`
+for `setSyncTapsIdle` (2026-12-11 (third)); `Derived` is not constructed
+yet there, and GCC's `-fsanitize=undefined` (its `vptr` check) reports the
+downcast: eight `asset-none` gates red in Nightly run 49814089030
+(`savestate_040_test`, `fetch_window040_test`, `machinehost_test`, …), all
+at `Moira040Cpu.h:177`. The pre-push hook refused the push of the
+2026-12-16 work on that red. The constructor now passes the base's own
+pointer and the callback downcasts when the engine calls it, as
+`setPeriphDeadline`'s already did. Reproduced on the M4 only with
+`-DPOM68K_SANITIZE=address,undefined,vptr` (Apple clang's `undefined` does
+not include `vptr`); the eight gates are green there afterwards under the
+Nightly's `UBSAN_OPTIONS=halt_on_error=1`. `MscCpu` registers its own
+`this` from its own constructor, which is defined.
 
 ---
 

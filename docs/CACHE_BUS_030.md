@@ -291,7 +291,7 @@ machine had before, the same at every address:
 | `MacIIMemory` | 32-bit, `STERM \| CBACK` | II, II FDHD, IIx, IIcx, SE/30 | `Cpu020`'s fixed `DSACK_32`, Moira's default termination |
 | `V8Memory` | 16-bit | LC, LC II, Classic II, Color Classic, Mac TV | `Cpu030`'s fixed `DSACK_16` |
 | `RbvMemory`, `IIfxMemory`, `SonoraMemory`, `VaspMemory`, `Pb030Memory`, `MscMemory` | 16-bit | IIci, IIsi, IIfx, Sonora, VASP, PowerBooks, Duos | Moira's default `DSACK_16` |
-| (`Moira040Cpu`) | `DSACK_16` | 68040 boards (the 040 has no DSACK sizing; a calibration choice) | unchanged, `src/Moira040Cpu.h:220` |
+| (`Moira040Cpu`) | `DSACK_16` | 68040 boards (the 040 has no DSACK sizing; a calibration choice) | unchanged, `src/Moira040Cpu.h:226` |
 
 Every override compiles to a constant return, as the wrappers' fixed
 `dsack()` did. `tests/bus_port_board.tsv` holds one row per board and

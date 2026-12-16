@@ -172,9 +172,12 @@ protected:
         this->jit_.setPeriphDeadline(&periphDeadline_, [](moira::Moira* cpu) {
             static_cast<Derived*>(cpu)->onJitDeadline();
         });
+        // The base's own pointer: Derived is not constructed yet here, and a
+        // downcast to it is undefined (UBSan vptr, Nightly run 49814089030).
+        // The callback downcasts when the engine calls it, after construction.
         this->jit_.setSyncTapsIdle([](void* self) {
-            return static_cast<Derived*>(self)->syncTapsIdle();
-        }, static_cast<Derived*>(this));
+            return static_cast<Derived*>(static_cast<Moira040Cpu*>(self))->syncTapsIdle();
+        }, static_cast<Moira040Cpu*>(this));
     }
 
     // The CPU identity: the full 68040 with its integrated FPU, or the
