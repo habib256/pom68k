@@ -1,7 +1,7 @@
-From 563b3954180f044e9cc8b6f1f7b1ae7846241f59 Mon Sep 17 00:00:00 2001
+From 1d31b6f1521bd1d37009db689545550d736c3dc7 Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Wed, 9 Dec 2026 17:31:13 +0400
-Subject: [PATCH] 68040: a faulted MOVEM write restarts the instruction
+Subject: [PATCH 20/23] 68040: a faulted MOVEM write restarts the instruction
 
 Since #61 a write that the MMU rejects on a 68040 is kept in a write-back
 buffer and the instruction runs to its end. MOVEM is an exception to that
@@ -47,10 +47,10 @@ index e3c3765..d3e9df1 100644
      iCache.flush();
      dCache.flush();
 diff --git a/Moira/Moira.h b/Moira/Moira.h
-index 56d56f4..64d2feb 100644
+index da312ef..2dba012 100644
 --- a/Moira/Moira.h
 +++ b/Moira/Moira.h
-@@ -172,6 +172,9 @@ protected:
+@@ -184,6 +184,9 @@ protected:
  
      // Set while CAS, CAS2, or TAS accesses its operand (read-modify-write cycle)
      bool rmwCycle {};
@@ -80,10 +80,10 @@ index d68b4c1..df2b38a 100644
      wb = e.stackFrame;
  
 diff --git a/Moira/MoiraExec_cpp.h b/Moira/MoiraExec_cpp.h
-index 03ff4c8..d715ec7 100644
+index cd1b8b5..630c7db 100644
 --- a/Moira/MoiraExec_cpp.h
 +++ b/Moira/MoiraExec_cpp.h
-@@ -3683,6 +3683,9 @@ Moira::execMovemRgEa(u16 opcode)
+@@ -3698,6 +3698,9 @@ Moira::execMovemRgEa(u16 opcode)
  
      int dst = _____________xxx(opcode);
  
@@ -94,5 +94,5 @@ index 03ff4c8..d715ec7 100644
      try { mask = (u16)readI<C, Word>(); } catch (BusError &e) {
  
 -- 
-2.54.0 (Apple Git-157)
+2.53.0
 

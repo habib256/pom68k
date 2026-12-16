@@ -1,7 +1,7 @@
-From 523f0e35c0970a80b0c833aed80ee2b7f5539ae4 Mon Sep 17 00:00:00 2001
+From 618bfc3d4f8b70572d110dc0720492e1f24fbd99 Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Tue, 24 Nov 2026 00:30:37 +0400
-Subject: [PATCH 04/20] Halt on a double bus fault during reset; take a fault
+Subject: [PATCH 04/23] Halt on a double bus fault during reset; take a fault
  on the trace frame
 
 MC68030UM 8.1.1: "if bus error or address error occur during the exception
@@ -97,5 +97,5 @@ index 128111b..f786ae9 100644
              }
  
 -- 
-2.54.0 (Apple Git-157)
+2.53.0
 

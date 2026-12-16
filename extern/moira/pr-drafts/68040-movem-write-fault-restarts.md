@@ -1,7 +1,7 @@
 Title: 68040: a faulted MOVEM write restarts the instruction
 
 Status: DRAFT, not posted. The owner reads the exact text before anything is
-sent (queue patch 21, `0021-68040-a-faulted-MOVEM-write-restarts-the-instruction.patch`).
+sent (queue patch 20, `0020-68040-a-faulted-MOVEM-write-restarts-the-instruction.patch`).
 
 Body:
 

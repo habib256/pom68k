@@ -457,7 +457,7 @@ public:
         c.branches = false;
         c.maxBlockInstrs = 64;
         // Written against the 68040's boundary (no instruction cache, the
-        // window of queue patch 20). `auto`'s choice on the 68040 since
+        // window of queue patch 19). `auto`'s choice on the 68040 since
         // 2026-12-10: 7.3 % faster than the interpreter on the Quadra 605
         // bench, same process, fingerprints equal (CHANGELOG 2026-12-10
         // (fifth)), every admitted 68040 JIT gate green under it.

@@ -215,8 +215,7 @@ MMU030::translate(u32 addr, u8 fc, bool write, bool *ci, bool rmw)
     }
     if (transparent) { if (ci) *ci = inhibit; return addr; }
 
-    // The TT registers "operate independently of the E bit in the TC register"
-    // (MC68030UM 9.7.3). Without the E bit, all other addresses pass unchanged.
+    // An unmatched access bypasses the page tables when TC.E is clear.
     if (!isEnabled()) return addr;
 
     // Both cycles of a read-modify-write operation count as a write, for the

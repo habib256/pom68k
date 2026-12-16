@@ -239,7 +239,7 @@ JIT translations directly, via `jitMapChanged()` ([§4](#4-jit--the-second-execu
   ORA=`$40` (overlay off + main screen buffer).
 - JIT seam inside the vendored core: `extern/moira/POM68K_VENDOR.md`
   § *The JIT seam on Dirk's core*.
-- **68040 fetch window** (queue patch 20, `MOIRA_FETCH_WINDOW=true` in
+- **68040 fetch window** (queue patch 19, `MOIRA_FETCH_WINDOW=true` in
   `POM68K_MOIRA_DEFS`): `Moira040Cpu` arms it for both engines
   (`POM68K_JIT_FETCH=0` leaves it off); `MoiraCpu::fetchSpan` hands the
   core the board's `codeSpan()`, and each 68040 map's `jitMapChanged()`

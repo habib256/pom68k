@@ -12,7 +12,7 @@
 // *_cpp.h files his per-core translation units include (MoiraCore_cpp.h);
 // this one includes the dataflow and what it calls, inside his namespace,
 // without MOIRA_MAIN_TU, so it defines no non-template function twice.
-// Queue patch 23 makes read() reachable from a derived class.
+// Queue patch 22 makes read() reachable from a derived class.
 
 #include "MoiraConfig.h"
 #include "Moira.h"

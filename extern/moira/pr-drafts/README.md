@@ -13,10 +13,10 @@ exact text.
 | `trace-frame-fault.md` | `trace-frame-fault` | `0182f14` (pushed: `7f776c6`) | 4 (trace half) |
 | `reset-bus-fault.md` | `reset-bus-fault` | `dd3c41e` (pushed: `f448640`) | 4 (reset half) |
 | `68030-rmw-instruction-fetch.md` | `68030-rmw-instruction-fetch` (local; superseded on 2026-12-03 by PR #59, opened by the owner from the fork branch `68030-rmc-instruction-fetch`, `09e11c7`, merged on 2026-12-04) | `f6ea3b4` | none (upstream) |
-| `68030-cdis.md` | `68030-cdis` (local, not pushed; on `5011f37`) | `9814442` | 17 |
-| `68030-bus-termination.md` | `68030-bus-termination` (local, not pushed; on `5011f37`) | `70876fb` | 18 |
-| `68030-tt-without-translation.md` | `68030-tt-without-translation` (local, not pushed; on `5011f37`) | `a239a79` | 19 |
-| `68030-tt-both-match.md` | `68030-tt-both-match` (local, not pushed; on `5011f37`) | `4ef9f2f` | 20 |
+| `68030-cdis.md` | `68030-cdis` (local, not pushed; on `5011f37`) | `9814442` | 16 |
+| `68030-bus-termination.md` | `68030-bus-termination` (local, not pushed; on `5011f37`) | `70876fb` | 17 |
+| `68030-tt-without-translation.md` | `68030-tt-without-translation` (local, never pushed; superseded by PR #65, opened from the fork branch `mc68030-tt-disabled`, `5fee18c`, merged on 2026-12-11) | `a239a79` | none (upstream) |
+| `68030-tt-both-match.md` | `68030-tt-both-match` (local, not pushed; on `5011f37`) | `4ef9f2f` | 18 |
 
 Each was verified twice (the manuals; reproduction and code) and passes his
 full `ctest` (26/26) on `bf98107f`; rebased on `c6fbb4ea`, `35d79ce1` and

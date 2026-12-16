@@ -635,6 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-15 — Moira rebased on 990e3d5: PR #65 replaces queue patch 18, four more 68030 pull requests change CMP, JSR, BSR, RTS and MOVEP timing and the data cache's partial write; where `direct040`'s time goes on the Quadra 605 bench](#2026-12-15-moira-990e3d5)
 - [2026-12-10 (third) — Draft stage S4b on branch `jit/s4b`: `direct040` in the engine's window loop, with data accesses, is 4.4 % faster than the interpreter on the Quadra 605 bench, exactly; it waits on the owner's ruling on queue patch 23](#2026-12-10-jit-s4b-draft)
 - [2026-12-10 (second) — JIT stage S4a: `direct040` runs the 68040's register instructions and branches without `execute()`, exactly; the engine reaches the interpreter's speed on the Quadra 605 bench, not beyond](#2026-12-10-jit-s4a)
 - [2026-12-10 — Queue patch 22: a 68030 ATC hit skips the 22-entry search and the redundant history update, 8.6 % off the LC II bench; the rebase's machine tier green on x86-64 under Rosetta](#2026-12-10-moira-patch22)
@@ -1505,6 +1506,105 @@ Newest first.
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
 
 ---
+
+<a id="2026-12-15-moira-990e3d5"></a>
+## 2026-12-15 — Moira rebased on 990e3d5: PR #65 replaces queue patch 18, four more 68030 pull requests change CMP, JSR, BSR, RTS and MOVEP timing and the data cache's partial write; where `direct040`'s time goes on the Quadra 605 bench
+
+Dirk's `master` moved from `8668f3d` to `990e3d5`. It merges five pull
+requests from the owner's fork, all on the 68030, opened and merged on
+2026-12-11. None was prepared in this repository (their texts cite an Atari
+CoreMark port), so this entry is their first record here.
+
+- **#65** (`5fee18c`, *68030: honor transparent cache inhibition with paging
+  disabled*) covers queue patch 18. With TC.E clear, `Moira::translate()`
+  enters the 68030 MMU when the caller asks for the CI bit, and
+  `MMU030::translate()` returns the address unchanged after the TT test
+  (MC68030UM 9.7.3). Patch 18 left the queue and patches 19-24 became
+  18-23; every current comment and document follows the new numbers (dated
+  entries keep theirs). `MMU::isActive()` and `MMU030::hasTT()` went with
+  the patch: `jit::CpuSeam` asked `isActive()` on its 68040 path and now
+  asks `isEnabled()`, the same answer on that model. The draft
+  `extern/moira/pr-drafts/68030-tt-without-translation.md` is superseded.
+- **#63** (`bc8f07c`) takes one clock off CMP and CMPA for (An), (An)+,
+  -(An), (d16,An), (d16,PC) and the brief indexed modes (MC68030UM 11.6.1,
+  11.6.8).
+- **#64** (`869a96b`) gives JSR the jump effective-address time plus four
+  clocks (6, 8 or 10 where the 68020 column has 4, 5 or 7; the full index
+  format keeps its path) and takes one clock off BSR and RTS (11.6.5,
+  11.6.16).
+- **#67** (`ee62573`) gives MOVEP 10 clocks for a word and 14 for a long
+  word in both directions (11.6.7), where the 68020 column has 11/12 and
+  17/18.
+- **#66** (`fb03236`) makes a byte or word write that misses the data cache
+  with write allocation clear the valid bit of the long word it selects and
+  keep the tag (6.1.2.1, Figure 6-4); before, the entry of another
+  privilege level stayed valid over the new memory contents.
+
+Every new branch tests the 68030 model, so the 68000, 68020 and 68040 paths
+are unchanged; no serialized state changes and the save-state format stays
+v45. The rebase had one conflict, of context: patch 18 now (the CI bits of
+two matching TT registers are ORed) in `MMU030::translate()`, next to #65's
+early return.
+
+**Verified.** `tools/dirk_moira/findings_repro.cpp`: the pristine `990e3d5`
+still reproduces the 68020 RM and TAS findings, and the patched tree prints
+what the tree before the rebase printed, line for line.
+The machine tier on the x86-64 host (`-L 'm040|m030|etalon|jit'`, 469
+gates, run `20261216-001407-7701c1ef`): 466 green, 3 red, 8 floppy etalons
+soft-skipped for want of their images (the `TEST` volume was not mounted).
+Against the two x86-64 tiers of 2026-12-09 (`run_tier.py diff`) no 68040
+verdict moved; the three reds are 68030 gates that were green:
+
+- `pb180c_external_video_etalon` and its `interp_` twin read the GDevice
+  list at frame 2400 exactly, through the translation of that instant, and
+  with the 68030's new times that instant reads one device of garbage;
+  frames 2401 and 2460 read the two displays and give the pixel pin the
+  gate had before the rebase (`020ba30bb18d5d16`). The probe
+  (`tests/Pb030ExternalProbe.h`) now retries the walk a frame later, thirty
+  times at most; both gates replayed alone are green with that pin. [F]
+  Which guest state that instant is has not been established.
+- **`iifx_persist_etalon` is red and open.** The Cmd-N gesture creates no
+  folder: both keys reach the guest's KeyMap, the Finder is in front, and
+  nothing is written. It is deterministic and depends on the phase: of ten
+  variants of the gesture (it starts 0, 1, 2, 3, 7 or 120 frames later; N
+  follows Cmd by 2, 5, 7 or 12 frames in place of 6) the rebased core fails
+  only the unchanged one, and the core before the rebase passes all ten.
+  Whether a key-down is lost on the IIfx's IOP ADB path at that phase (a
+  defect of the machine model the new times expose) or whether one of
+  #63-#67 is wrong on a path the oracle vectors do not cover is not
+  settled; `TODO.md` carries the reproducer.
+
+`tools/run_tier.py status` divided by a baseline of 0 s (a gate that
+soft-skipped in the baseline run); it no longer does.
+
+**`direct040` against the interpreter on the real x86-64 host** (the replay
+`TODO.md` asked for; release configuration, `jit_bench`, Quadra 605, 3 000
+frames, same-process ABBA ×3, idle host): interpreter 10.68 s, `direct040`
+9.30 s, **−12.9 %** (floor 1.8 %), fingerprints equal (`ab22180f604bf087`).
+The M4 measured −18.5 % in that configuration (2026-12-11 (fourth)); the
+default holds on both hosts.
+
+**A timeout written on the M4.** `jit_program_fuzz_040_fine_test` (400
+seeds, 200 slices) takes 187 s alone on the x86-64 host and reached its
+300 s limit beside five other gates; its limit is 900 s. It reports 0
+failures.
+
+**Where `direct040`'s time goes** (x86-64, Quadra 605 bench, 6 000 frames,
+a build without LTO). Of 693 M instructions `direct040` runs 95.5 % itself
+and hands 30.4 M back to Moira's handlers: register shifts 29.8 %, MOVE
+17.8 % (half of it `MOVE.L (d8,An,Xn),(d16,A7)`, opcode `$2F70`), multiplies
+and divides 11.9 % (mostly `MULU.W #imm,Dn`), A-traps 8.3 %, MOVE16 6 %,
+the JSR and JMP forms it leaves about 5 %. A
+`gprof` profile of 3 000 frames gives `CpuSeam::pomDirectExecute()` 0.7 %
+of the samples and the device models under 10 %; the backend's own step is
+about 75 %, and the load path alone (`runLoad`, its body and
+`pomDirectProbe`) 36 %. The two figures come from different windows (the
+census from 6 000 frames, the profile from the first 3 000, where 1.5 M of
+305 M instructions were handed back), so they are not shares of one total;
+both say the same thing, that the handed-back instructions are a small
+part of the time and the fixed cost of one interpreted step and of one
+probed access a large one. The profile is instrumented (`-pg` charges every call), so the
+shares are an order of magnitude, not a measurement.
 
 <a id="2026-12-11-direct040-no-lto"></a>
 ## 2026-12-11 (fourth) — `direct040`'s units are compiled without LTO: in the release configuration the engine beats the interpreter by 18.5 % instead of 11.1 %

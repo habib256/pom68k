@@ -268,10 +268,11 @@ Moira's /CDIS input is queue patch 16: `ICache::refresh()` and
 `readDataCache` (`extern/moira/Moira/MoiraDataflow_cpp.h:1241`) and
 `writeDataCache` (`extern/moira/Moira/MoiraDataflow_cpp.h:1276`).
 
-The MMU's CI bit reaches the caches through `Moira::translate()`. Queue
-patches 18 and 19 (2026-12-03) make the 68030's transparent translation
-registers act with TC.E clear (`MMU::isActive()`, UM030 § 9.7.3) and OR the
-CI bits of two matching registers (§ 9.3); before them a TT register's CI
+The MMU's CI bit reaches the caches through `Moira::translate()`. Upstream's
+PR #65 (`5fee18c`, 2026-12-11; a queue patch from 2026-12-03 until the
+rebase of 2026-12-15) makes the 68030's transparent translation registers
+act with TC.E clear (UM030 § 9.7.3), and queue patch 18 ORs the CI bits of
+two matching registers (§ 9.3); before them a TT register's CI
 was lost while TC.E was clear, and only the first match's counted. The
 address is unchanged either way (a transparent translation is the identity),
 so the cache-inhibit attribute is the only difference.
@@ -354,7 +355,7 @@ nothing, which is correct since no cache card is emulated.
   through Moira's `DCache::read` (then the bus when the cache declines),
   1/8 frame apart, gives two values and is never served from the cache.
 - `icache020_test` § `checkTransparentCi030` (asset-none, the core,
-  queue patches 18 and 19): with TC.E clear, a matching TT register with
+  upstream PR #65 and queue patch 18): with TC.E clear, a matching TT register with
   CI keeps two data reads out of the cache (two bus reads) and one without
   CI lets the second hit (UM030 § 9.7.3, p. 477; § 9.7.2, p. 476); with
   both registers matching, the access is inhibited if either has CI, in

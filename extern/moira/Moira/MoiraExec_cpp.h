@@ -1601,9 +1601,12 @@ Moira::execBsr(u16 opcode)
 
     changeOfFlow<C>();
 
+    // MC68030UM 11.6.16: the cache-case time includes the return address write.
+    [[maybe_unused]] const int clocks = is68030() ? 6 : 7;
+
     //           00  10  20        00  10  20        00  10  20
     //           .b  .b  .b        .w  .w  .w        .l  .l  .l
-    CYCLES_IP   (18, 18,  7,       18, 18,  7,       18, 18,  7)
+    CYCLES_IP   (18, 18, clocks,   18, 18, clocks,   18, 18, clocks)
 
     FINALIZE
 }
@@ -1987,6 +1990,8 @@ Moira::execCmp(u16 opcode)
     int src = _____________xxx(opcode);
     int dst = ____xxx_________(opcode);
 
+    if constexpr (C == Core::C68020) budget.penalty += cmpEaAdjustment030<M>();
+
     u32 ea, data;
     readOp<C, M, S, STD_AE_FRAME>(src, &ea, &data);
 
@@ -2031,6 +2036,8 @@ Moira::execCmpa(u16 opcode)
 
     int src = _____________xxx(opcode);
     int dst = ____xxx_________(opcode);
+
+    if constexpr (C == Core::C68020) budget.penalty += cmpEaAdjustment030<M>();
 
     u32 ea, data;
     readOp<C, M, S, STD_AE_FRAME>(src, &ea, &data);
@@ -2659,6 +2666,8 @@ Moira::execJsr(u16 opcode)
     AVAILABILITY(Core::C68000)
 
     int src = _____________xxx(opcode);
+    constexpr bool indexed = M == Mode::IX || M == Mode::IXPC;
+    const bool fullIndex = indexed && (queue.irc & 0x100);
     u32 ea  = computeEA<C, M, Long, SKIP_LAST_RD>(src);
 
     // Indexed modes take 4 extra cycles, the other modes with an extension word 2 (except absolute long)
@@ -2763,15 +2772,21 @@ Moira::execJsr(u16 opcode)
 
     changeOfFlow<C>();
 
-    //           00  10  20        00  10  20        00  10  20
-    //           .b  .b  .b        .w  .w  .w        .l  .l  .l
-    CYCLES_AI   ( 0,  0,  0,        0,  0,  0,       16, 16,  4)
-    CYCLES_DI   ( 0,  0,  0,        0,  0,  0,       18, 18,  5)
-    CYCLES_IX   ( 0,  0,  0,        0,  0,  0,       22, 22,  7)
-    CYCLES_AW   ( 0,  0,  0,        0,  0,  0,       18, 18,  4)
-    CYCLES_AL   ( 0,  0,  0,        0,  0,  0,       20, 20,  4)
-    CYCLES_DIPC ( 0,  0,  0,        0,  0,  0,       18, 18,  5)
-    CYCLES_IXPC ( 0,  0,  0,        0,  0,  0,       22, 22,  7)
+    if (C == Core::C68020 && is68030() && !fullIndex) {
+        // MC68030UM 11.6.5 and 11.6.16: jump EA time plus four clocks.
+        constexpr int eaClocks = indexed ? 6 : (M == Mode::DI || M == Mode::DIPC) ? 4 : 2;
+        CYCLES_68020(4 + eaClocks)
+    } else {
+        //           00  10  20        00  10  20        00  10  20
+        //           .b  .b  .b        .w  .w  .w        .l  .l  .l
+        CYCLES_AI   ( 0,  0,  0,        0,  0,  0,       16, 16,  4)
+        CYCLES_DI   ( 0,  0,  0,        0,  0,  0,       18, 18,  5)
+        CYCLES_IX   ( 0,  0,  0,        0,  0,  0,       22, 22,  7)
+        CYCLES_AW   ( 0,  0,  0,        0,  0,  0,       18, 18,  4)
+        CYCLES_AL   ( 0,  0,  0,        0,  0,  0,       20, 20,  4)
+        CYCLES_DIPC ( 0,  0,  0,        0,  0,  0,       18, 18,  5)
+        CYCLES_IXPC ( 0,  0,  0,        0,  0,  0,       22, 22,  7)
+    }
 
     FINALIZE
 }
@@ -3818,9 +3833,9 @@ Moira::execMovepDxEa(u16 opcode)
     }
     prefetch<C, POLL>();
 
-    //           00  10  20        00  10  20        00  10  20
-    //           .b  .b  .b        .w  .w  .w        .l  .l  .l
-    CYCLES_DI   ( 0,  0,  0,       16, 16, 11,       24, 24, 17)
+    // MC68030UM 11.6.7 includes the displacement and all peripheral accesses.
+    const bool mc68030 = cpuModel == CPUModel::M68030 || cpuModel == CPUModel::M68EC030;
+    CYCLES_DI(0, 0, 0, 16, 16, mc68030 ? 10 : 11, 24, 24, mc68030 ? 14 : 17)
 
     FINALIZE
 }
@@ -3858,9 +3873,9 @@ Moira::execMovepEaDx(u16 opcode)
     writeD<S>(dst, dx);
     prefetch<C>();
 
-    //           00  10  20        00  10  20        00  10  20
-    //           .b  .b  .b        .w  .w  .w        .l  .l  .l
-    CYCLES_DI   ( 0,  0,  0,       16, 16, 12,       24, 24, 18)
+    // MC68030UM 11.6.7 includes the displacement and all peripheral accesses.
+    const bool mc68030 = cpuModel == CPUModel::M68030 || cpuModel == CPUModel::M68EC030;
+    CYCLES_DI(0, 0, 0, 16, 16, mc68030 ? 10 : 12, 24, 24, mc68030 ? 14 : 18)
 
     FINALIZE
 }
@@ -5307,7 +5322,7 @@ Moira::execRts(u16 opcode)
 
     //           00  10  20        00  10  20        00  10  20
     //           .b  .b  .b        .w  .w  .w        .l  .l  .l
-    CYCLES_IP   ( 0,  0,  0,        0,  0,  0,       16, 16, 10)
+    CYCLES_IP   ( 0,  0,  0,        0,  0,  0,       16, 16, is68030() ? 9 : 10)
 
     FINALIZE
 }

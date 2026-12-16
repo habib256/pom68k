@@ -1,7 +1,7 @@
-From 12d7847ce867d4f6d4b25092c502821635a28da6 Mon Sep 17 00:00:00 2001
+From c4d584747c602740945a26d6518b43fe3de28044 Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Mon, 30 Nov 2026 07:08:54 +0400
-Subject: [PATCH 02/20] 68020: RTE takes a completed data cycle from the frame
+Subject: [PATCH 02/23] 68020: RTE takes a completed data cycle from the frame
  too
 
 Since PR #56 (bd510e0), RTE takes a completed data cycle from the bus
@@ -86,10 +86,10 @@ index 0c2d36f..128111b 100644
          advancePC0();
  
 diff --git a/Moira/Moira.h b/Moira/Moira.h
-index 026a965..edd0f4b 100644
+index 4133af5..4c0eb6d 100644
 --- a/Moira/Moira.h
 +++ b/Moira/Moira.h
-@@ -161,7 +161,7 @@ protected:
+@@ -173,7 +173,7 @@ protected:
      // Restart information of a faulted instruction (68020+)
      Restart restart {};
  
@@ -158,10 +158,10 @@ index 598a55c..1e23383 100644
  
          // The 68020 follows UAE
 diff --git a/Moira/MoiraExec_cpp.h b/Moira/MoiraExec_cpp.h
-index 35ce3d1..e8b9348 100644
+index 303de44..65ee861 100644
 --- a/Moira/MoiraExec_cpp.h
 +++ b/Moira/MoiraExec_cpp.h
-@@ -4997,7 +4997,7 @@ Moira::execRte(u16 opcode)
+@@ -5012,7 +5012,7 @@ Moira::execRte(u16 opcode)
      // exceptions are processed only at instruction boundaries" (MC68030UM
      // 12.7.1), and there is none in between: the instruction ends here.
      if constexpr (C == Core::C68020) {
@@ -170,7 +170,7 @@ index 35ce3d1..e8b9348 100644
      }
  }
  
-@@ -5134,7 +5134,7 @@ Moira::readRteFrame68020(u16 &newsr, u32 &newpc)
+@@ -5149,7 +5149,7 @@ Moira::readRteFrame68020(u16 &newsr, u32 &newpc)
              case 0b1011: size = 92; break;  // Long bus fault frame
          }
  
@@ -179,7 +179,7 @@ index 35ce3d1..e8b9348 100644
          // A bus fault frame without a pending data fault and without a faulted
          // pipe stage belongs to a data cycle that needs no rerun: "it assumes
          // that the data input buffer value on the stack is valid for a read or
-@@ -5142,7 +5142,7 @@ Moira::readRteFrame68020(u16 &newsr, u32 &newpc)
+@@ -5157,7 +5157,7 @@ Moira::readRteFrame68020(u16 &newsr, u32 &newpc)
          // that no data fault occurred)" (MC68030UM 8.2.1).
          bool busFault = (format == 0b1010 || format == 0b1011) && offset == 2 * 4;
  
@@ -188,7 +188,7 @@ index 35ce3d1..e8b9348 100644
  
              u16 ssw = (u16)read<C, AddrSpace::DATA, Word>(frameBase + 0x0A);
  
-@@ -5185,6 +5185,9 @@ Moira::readRteFrame68020(u16 &newsr, u32 &newpc)
+@@ -5200,6 +5200,9 @@ Moira::readRteFrame68020(u16 &newsr, u32 &newpc)
                  newpc = restart.pc;
                  newsr = restart.preSr;
                  rollback = true;
@@ -241,5 +241,5 @@ index 8e5d514..f9cb75c 100644
  };
  
 -- 
-2.54.0 (Apple Git-157)
+2.53.0
 

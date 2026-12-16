@@ -153,7 +153,7 @@ public:
     void (*onCacr)(FuzzCpu&) = nullptr;
 private:
     void didChangeCACR(moira::u32) override { if (onCacr) onCacr(*this); }
-    // Queue patch 20's delegate: the translated side reads its 68040
+    // Queue patch 19's delegate: the translated side reads its 68040
     // instruction words from `mem` (the reference keeps the window off, so
     // every 68040 slice also compares a windowed fetch with a bus fetch).
     // The device page and the mirrors above 16 MB stay on the bus.
@@ -1143,7 +1143,7 @@ bool same(FuzzCpu& a, FuzzCpu& b, std::string& why) {
     // bits, the cycle budget, the restart record. Named fields come first
     // so that a divergence there keeps its name.
     // pomChecksumKeepingWindow: the translated side's 68040 fetch window
-    // (queue patch 20) outlives the digest, as it would outlive no digest.
+    // (queue patch 19) outlives the digest, as it would outlive no digest.
     const auto ca = a.pomChecksumKeepingWindow(), cb = b.pomChecksumKeepingWindow();
     if (ca != cb) return diff("core checksum", ca, cb);
     return true;
@@ -1617,7 +1617,7 @@ int main(int argc, char** argv) {
                 (unsigned long long)st.blocksCompiled, (unsigned long long)st.blocksRun,
                 (unsigned long long)st.instrs, native, (unsigned long long)st.slowInstrs);
     // The 68040 fetch window must have opened on the translated side and
-    // never on the reference (queue patch 20).
+    // never on the reference (queue patch 19).
     if (family == jit::kGuest68040) {
         std::printf("[jit_program_fuzz] 68040 fetch spans: reference %llu, translated side %llu\n",
                     (unsigned long long)ref->fetchSpans, (unsigned long long)nat->fetchSpans);

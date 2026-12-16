@@ -206,7 +206,7 @@ public:
 
     // His checksum(), for a gate that digests the core at every checkpoint.
     // checksum() passes the state through serialize(), which closes the
-    // 68040's fetch window (queue patch 20), so a lockstep digesting every
+    // 68040's fetch window (queue patch 19), so a lockstep digesting every
     // instruction would never compare a window that outlived one. The window
     // is a cache of a translation, not state: restored after the digest, it
     // is what the CPU would hold had nobody asked. Gates:

@@ -1,7 +1,7 @@
-From 55d3730f46f0b393ae4f0b7033e24ca4448b36c0 Mon Sep 17 00:00:00 2001
+From f10ef19de9ab60f04a67f2c62a43e9c957d71fee Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Tue, 24 Nov 2026 01:21:44 +0400
-Subject: [PATCH 09/20] 68020/68030: report the size of the faulted cycle of a
+Subject: [PATCH 09/23] 68020/68030: report the size of the faulted cycle of a
  split long word
 
 When the second word of a long word access faults, the special status word
@@ -69,5 +69,5 @@ index 2e76330..334d55f 100644
  
          e.stackFrame.ssw = (prog ? SSW030::FB | SSW030::RB : SSW030::DF) | size | (fc & 7);
 -- 
-2.54.0 (Apple Git-157)
+2.53.0
 

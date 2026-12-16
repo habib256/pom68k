@@ -145,7 +145,7 @@ protected:
     moira::u8 dsack(moira::u32 phys) const override { return boardBusPort<Memory>(phys).dsack; }
     moira::u8 sterm(moira::u32 phys) const override { return boardBusPort<Memory>(phys).sterm; }
 
-    // Queue patch 20's delegate: the host bytes behind a physical page, for
+    // Queue patch 19's delegate: the host bytes behind a physical page, for
     // the 68040's instruction-fetch window (Moira::setFetchWindow, armed by
     // Moira040Cpu). codeSpan() is the contract the delegate asks for: plain
     // RAM or ROM only, read exactly as read16() reads it, no side effect,

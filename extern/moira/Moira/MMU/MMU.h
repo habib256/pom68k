@@ -77,10 +77,6 @@ public:
     /// Indicates whether address translation is active
     bool isEnabled() const;
 
-    /// Indicates whether accesses have to pass the MMU. On the 68030, this is
-    /// also the case when only a transparent translation register is enabled.
-    bool isActive() const;
-
 
     //
     // Translating
@@ -120,17 +116,6 @@ MMU::pageMask() const
         case MMUModel::M68030: return mmu030.pageMask();
         case MMUModel::M68040: return mmu040.pageMask();
         default:               return 0xFFFFFFFF;
-    }
-}
-
-inline bool
-MMU::isActive() const
-{
-    switch (model) {
-
-        case MMUModel::M68030: return mmu030.isEnabled() || mmu030.hasTT();
-        case MMUModel::M68040: return mmu040.isEnabled();
-        default:               return false;
     }
 }
 

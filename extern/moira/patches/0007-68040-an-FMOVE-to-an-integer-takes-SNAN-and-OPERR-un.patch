@@ -1,7 +1,7 @@
-From 9a7001ae0a8142e97fc3b80e8bd419f16bc6a612 Mon Sep 17 00:00:00 2001
+From 2ad0c102ef271e1253edc0a6c1d7416cfe00ec3d Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Tue, 24 Nov 2026 00:56:58 +0400
-Subject: [PATCH 07/20] 68040: an FMOVE to an integer takes SNAN and OPERR
+Subject: [PATCH 07/23] 68040: an FMOVE to an integer takes SNAN and OPERR
  unconditionally
 
 MC68040UM 9.7.2.2: when an FMOVE to byte, word or long word meets an SNAN,
@@ -110,5 +110,5 @@ index b165f13..998b6c2 100644
              execFpuTrap<C>(vector, true, ea);
              FINALIZE
 -- 
-2.54.0 (Apple Git-157)
+2.53.0
 

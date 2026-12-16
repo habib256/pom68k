@@ -1,7 +1,7 @@
-From 29165a449a6ff212b0134dc81919eec0f9432bd2 Mon Sep 17 00:00:00 2001
+From 89a04535a786968386dec85cfba4491f4c6e8821 Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Tue, 24 Nov 2026 00:47:16 +0400
-Subject: [PATCH 05/20] Report the kind of access to a watchpoint delegate
+Subject: [PATCH 05/23] Report the kind of access to a watchpoint delegate
 
 didReachWatchpoint(u32) carries the address only, so a debugger cannot tell
 a read from a write or an instruction fetch, nor see the size: a write
@@ -116,5 +116,5 @@ index 9f754fc..1adfb29 100644
   *
   * The delegate is called when the CPU takes an exception for which a
 -- 
-2.54.0 (Apple Git-157)
+2.53.0
 

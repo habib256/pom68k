@@ -135,7 +135,7 @@ private:
         write8(a, moira::u8(v >> 8)); write8(a + 1, moira::u8(v));
     }
 #if SST_JIT
-    // Queue patch 20's delegate. Only the translated side opens the window
+    // Queue patch 19's delegate. Only the translated side opens the window
     // (main: setFetchWindow on pair.nat), as the Macintosh wrappers do under
     // both engines; the reference keeps fetching over the bus, so every
     // vector also compares a windowed fetch with a bus fetch. Without it

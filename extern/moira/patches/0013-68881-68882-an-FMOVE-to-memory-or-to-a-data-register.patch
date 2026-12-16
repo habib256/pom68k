@@ -1,7 +1,7 @@
-From 0ac5723a12e2e194da5124ebbcc4da585adb5447 Mon Sep 17 00:00:00 2001
+From 299a45fd8dff81fab48d768680f9fc506c4034c6 Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Wed, 25 Nov 2026 18:00:00 +0400
-Subject: [PATCH 13/20] 68881/68882: an FMOVE to memory or to a data register
+Subject: [PATCH 13/23] 68881/68882: an FMOVE to memory or to a data register
  takes a mid-instruction exception
 
 MC68881/MC68882UM 6.1: "FPCP instruction exceptions that arise from the
@@ -194,5 +194,5 @@ index 37238b7..a5f17a3 100644
  
      } else {
 -- 
-2.54.0 (Apple Git-157)
+2.53.0
 

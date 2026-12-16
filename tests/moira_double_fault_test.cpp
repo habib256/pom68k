@@ -9,7 +9,7 @@
 // the processor halts until an external reset (PDF page 26).
 //
 // Dirk's processException() halts on a bus error raised while a BUS-ERROR
-// frame is stacked; queue patch 24 does the same for an ADDRESS-ERROR frame,
+// frame is stacked; queue patch 23 does the same for an ADDRESS-ERROR frame,
 // whose BusError used to escape execute() to the host (jit_program_fuzz
 // --mmu --mmuprot --mmupage --mmutt, seed 239, on both engines:
 // CHANGELOG 2026-12-10 (sixth)). Each model jumps to an odd address with its

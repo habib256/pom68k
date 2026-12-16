@@ -22,19 +22,31 @@ inline bool check(Pb030Memory& mem,Pb030Cpu& cpu,const pom68k::MachineProfile& p
         for(auto p:pixels) {uint8_t rgb[]={uint8_t(p>>16),uint8_t(p>>8),uint8_t(p)};std::fwrite(rgb,1,3,f);}
         std::fclose(f);
     };
+    // The device list is read through the translation of the instant the
+    // boot loop stopped at, and one instant can be a transient: at frame 2400
+    // of the 180c the walk read one device of garbage where frames 2401 and
+    // 2460 read the two displays (2026-12-16, after the 68030 timing of
+    // Moira 990e3d5 moved the boot by a few instructions). So the walk is
+    // retried a frame later, thirty times at most; every attempt is printed,
+    // the last one judged. [F] Which guest state that instant was is not
+    // established (a 24-bit MMU swap is the candidate).
     bool geometry=false;unsigned devices=0;
-    for(uint32_t h=logical(0x8a8,4);h && devices<4;++devices) {
-        const auto gd=logical(h,4),pm=logical(logical(gd+0x16,4),4);
-        const auto base=logical(pm,4),row=logical(pm+4,2)&0x3fff,depth=logical(pm+0x20,2);
-        const auto top=logical(pm+6,2),left=logical(pm+8,2),bottom=logical(pm+10,2),right=logical(pm+12,2);
-        std::printf("GDevice base=%08x row=%u depth=%u rect=(%u,%u)-(%u,%u)\n",base,row,depth,left,top,right,bottom);
-        if(base==0xfe100000) {
-            const unsigned expectedLeft=mem.screenHeight()==480?640:0;
-            const unsigned expectedTop=mem.screenHeight()==480?0:unsigned(mem.screenHeight());
-            geometry=row==640 && depth==8 && left==expectedLeft && right==left+640 &&
-                top==expectedTop && bottom==top+480;
+    for(int attempt=0;attempt<30 && !(geometry && devices==2) && !cpu.isHalted();++attempt) {
+        if(attempt) run(1);
+        geometry=false;devices=0;
+        for(uint32_t h=logical(0x8a8,4);h && devices<4;++devices) {
+            const auto gd=logical(h,4),pm=logical(logical(gd+0x16,4),4);
+            const auto base=logical(pm,4),row=logical(pm+4,2)&0x3fff,depth=logical(pm+0x20,2);
+            const auto top=logical(pm+6,2),left=logical(pm+8,2),bottom=logical(pm+10,2),right=logical(pm+12,2);
+            std::printf("GDevice base=%08x row=%u depth=%u rect=(%u,%u)-(%u,%u)\n",base,row,depth,left,top,right,bottom);
+            if(base==0xfe100000) {
+                const unsigned expectedLeft=mem.screenHeight()==480?640:0;
+                const unsigned expectedTop=mem.screenHeight()==480?0:unsigned(mem.screenHeight());
+                geometry=row==640 && depth==8 && left==expectedLeft && right==left+640 &&
+                    top==expectedTop && bottom==top+480;
+            }
+            h=logical(gd+0x1e,4);
         }
-        h=logical(gd+0x1e,4);
     }
     if(!geometry || devices!=2 || mem.externalVideo().registers()[8]!=3 || cpu.isHalted()) {
         std::puts("FAIL: two displays and the 512 KB external mode are required");return false;

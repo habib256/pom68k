@@ -22,7 +22,7 @@
 //     (logical page, physical page, length) triple. A stale view can
 //     therefore misclassify a trace, never change what is executed.
 //   * The FETCH path of a 68040 is the core's own window since stage S2b:
-//     queue patch 20 (Moira::setFetchWindow, the fetchSpan() delegate in
+//     queue patch 19 (Moira::setFetchWindow, the fetchSpan() delegate in
 //     src/MoiraCpu.h, armed by Moira040Cpu under both engines) serves his
 //     readInstr from the board's RAM/ROM spans while the MMU epoch
 //     (MMU040::epoch) and the supervisor bit hold, advancing the ATC
@@ -36,7 +36,7 @@
 //
 // Translation changes are seen at the instruction that makes them
 // (mayMoveMap, below), at the Mac layer's own map moves (pomJitMapMoved)
-// and, on the 68040, by the MMU epoch of queue patch 20, which also moves
+// and, on the 68040, by the MMU epoch of queue patch 19, which also moves
 // when an instruction-ATC entry is replaced (a descriptor rewritten under a
 // live entry without PFLUSH takes effect exactly then, on his core as on
 // the silicon, MC68040UM 3.1.1, 3.3). The 68030 has no epoch: its window
@@ -105,7 +105,7 @@ public:
     //   and flags; prefetch() moves irc to ird and reads the next word
     //   through readInstr(), which sets the function code pins to user
     //   program, samples the IPL lines on a POLL prefetch and, with the
-    //   fetch window covering the address (queue patch 20), advances the
+    //   fetch window covering the address (queue patch 19), advances the
     //   instruction ATC's replacement counter and charges the narrow-port
     //   penalty; CYCLES_68020 hands the table cost plus the penalty to
     //   syncCyclePenalty(); execute() then advances pc0. advancePC0(),
@@ -272,7 +272,7 @@ public:
         if (size > 1 && (logical & 1)) return nullptr;
         if (fcSource != 0 || dataCycle.completed) return nullptr;
         phys = logical;
-        if (mmu.isActive()) {
+        if (mmu.isEnabled()) {
             const auto& m = mmu.mmu040;
             const u32 pm = m.pageMask();
             if ((logical & pm) + size > pm + 1) return nullptr;
@@ -322,7 +322,7 @@ public:
     // MMU040::translate().
     void pomDirectDataCycle() {
         if constexpr (MOIRA_EMULATE_FC) fcl = moira::FC::USER_DATA;
-        if (mmu.isActive())
+        if (mmu.isEnabled())
             mmu.mmu040.atcAccess(reg.sr.s ? moira::FC::SUPERVISOR_DATA : moira::FC::USER_DATA);
     }
     void pomDirectPollIpl() { reg.ipl = ipl; }

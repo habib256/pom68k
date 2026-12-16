@@ -1,7 +1,8 @@
-From 5dc31b19f52de6f458c611878c817c118bde03a5 Mon Sep 17 00:00:00 2001
+From dc1c6c7b3ad13c042f1f04ea49da9f9c73a0e284 Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Thu, 10 Dec 2026 22:47:51 +0400
-Subject: [PATCH] Halt on a bus error while an address error frame is stacked
+Subject: [PATCH 23/23] Halt on a bus error while an address error frame is
+ stacked
 
 processException() catches a bus error that execBusError() raises while it
 stacks the frame of a bus error, and halts: a double bus fault. An address
@@ -35,5 +36,5 @@ index df2b38a..f40ddc8 100644
          }
  
 -- 
-2.54.0 (Apple Git-157)
+2.53.0
 

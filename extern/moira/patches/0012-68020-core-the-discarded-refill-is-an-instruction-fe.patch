@@ -1,7 +1,7 @@
-From 84d1ed10deae0eabb962d2a7f47cd7a838475e28 Mon Sep 17 00:00:00 2001
+From 8d39bf105a7d9083ea3a994ad341d3f913c025e3 Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Tue, 24 Nov 2026 16:10:16 +0400
-Subject: [PATCH 12/20] 68020 core: the discarded refill is an instruction
+Subject: [PATCH 12/23] 68020 core: the discarded refill is an instruction
  fetch without a cache too
 
 readStatusRefill() sent the discarded program word through readInstr() only
@@ -59,10 +59,10 @@ index 334d55f..7606a0f 100644
      (void)read<C, AddrSpace::PROG, Word>(addr);
  }
 diff --git a/Moira/MoiraExec_cpp.h b/Moira/MoiraExec_cpp.h
-index e8b9348..b9514af 100644
+index 65ee861..3779bc0 100644
 --- a/Moira/MoiraExec_cpp.h
 +++ b/Moira/MoiraExec_cpp.h
-@@ -2492,8 +2492,12 @@ Moira::execDbcc(u16 opcode)
+@@ -2499,8 +2499,12 @@ Moira::execDbcc(u16 opcode)
                  // read after the cycles have been counted, like the refetch, so
                  // that a cache fill adds nothing. The 13 clocks of the 68030
                  // without a cache hit (MC68030UM 11.6.15) are not modelled.
@@ -77,5 +77,5 @@ index e8b9348..b9514af 100644
              }
  
 -- 
-2.54.0 (Apple Git-157)
+2.53.0
 

@@ -60,8 +60,25 @@ le 68040 sur `direct040` (les gates JIT admis s'enregistrent). Bascule et
 Tout le reste (jalons produit, vitesse hors CPU, NeoST, dépôt) est après les
 deux phases, hors du chemin principal.
 
-**Reprendre ici (état au 2026-12-10, sur le M4).**
-La base de Moira est `8668f3d` (2026-12-09, `CHANGELOG.md` 2026-12-09
+**Reprendre ici (état au 2026-12-15, sur l'hôte x86-64).**
+La base de Moira est `990e3d5` depuis le 2026-12-15 (`CHANGELOG.md`
+2026-12-15) avec 23 correctifs locaux : Dirk a fusionné cinq PR 68030 du
+fork du propriétaire (#63-#67 : temps de CMP/CMPA, de JSR/BSR/RTS et de
+MOVEP, registres TT avec TC.E à zéro, écriture partielle qui manque le
+cache de données). La #65 remplace l'ancien correctif 18 ; les correctifs
+19-24 sont devenus 18-23, et les numéros des paragraphes datés ci-dessous
+sont ceux de leur jour. Palier machines x86-64 sur cette base
+(2026-12-16, 469 gates) : 466 verts, aucun verdict 68040 changé.
+**Ouvert : `iifx_persist_etalon` est rouge.** Le geste Cmd-N ne crée aucun
+dossier alors que les deux touches arrivent dans la KeyMap de l'invité ;
+déterministe, dépendant de la phase (le geste décalé d'une image, ou N
+suivant Cmd de 2, 5, 7 ou 12 images au lieu de 6, passe ; le cœur d'avant
+le rebase passe les dix variantes). À trancher : un appui perdu sur le
+chemin ADB de l'IOP du IIfx à cette phase, ou une erreur de #63-#67 hors
+des vecteurs de l'oracle. Reproducteur :
+`POM68K_BEYOND=persist build/iifx_beyond_etalon` ; premier pas, tracer
+l'événement keyDown de N (file d'événements, modificateurs) à la phase qui
+échoue et à une phase qui passe. Avant cela la base était `8668f3d` (2026-12-09, `CHANGELOG.md` 2026-12-09
 (second)) avec 22 correctifs locaux (le 22, indice ATC du 68030, accordé et
 ajouté le 2026-12-10 : `CHANGELOG.md` 2026-12-10 ; palier `m030` vert). Dirk y a fusionné les PR #62 (accès
 mal aligné à cheval sur deux pages, remplace l'ancien correctif 15 ; les
@@ -107,7 +124,7 @@ son palier complet et se compare au précédent par `run_tier.py diff`
    `--build-dir build-x64-proof` et `--no-build`.
 2. L'adaptateur Musashi de Dirk (`Adapters/Musashi` depuis son `7813c92`,
    `MOIRA_VIRTUAL_API=false`) ne définit pas les délégués des correctifs 5
-   (`didReachWatchpoint` avec le type d'accès) et 18 (`sterm`) : ses cibles
+   (`didReachWatchpoint` avec le type d'accès) et 17 (`sterm`) : ses cibles
    `callbacksmoira` et `sim` ne lient pas avec la file (vérifié le
    2026-12-08 sur `6fe8598`). À régler si l'un de ces correctifs part en PR.
 3. [F] Position de la lecture supplémentaire de `MOVEM.L <ea>,liste` sur
@@ -146,8 +163,17 @@ son palier complet et se compare au précédent par `run_tier.py diff`
    l'interpréteur) est contournée : ses trois unités sont compilées sans LTO
    (−18,5 %, 2026-12-11 (fourth)) ; la cause reste à comprendre. Un mémo de la page hôte des accès (−1,9 %) attend
    un gate qui change la réponse de `dataSpan()` sous une page déjà en mémo. `JSR`/`PEA`
-   indexés (aucun gate n'en mesure le coût) ; un rejeu sur un vrai hôte
-   x86-64 (à partir du 2026-12-12) ; la divergence de `MMU040::setTC`, qui
+   indexés (aucun gate n'en mesure le coût) ; le rejeu sur le vrai hôte
+   x86-64 est fait le 2026-12-16 (configuration de release, ABBA ×3 sur
+   3 000 trames : interpréteur 10,68 s, `direct040` 9,30 s, −12,9 %,
+   empreintes égales ; `CHANGELOG.md` 2026-12-15). Profil du même jour :
+   `direct040` exécute 95,5 % des instructions du banc et les 4,5 % rendus
+   à Moira pèsent moins de quelques pour cent du temps ; le reste est le
+   coût fixe d'un pas interprété et d'un accès sondé (le chemin des
+   lectures, `runLoad` et `pomDirectProbe`, environ un tiers). Couvrir
+   d'autres opcodes ne rapporte donc presque plus rien : la suite est le
+   générateur natif (S5), ou une spécialisation du pas par forme
+   d'instruction à mesurer d'abord. Reste aussi la divergence de `MMU040::setTC`, qui
    vide l'ATC alors que MC68040UM § 3.7.4 dit le contraire (consignée, rien
    envoyé à Dirk pour l'instant). Historique de l'étape
    (S0, S1, S2a et S2b sont faites ; S0,
@@ -180,7 +206,7 @@ son palier complet et se compare au précédent par `run_tier.py diff`
    interprété, `20261209-074817-2ca29dd7-jit`), base du prochain
    `run_tier.py diff`. Ensuite : S2c (profiler le 68030 d'abord) ou S3
    (`threaded` admis, blocs sur la fenêtre du cœur, sonde ATC seule).
-5. **Suite de la PR #61 chez Dirk.** Le correctif 21 (MOVEM redémarre,
+5. **Suite de la PR #61 chez Dirk.** Le correctif 20 (MOVEM redémarre,
    MC68040UM §8.4.6.2, §8.4.6.7) est à proposer en PR ; elle doit modifier
    ses sous-cas « Two faulted writes » et « Three faulted writes »
    (`Tests/Unit/MmuExecTests.cpp`), qui terminent MOVEM avec des
@@ -506,12 +532,14 @@ Chaque ligne d'une liste se corrige (correctif de la file), se tranche
   non lues (`docs/CACHE_BUS_030.md` § 8 items 1-3). Proposer la branche
   `68030-cdis` à Dirk (brouillon `extern/moira/pr-drafts/68030-cdis.md`,
   jamais publié sans l'accord du propriétaire sur le texte exact).
-- [ ] **Registres TT 68030 : ce qui reste après les correctifs 20 et 21.**
+- [ ] **Registres TT 68030 : ce qui reste.** Les TT actifs avec TC.E = 0
+  sont chez Dirk depuis sa PR #65 (2026-12-11) ; le OU des bits CI est le
+  correctif 18 de la file.
   Vendus le 2026-12-03 (TT actifs avec TC.E = 0, MC68030UM § 9.7.3 ; bits CI
   de deux registres qui concordent combinés en OU, § 9.3 ;
-  `icache020_test` § `checkTransparentCi030`). Restent : les proposer à Dirk
-  (branches `68030-tt-without-translation`, `a239a79`, et
-  `68030-tt-both-match`, `4ef9f2f`, brouillons dans `extern/moira/pr-drafts/`,
+  `icache020_test` § `checkTransparentCi030`). Restent : proposer le second à Dirk
+  (branche `68030-tt-both-match`, `4ef9f2f`, à rebaser sur `990e3d5`,
+  brouillon dans `extern/moira/pr-drafts/`,
   jamais publiés sans l'accord du propriétaire sur le texte exact) ; le
   palier machines complet sur la file à 21 correctifs ; les [F] du chemin
   machine — l'état TTx/CACR au premier chargement de TC au démarrage et sur

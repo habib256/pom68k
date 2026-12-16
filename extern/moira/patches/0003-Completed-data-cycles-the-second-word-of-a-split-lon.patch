@@ -1,7 +1,7 @@
-From a13d3c532c94721d992beb90bb9309878527f767 Mon Sep 17 00:00:00 2001
+From 645a26ead09039d4d4df9ebbe855e0ef0deccf11 Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Mon, 30 Nov 2026 06:47:10 +0400
-Subject: [PATCH 03/20] Completed data cycles: the second word of a split long
+Subject: [PATCH 03/23] Completed data cycles: the second word of a split long
  word
 
 A long word access on a port narrower than 32 bits is two word cycles.
@@ -61,5 +61,5 @@ index feb0ca4..059cbb2 100644
  
      // Keep the data cache coherent (68030)
 -- 
-2.54.0 (Apple Git-157)
+2.53.0
 

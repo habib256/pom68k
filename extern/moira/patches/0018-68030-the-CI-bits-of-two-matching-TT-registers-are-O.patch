@@ -1,7 +1,7 @@
-From 2c0def89b0eb392e65bfde6864551e6e163ce91f Mon Sep 17 00:00:00 2001
+From 16fc607a3bf098de8a8a49c6891a88fec678f332 Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Thu, 3 Dec 2026 02:01:10 +0400
-Subject: [PATCH 19/20] 68030: the CI bits of two matching TT registers are
+Subject: [PATCH 18/23] 68030: the CI bits of two matching TT registers are
  ORed
 
 "For an access, if either of these registers match, the access is
@@ -17,7 +17,7 @@ the access is inhibited if either one has its CI bit set.
  1 file changed, 5 insertions(+), 2 deletions(-)
 
 diff --git a/Moira/MMU/MMU030.cpp b/Moira/MMU/MMU030.cpp
-index 28dc422..45eb0ad 100644
+index 7aca7af..bf8580c 100644
 --- a/Moira/MMU/MMU030.cpp
 +++ b/Moira/MMU/MMU030.cpp
 @@ -206,11 +206,14 @@ MMU030::translate(u32 addr, u8 fc, bool write, bool *ci, bool rmw)
@@ -35,8 +35,8 @@ index 28dc422..45eb0ad 100644
      }
 +    if (transparent) { if (ci) *ci = inhibit; return addr; }
  
-     // The TT registers "operate independently of the E bit in the TC register"
-     // (MC68030UM 9.7.3). Without the E bit, all other addresses pass unchanged.
+     // An unmatched access bypasses the page tables when TC.E is clear.
+     if (!isEnabled()) return addr;
 -- 
-2.54.0 (Apple Git-157)
+2.53.0
 

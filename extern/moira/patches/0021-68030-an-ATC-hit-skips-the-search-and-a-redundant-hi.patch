@@ -1,8 +1,8 @@
-From 740a234015c6fdb2d3b9a75fa044c67fd342afc8 Mon Sep 17 00:00:00 2001
+From a3daebed2ff651e2e28fc32c6b765210972be080 Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Thu, 10 Dec 2026 07:19:56 +0400
-Subject: [PATCH] 68030: an ATC hit skips the search and a redundant history
- update
+Subject: [PATCH 21/23] 68030: an ATC hit skips the search and a redundant
+ history update
 
 atcFind() tries the line of the previous hit for the same function code,
 direction and low page-number bits before searching the 22 entries. A valid
@@ -22,10 +22,10 @@ Macintosh LC II's emulation time was spent in these two scans.
  2 files changed, 21 insertions(+), 1 deletion(-)
 
 diff --git a/Moira/MMU/MMU030.cpp b/Moira/MMU/MMU030.cpp
-index 45eb0ad..e360e80 100644
+index bf8580c..c58c666 100644
 --- a/Moira/MMU/MMU030.cpp
 +++ b/Moira/MMU/MMU030.cpp
-@@ -358,6 +358,10 @@ MMU030::test(u32 addr, u8 fc, bool write, u32 level, u32 &descrAddr)
+@@ -357,6 +357,10 @@ MMU030::test(u32 addr, u8 fc, bool write, u32 level, u32 &descrAddr)
  void
  MMU030::atcTouch(int line)
  {
@@ -36,7 +36,7 @@ index 45eb0ad..e360e80 100644
      // Flag the entry as recently used
      atc[line].history = true;
  
-@@ -372,7 +376,14 @@ MMU030::atcFind(u32 addr, u8 fc, bool write)
+@@ -371,7 +375,14 @@ MMU030::atcFind(u32 addr, u8 fc, bool write)
  {
      u32 page = addr & ~pageMask();
  
@@ -52,7 +52,7 @@ index 45eb0ad..e360e80 100644
  
          auto &e = atc[i];
          
-@@ -387,6 +398,7 @@ MMU030::atcFind(u32 addr, u8 fc, bool write)
+@@ -386,6 +397,7 @@ MMU030::atcFind(u32 addr, u8 fc, bool write)
          // Note: An address is mapped by at most one entry, so the search ends here.
          if (!write || e.modified || e.wp || e.busError) {
  
@@ -61,7 +61,7 @@ index 45eb0ad..e360e80 100644
              return i;
          }
 diff --git a/Moira/MMU/MMU030.h b/Moira/MMU/MMU030.h
-index 56f759e..cd4edfb 100644
+index 47a3ed2..5ff2594 100644
 --- a/Moira/MMU/MMU030.h
 +++ b/Moira/MMU/MMU030.h
 @@ -92,6 +92,14 @@ public:
@@ -80,5 +80,5 @@ index 56f759e..cd4edfb 100644
      //
      // Constructing
 -- 
-2.54.0 (Apple Git-157)
+2.53.0
 

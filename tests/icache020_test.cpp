@@ -26,7 +26,8 @@
 // caches, [B] MC68030UM-1989 § 5.7.1, § 6.1, § 6.1.2.1), the core half of
 // the board answers ciin_board_test holds (docs/CACHE_BUS_030.md), the
 // CI bit of the 68030 transparent translation registers (checkTransparentCi030,
-// queue patches 18 and 19, [B] MC68030UM-1989 § 9.7.2, § 9.7.3, § 9.3), the
+// upstream PR #65 and queue patch 18, [B] MC68030UM-1989 § 9.7.2, § 9.7.3,
+// § 9.3), the
 // /CDIS input of the 68020 and the 68030 (checkCdis, queue patch 16,
 // [B] MC68020UM-1992 § 3.10, § 4.3; MC68030UM-1989 § 5.11.1, § 6.1), the
 // core half of glue_cdis_test, and the 68030's bus termination
@@ -707,7 +708,7 @@ void checkCiin030()
 }
 
 // ── 68030: the CI bit of a transparent translation register ─────────────
-// Queue patches 18 and 19. The TT registers map supervisor data ($00xxxxxx,
+// Upstream PR #65 and queue patch 18. The TT registers map supervisor data ($00xxxxxx,
 // FC 5, reads and writes) unchanged; their CI bit is the only thing they
 // change, so the data cache is what shows them: two MOVE.L of $20000 make
 // one bus read (fill, then a hit) when the access is cachable, two when it
@@ -718,11 +719,11 @@ void checkCiin030()
 //       affect the use of the transparent translation registers"; § 9.2.3
 //       (p. 445): "the assertion of MMUDIS does not affect the operation of
 //       the transparent translation registers" (MMUDIS is not modelled).
-//       Patch 18.
+//       Upstream since PR #65 (5fee18c), queue patch 18 until 2026-12-15.
 //   [B] § 9.3 (PDF p. 447): "If both registers match, the CI bits are ORed
 //       together to generate the CIOUT signal"; § 9.2.1 (p. 443): the
 //       logical address is used as the physical address "when one or both
-//       of the registers match". Patch 19.
+//       of the registers match". Queue patch 18.
 //   [B] § 6.1 (PDF p. 307): "Whenever the appropriate CI bit is set ...
 //       CIOUT is asserted and the instruction and data caches are ignored
 //       for the access"; an access is cachable only if "The CIOUT signal is
@@ -759,7 +760,7 @@ TtRun runTt(u32 tc, u32 tt0, u32 tt1)
 
 void checkTransparentCi030()
 {
-    // ── TC.E clear: a matching TT register still inhibits (patch 18) ─────
+    // ── TC.E clear: a matching TT register still inhibits (PR #65) ───────
     struct Case { u32 tc, tt0, tt1; int reads; const char *what; };
     const Case cases[] = {
         { 0, 0, 0,                  1, "TC.E clear, no TT (control)" },
@@ -771,7 +772,7 @@ void checkTransparentCi030()
     // pointer leads to invalid descriptors).
         { kTcOn & ~0x80000000u, kTtUser | kTtCi, 0, 1,
           "TC.E clear, TT0 enabled for user data only (supervisor data passes untranslated)" },
-    // ── Both registers match: the CI bits are ORed (patch 19) ────────────
+    // ── Both registers match: the CI bits are ORed (patch 18) ────────────
     // TT0 covers every function code (the program's fetches too, so the
     // tables are never walked with E set), TT1 supervisor data only.
         { kTcOn, kTtAll, kTtData | kTtCi,  2, "TC.E set, TT0 without CI, TT1 with CI" },

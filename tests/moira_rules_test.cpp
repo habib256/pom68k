@@ -3820,7 +3820,7 @@ void nonLastStoreFollowsPr61_040()
 
 void movemWriteFaultRestarts040()
 {
-    // Queue patch 21. A 68040 MOVEM whose write the MMU refuses is restarted,
+    // Queue patch 20. A 68040 MOVEM whose write the MMU refuses is restarted,
     // not completed with write-backs: [B] MC68040UM-1993 §8.4.6.2 "CM is set
     // if a data access encounters a bus error for a MOVEM"; §8.4.6.7 RTE
     // "restarts the MOVEM instruction at a point after the effective address

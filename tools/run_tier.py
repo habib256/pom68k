@@ -257,7 +257,7 @@ def slow_gates(results, cost, ratio=2.0, min_seconds=30.0):
     out = [(g, secs, cost[g]) for g, (v, secs) in results.items()
            if v == "Passed" and g in cost
            and secs - cost[g] >= min_seconds and secs > cost[g] * ratio]
-    return sorted(out, key=lambda r: r[1] / r[2], reverse=True)
+    return sorted(out, key=lambda r: r[1] / max(r[2], 0.01), reverse=True)
 
 
 def time_ratio(a, b, min_seconds=5.0):
@@ -1061,7 +1061,7 @@ def cmd_status(args):
     for g, secs, usual in slow_gates(results,
                                      {g: v[0] for g, v in base.items()}):
         print(f"  SLOW      {g}: {secs:.0f} s against {usual:.0f} s in "
-              f"{base[g][1]} (x{secs / usual:.1f})")
+              f"{base[g][1]} (x{secs / max(usual, 0.01):.1f})")
     if state in ("finished", "stopped", "dead") and segs:
         rows = census(merged_log(run, build_dir))
         ex = sum(1 for r in rows if r[1] == "executed")

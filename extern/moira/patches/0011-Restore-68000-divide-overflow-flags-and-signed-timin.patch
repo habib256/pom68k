@@ -1,7 +1,7 @@
-From f5a79137d662fa6663d9406ad77be56a1e9daceb Mon Sep 17 00:00:00 2001
+From 795939db2734920271bca86958b989e1ebf5ecb9 Mon Sep 17 00:00:00 2001
 From: VERHILLE Arnaud <gist974@gmail.com>
 Date: Tue, 24 Nov 2026 08:05:14 +0400
-Subject: [PATCH 11/20] Restore 68000 divide overflow flags and signed timing
+Subject: [PATCH 11/23] Restore 68000 divide overflow flags and signed timing
  in DEFAULT mode
 
 In the default configuration, a 68000 DIVU or DIVS that overflows leaves N
@@ -85,5 +85,5 @@ index 5c87dcc..d9383cd 100644
      if (cpuModel >= CPUModel::M68EC040) { reg.sr.c = 0; return; }
  
 -- 
-2.54.0 (Apple Git-157)
+2.53.0
 
