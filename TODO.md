@@ -72,14 +72,15 @@ sont ceux de leur jour. Palier machines x86-64 sur cette base
 Trois gates 68030 rouges à un instant d'échantillonnage déplacé par les
 nouveaux temps, rejoués verts une fois leurs sondes corrigées (la sonde
 vidéo externe du 180c relit la liste des écrans, `iifx_persist_etalon`
-refait son geste Cmd-N si rien n'est écrit ; `CHANGELOG.md` 2026-12-15).
-**Ouvert : `iifx_persist_etalon` n'est vert que par son second geste**
-(sa ligne « the gesture is made a second time » le dit). L'appui Cmd-N
-arrive dans la file d'événements de l'invité et le Finder, tout juste
-affiché, ne crée rien ; le cœur d'avant le rebase passe dix phases sur
-dix, le nouveau en échoue une. Un temps faux dans #63-#67 sur un chemin
-68030 n'est pas exclu. À faire : tracer le traitement de ce keyDown par le
-Finder à la phase qui échoue, sur les deux cœurs. Dus aussi : le palier
+attend l'article « Nouveau dossier » du Finder ; `CHANGELOG.md` 2026-12-15
+et 2026-12-16).
+`iifx_persist_etalon` : cause établie le 2026-12-16 (l'article « Nouveau
+dossier » du Finder est désactivé quelques ticks après l'affichage du
+bureau, l'ancien cœur échoue de même 5 images plus tard) ; la gate attend
+l'article, le second geste est retiré (`CHANGELOG.md` 2026-12-16). Restent
+[F] : pourquoi le Finder ne réajuste pas ses menus avant `_MenuKey`, et
+laquelle des #63-#67 déplace l'instant de 5 ticks (aucune bissection).
+Dus : le palier
 `m040|jit` en configuration de release sur l'arbre du 2026-12-16 (joué
 sans LTO seulement) et un `m030` des Duo (leur `MscMemory` bouge la
 génération de carte).
@@ -180,19 +181,26 @@ son palier complet et se compare au précédent par `run_tier.py diff`
    l'interpréteur sur l'hôte x86-64 (`CHANGELOG.md` 2026-12-16 ; à rejouer
    sur le M4). Refusé, mesuré plus lent : des instances de `runLoad` par
    forme (branche `jit/step`). Ouverts par ce travail :
-   - aucun gate ne tient le test de borne du dernier mot de
-     `pomDirectCoversSpan` (il faut un mode de fuzz qui pose une
-     instruction de plusieurs mots à cheval sur deux pages mappées
-     différemment) ;
-   - une instruction directe ne survit pas à un `closeFetchWindow()` en son
-     milieu ; à établir pour le Duo 280, dont le `onWake` du PMU réarme
-     l'overlay depuis un rappel de périphérique, et dont
-     `MscMemory::jitMapChanged()` ne ferme pas la fenêtre de fetch ;
-   - `ramWatch_`/`onRamWrite` (Q605, Q630, diagnostic) ne bougent pas la
-     génération de carte : armés en cours d'exécution, le mémo de plage
-     contournerait la surveillance ;
-   - le commentaire de `src/Pb030Cpu.cpp` sur `Moira::reset()` et la
-     génération de carte est faux sur le cœur de Dirk ;
+   - **une instruction directe meurt quand son propre accès bus ferme la
+     fenêtre de fetch** : `runLoad`, `runStore` et `runMoveMM` relisent
+     leurs mots d'instruction par la fenêtre après un accès passé par
+     Moira, et le harnais `jit_program_fuzz --overlaynow` (overlay levé
+     par une lecture de périphérique au milieu de l'instruction) fait
+     tomber `main` en SIGSEGV. Défaut d'origine (`15a160bb`, d'après le
+     code ; non rejoué sur un arbre antérieur). Pas atteignable
+     aujourd'hui sur les cartes réelles d'après lecture du code : les
+     Quadra ne ferment la fenêtre en cours de route que sous overlay, où
+     rien ne tourne en direct ; le Duo 280 (`onWake` du PMU) ne la ferme
+     pas du tout, ce qui est une omission au contrat. Correctif prouvé
+     par sa gate et deux mutations sur la branche `jit/open-items`
+     (`02b3aa32`), **non fusionné** : il réécrit trois handlers du
+     backend par défaut et il lui manque la mesure de vitesse sur hôte
+     au repos et le palier `m040|jit` en configuration de release. Sur
+     la même branche, à fusionner avec lui : `setRamWatch()` qui bouge
+     la génération de carte sur Q605/Q630 (`17f4c50f`) et le commentaire
+     corrigé de `src/Pb030Cpu.cpp` (`320488d4`). Ensuite : fermer la
+     fenêtre dans `MscMemory::jitMapChanged()` avec un passage du
+     Duo 280 ;
    - `pomDirectDataCycle()` et `pomDirectEnd()` restent des appels hors
      ligne sur chaque chemin chaud (piste suivante, à mesurer).
    La suite reste le générateur natif (S5). Reste aussi la divergence de `MMU040::setTC`, qui

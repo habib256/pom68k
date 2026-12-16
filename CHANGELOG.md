@@ -635,6 +635,8 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-16 — `direct040`: a gate holds both range terms of the fetch-window test (`--pagecross`); a direct instruction crashes when its own bus access closes the window, fixed on a branch and not merged](#2026-12-16-direct040-pagecross)
+- [2026-12-16 — `iifx_persist_etalon`: the Finder's New Folder item is disabled for a few ticks after the desktop is drawn, and a Cmd-N taken then creates nothing; the gate waits for the item, the blind second gesture is removed; the core before the rebase fails the same way 5 frames later](#2026-12-16-iifx-new-folder)
 - [2026-12-16 — `direct040` picks each instruction's handler when it decodes it and remembers the board's span per page: 27 % faster than the interpreter on the x86-64 host where it was 12.9 %; a gate for a board map that moves under a remembered span](#2026-12-16-direct040-step)
 - [2026-12-15 — Moira rebased on 990e3d5: PR #65 replaces queue patch 18, four more 68030 pull requests change CMP, JSR, BSR, RTS and MOVEP timing and the data cache's partial write; where `direct040`'s time goes on the Quadra 605 bench](#2026-12-15-moira-990e3d5)
 - [2026-12-10 (third) — Draft stage S4b on branch `jit/s4b`: `direct040` in the engine's window loop, with data accesses, is 4.4 % faster than the interpreter on the Quadra 605 bench, exactly; it waits on the owner's ruling on queue patch 23](#2026-12-10-jit-s4b-draft)
@@ -1508,6 +1510,98 @@ Newest first.
 
 ---
 
+<a id="2026-12-16-direct040-pagecross"></a>
+## 2026-12-16 — `direct040`: a gate holds both range terms of the fetch-window test (`--pagecross`); a direct instruction crashes when its own bus access closes the window, fixed on a branch and not merged
+
+`jit_program_fuzz --pagecross` puts code across the end of a 68040 page
+whose next logical page is mapped to another physical page, the physical
+neighbours holding the complement of the logical ones; the boundary falls
+in a three-word `MOVEA.L #imm,An`, at the head, or inside the body, and a
+run where the remapped page is never fetched fails.
+`jit_program_fuzz_040_pagecross_test` (300 seeds, `direct040`) is the
+first gate to hold `CpuSeam::pomDirectCoversSpan`'s range terms: without
+the last-word term it fails 150 of 300 seeds (seed 1: clock `$17A62`
+against `$17A66`), without the first-word term the run crashes (seeds 7
+and 97), and under that second mutant the 52 other gates of the 68040
+JIT selection, the Quadra 605 and board locksteps included, all passed.
+
+The same work found a defect that `main` still has. `runLoad`, `runStore`
+and `runMoveMM` read their remaining instruction words through the fetch
+window after an access made through Moira's `read()` or `write()`; such
+an access can run a device, a device can move the board's map, and the
+announcement closes the window. A harness mode that does exactly that
+(`--overlaynow`: the overlay toggled by a device read inside the
+instruction) kills the process on this tree (SIGSEGV at the null window
+host plus the guest offset, guest pc `$40078`). By reading the code, not
+by a run: the pattern dates from `15a160bb`, not from the commits of
+2026-12-16; the Quadra boards close the window mid-run only under the
+overlay, where no direct instruction runs; the Duo 280's PMU wake can
+move the map from a device callback, and `MscMemory::jitMapChanged()`
+does not close the window at all — an omission against the documented
+contract, and the reason nothing crashes there.
+
+The fix exists on branch `jit/open-items` (`02b3aa32`: the three handlers
+built twice, the copy used after a bus access reading its words through
+Dirk's own `prefetch`/`readExt`; gate
+`jit_program_fuzz_040_overlaynow_test`; without the fix the reproducer
+crashes, without its stale-destination check 1 seed of 300 fails). It is
+**not merged**: it rewrites handlers of the default 68040 backend, and
+neither its speed on an idle host nor a release-configuration `m040|jit`
+tier was obtained (`TODO.md`). The 27-28 % of the entry below belongs to
+the tree without it.
+
+---
+
+<a id="2026-12-16-iifx-new-folder"></a>
+## 2026-12-16 — `iifx_persist_etalon`: the Finder's New Folder item is disabled for a few ticks after the desktop is drawn, and a Cmd-N taken then creates nothing; the gate waits for the item, the blind second gesture is removed; the core before the rebase fails the same way 5 frames later
+
+This corrects the `iifx_persist_etalon` paragraph of the 2026-12-15 entry
+(the rebase on `990e3d5`). That paragraph said the core before the rebase
+passed all ten variants of the gesture; it did, and the statement misled:
+a start 5 frames later was not among the ten, and the old core fails
+there exactly as the new one fails at the unchanged phase.
+
+What the guest does, traced on both cores (trap log on `_MenuKey`, the
+File menu's `enableFlags` read through `MenuList` every frame):
+
+- Menu 257 (File, French Finder 7 of `GISTPERSO-boot.vhd`) goes through
+  `enableFlags` `$3001` → `$36C5` → `$1B6D7` in the ticks after the desktop
+  is drawn. Item 1, "Nouveau dossier", is bit 1: clear in the first two
+  values, set in the last.
+- New core, unchanged gesture: `_MenuKey` is called 14 frames after the
+  gesture starts with `enableFlags = $000036C5` and returns 0; no folder,
+  no write (`first write … NONE`).
+- Old core (`7701c1ef`), gesture started 5 frames later: the same value,
+  the same return, no folder, FAILED.
+
+So the miss is a state of the guest software, reached by either core,
+and the rebase only moved which start frame lands in it. The gate asked
+the wrong question of the machine ("is the desktop drawn?") where the
+Finder answers another ("would Cmd-N create a folder now?").
+
+The fix is in the probe, not in a retry. `beyond::Hooks` takes an
+optional `ready` predicate; `persist()` polls it every frame before the
+gesture, wants three consecutive ready frames, gives up after 600 and
+says so (`guest NOT ready, gesturing anyway`), and prints `persist: guest
+ready after N frames`. The IIfx binds it to bits 0 and 1 of menu 257's
+`enableFlags`. The second gesture of 2026-12-15 is removed from the
+shared engine. Evidence: with the predicate, gesture starts 0 to 6 frames
+later all pass on the new core and on the old one (the old one's failing
+start included), first write 0 frames after the commit; the persist
+gates of the registry replayed green on this tree in a build without
+LTO beside a running tier (the eleven that do not bind `ready` take the
+path they took before 2026-12-15).
+
+**[F] Not established.** Why the Finder does not re-adjust its menus
+before `_MenuKey` in that window (settled by: tracing its event loop
+between the two `enableFlags` writes). Which of #63-#67 accounts for the
+5 ticks: none was bisected, none is shown wrong, none is cleared.
+The `MenuList` and `MenuInfo` layouts in the gate's comment are cited
+from *Inside Macintosh: Macintosh Toolbox Essentials* without the page
+re-read; the guest's own bytes agree with them.
+
+---
+
 <a id="2026-12-16-direct040-step"></a>
 ## 2026-12-16 — `direct040` picks each instruction's handler when it decodes it and remembers the board's span per page: 27 % faster than the interpreter on the x86-64 host where it was 12.9 %; a gate for a board map that moves under a remembered span
 
@@ -1692,11 +1786,11 @@ verdict moved; the three reds are 68030 gates that were green:
   it did; replayed alone, green, the folder survives the reboot. In the
   recorded tier no other persist gate waits that long (the eleven others
   write 0 or 600 frames after the commit), so the second gesture is the
-  IIfx's alone today. **[F] Open:** why that Finder ignores that Cmd-N is
-  not established (a File menu not yet enabled is the candidate), and a
-  wrong time in one of #63-#67 on a 68030 path is not excluded; the gate
-  is green only through its second gesture, and its line "the gesture is
-  made a second time" is the tell (`TODO.md`).
+  IIfx's alone today. **Corrected 2026-12-16** (the entry
+  "`iifx_persist_etalon`: the Finder's New Folder item"): the old core
+  fails the same way at a start the ten variants did not contain, the
+  cause is the File menu's disabled item, and the second gesture is
+  replaced by a wait for that item.
 
 `tools/run_tier.py status` divided by a baseline of 0 s (a gate that
 soft-skipped in the baseline run); it no longer does.

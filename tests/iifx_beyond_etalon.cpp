@@ -147,6 +147,8 @@ int main() {
     // is {menuID, menuWidth, menuHeight, menuProc, enableFlags, title}, bit
     // 0 of enableFlags the menu, bit n its item n. Menu 257 item 1 is this
     // volume's French Finder 7 (File, "Nouveau dossier"), read off the guest.
+    // The two layouts are cited without the page re-read; the guest's bytes
+    // agree with them (enableFlags $3001 -> $36C5 -> $1B6D7 as the item wakes).
     // Under 24-bit addressing ($CB2 MMU32Bit = 0) a master pointer carries
     // the Memory Manager's flags in its high byte.
     h.ready = [&]() {
