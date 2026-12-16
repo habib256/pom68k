@@ -37,6 +37,9 @@ set_tests_properties(jit_program_fuzz_040_mmu_combined_test jit_program_fuzz_040
 # --overlay: an overlay comes down and goes back up between slices over a page direct040 has proved (a cache of dataSpan()'s answer).
 add_test(NAME jit_program_fuzz_040_overlay_test COMMAND jit_program_fuzz --model 40 --overlay --ext --slices 40 --seeds 300)
 set_tests_properties(jit_program_fuzz_040_overlay_test PROPERTIES LABELS "jit;unit" TIMEOUT 300 ENVIRONMENT "POM68K_JIT_BACKEND=direct040")
+# --pagecross: code across the end of a page whose next logical page is mapped elsewhere (pomDirectCoversSpan's range terms).
+add_test(NAME jit_program_fuzz_040_pagecross_test COMMAND jit_program_fuzz --model 40 --pagecross --ext --seeds 300)
+set_tests_properties(jit_program_fuzz_040_pagecross_test PROPERTIES LABELS "jit;unit" TIMEOUT 300 ENVIRONMENT "POM68K_JIT_BACKEND=direct040")
 # 187 s alone on the x86-64 host, 300 s reached beside five other gates (2026-12-15)
 set_tests_properties(jit_program_fuzz_040_fine_test PROPERTIES TIMEOUT 900)
 set_tests_properties(jit_program_fuzz_040_direct040_test PROPERTIES

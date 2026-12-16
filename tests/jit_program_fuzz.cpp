@@ -29,7 +29,7 @@
 //   jit_program_fuzz [--model 0|20|30|40] [--seeds N] [--first S] [--extra S,S..]
 //                    [--len N] [--raw PERMILLE] [--slices N] [--budget CYCLES]
 //                    [-v] [--trace] [--shrink] [--bisect] [--watch-jit]
-//                    [--patch ADDR=WORD] [--progress] [--smc] [--irq] [--irq-timed] [--fpu] [--ext] [--ext2] [--lc040] [--sys] [--fpexc] [--savestate] [--dcache] [--mmu] [--mmuprot] [--mmutt] [--mmupage] [--tcflip] [--vmrte] [--devport] [--overlay]
+//                    [--patch ADDR=WORD] [--progress] [--smc] [--irq] [--irq-timed] [--fpu] [--ext] [--ext2] [--lc040] [--sys] [--fpexc] [--savestate] [--dcache] [--mmu] [--mmuprot] [--mmutt] [--mmupage] [--tcflip] [--vmrte] [--devport] [--overlay] [--pagecross]
 //
 // A failure prints the seed; `--first S --seeds 1 -v` replays it alone.
 // `--shrink` turns body instructions into NOPs while a divergence remains,
@@ -121,6 +121,20 @@ constexpr uint32_t kPort = 0x00018000;
 bool gOverlay = false;
 constexpr uint32_t kOverlay = 0x00014000;
 constexpr uint32_t kSwitch = 0x00016000;
+// --pagecross (68040, implies --mmu): the program straddles the end of a
+// logical page, and the next logical page is mapped to another physical
+// page (kCrossPhys, its descriptor swapped with that page's). The physical
+// neighbours of the two code pages hold the complement of what their
+// logical neighbours hold, so a fetch window read past either end of its
+// page reads wrong words. The code base is seeded: a MOVEA.L #imm,An of the
+// prologue (three words) at $FF8 or $FFA of the page, whose first word
+// after the opcode is inside the page and whose prefetch is not; the head
+// at $FFE, so that JMP head.L from the next page lands one word below the
+// window; or the page end at a seeded place in the body.
+// CpuSeam::pomDirectCoversSpan's two range terms refuse those words.
+bool gPageCross = false;
+constexpr uint32_t kCrossPhys = 0x00060000;
+
 const uint8_t* overlayRom() {
     static const auto rom = [] {
         std::vector<uint8_t> r(0x1000);
@@ -215,12 +229,14 @@ private:
     // The device page and the mirrors above 16 MB stay on the bus.
 public:
     mutable uint64_t fetchSpans = 0;
+    mutable uint64_t crossSpans = 0;   // --pagecross: windows opened on kCrossPhys
 private:
     const moira::u8* fetchSpan(moira::u32 phys, moira::u32& len) const override {
         len = 0;
         if (phys >= (1u << 24) || inPort(phys) || inOverlay(phys) || inSwitch(phys)) return nullptr;
         len = ramEnd(phys, true) - phys;
         ++fetchSpans;
+        if (gPageCross && (phys & ~0xFFFu) == kCrossPhys) ++crossSpans;
         return mem.data() + phys;
     }
     void willInterrupt(moira::u8 level) override {
@@ -872,7 +888,8 @@ private:
 };
 
 struct Program {
-    std::vector<uint16_t> code;      // at kCode
+    std::vector<uint16_t> code;      // at base
+    uint32_t base = kCode;           // the head (--pagecross: seeded below kCode + $1000)
     uint32_t laps = 0;
     uint32_t bodyEnd = 0;            // word index past the random body
     std::vector<uint32_t> regs;      // D0..D7
@@ -898,6 +915,17 @@ Program build(uint64_t seed, uint32_t len, uint32_t rawPermille) {
         default: p.regs.push_back(uint32_t(int32_t(int16_t(r.w())))); break;
         }
     }
+    if (gPageCross) {
+        // Words 5 + 3k (k = 0..7) are the MOVEA.L #imm,An of the prologue;
+        // the body starts at word 29.
+        Rng br{seed * 0x632BE59BD9B4E019ull + 19};
+        const uint32_t pick = br.below(8);
+        uint32_t off;
+        if (pick < 4) off = (br.below(2) ? 0xFF8u : 0xFFAu) - 2 * (5 + 3 * br.below(8));
+        else if (pick == 4) off = 0xFFE;
+        else off = 0xFFE - 58 - 2 * br.below(100);
+        p.base = kCode + off;
+    }
     auto& c = p.code;
     auto l = [&](uint32_t v) { c.push_back(uint16_t(v >> 16)); c.push_back(uint16_t(v)); };
     c.push_back(0x53B9); l(kCounter);              // SUBQ.L #1,counter.L
@@ -906,7 +934,7 @@ Program build(uint64_t seed, uint32_t len, uint32_t rawPermille) {
         c.push_back(uint16_t(0x207C | a << 9));
         // --smc: pointers into the program itself, so stores rewrite
         // translated code all the time (the write guard's whole job).
-        if (gSmc && a < 4) l(kCode + 0x40 + (r.below(0x100) & ~1u));
+        if (gSmc && a < 4) l(p.base + 0x40 + (r.below(0x100) & ~1u));
         else l(kData + (r.below(0x8000) & ~1u) + 0x2000);
     }
     c.push_back(0x2E7C); l(kStack);                // MOVEA.L #stack,A7
@@ -915,12 +943,12 @@ Program build(uint64_t seed, uint32_t len, uint32_t rawPermille) {
     p.bodyEnd = uint32_t(c.size());
     // Pad: a forward branch or a raw word may run past the body end.
     for (int i = 0; i < 8; i++) c.push_back(0x4E71);
-    c.push_back(0x4EF9); l(kCode);                 // JMP head.L
+    c.push_back(0x4EF9); l(p.base);                // JMP head.L
     const size_t done = c.size();
     c.push_back(0x60FE);                           // done: BRA.S done
     c[beq] = uint16_t((done - beq) * 2);
     for (const auto& [addr, word] : gPatches)
-        if (addr >= kCode && (addr - kCode) / 2 < c.size()) c[(addr - kCode) / 2] = word;
+        if (addr >= p.base && (addr - p.base) / 2 < c.size()) c[(addr - p.base) / 2] = word;
     return p;
 }
 
@@ -942,8 +970,8 @@ void load(FuzzCpu& cpu, moira::CPUModel model, const Program& p, uint32_t ramSee
     auto put32 = [&](uint32_t a, uint32_t v) { put16(a, uint16_t(v >> 16)); put16(a + 2, uint16_t(v)); };
     for (uint32_t v = 0; v < 256; v++) put32(v * 4, kHandler);
     put32(0, kStack);
-    put32(4, kCode);
-    put16(kHandler, 0x4EF9); put32(kHandler + 2, kCode);   // JMP head.L
+    put32(4, p.base);
+    put16(kHandler, 0x4EF9); put32(kHandler + 2, p.base);   // JMP head.L
     // Interrupts (vectors 24..31): count, then RTE to the interrupted code.
     put16(kIrqHandler, 0x52B9); put32(kIrqHandler + 2, kCounter + 4);  // ADDQ.L #1,abs.L
     put16(kIrqHandler + 6, 0x4E73);                                   // RTE
@@ -987,7 +1015,19 @@ void load(FuzzCpu& cpu, moira::CPUModel model, const Program& p, uint32_t ramSee
         const uint64_t x = r.next();
         std::memcpy(&cpu.mem[a], &x, 8);
     }
-    for (size_t i = 0; i < p.code.size(); i++) put16(uint32_t(kCode + 2 * i), p.code[i]);
+    // --pagecross: logical page L + 1 is physical kCrossPhys, and the pages
+    // physically beside the code (L + 1, kCrossPhys - $1000) hold the
+    // complement of their logical neighbours (L + 1, L).
+    const uint32_t crossPage = (p.base & ~0xFFFu) + 0x1000;
+    const auto codePhys = [&](uint32_t a) {
+        return gPageCross && (a & ~0xFFFu) == crossPage ? kCrossPhys + (a & 0xFFF) : a;
+    };
+    for (size_t i = 0; i < p.code.size(); i++) put16(codePhys(uint32_t(p.base + 2 * i)), p.code[i]);
+    if (gPageCross)
+        for (uint32_t o = 0; o < 0x1000; o++) {
+            cpu.mem[crossPage + o] = uint8_t(~cpu.mem[kCrossPhys + o]);
+            cpu.mem[kCrossPhys - 0x1000 + o] = uint8_t(~cpu.mem[crossPage - 0x1000 + o]);
+        }
 
     cpu.setModel(model);
     cpu.setFPUModel(fpuModelFor(model));
@@ -1139,6 +1179,11 @@ void load(FuzzCpu& cpu, moira::CPUModel model, const Program& p, uint32_t ramSee
                           page | cm | (tablePage(page) ? 4 : 0) | protBits(page, true) | 1);
                 }
             }
+            if (gPageCross) {   // 4 KB pages only (main refuses --mmupage, --tcflip)
+                const auto desc = [&](uint32_t page) { return pages + 0x100 * (page >> 18) + 4 * ((page >> 12) & 63); };
+                put32(desc(crossPage), kCrossPhys | cm | 1);
+                put32(desc(kCrossPhys), crossPage | cm | 1);
+            }
             cpu.setITT0(0); cpu.setITT1(0); cpu.setDTT0(0); cpu.setDTT1(0);
             // --mmutt: seeded DTTx/ITTx over the whole 16 MB, user-only,
             // supervisor-only or both; a data one sometimes write-protected
@@ -1168,8 +1213,8 @@ void load(FuzzCpu& cpu, moira::CPUModel model, const Program& p, uint32_t ramSee
             cpu.setTC040(page8k040 ? 0xC000 : 0x8000);
         }
     }
-    cpu.setPC(kCode);
-    cpu.setPC0(kCode);
+    cpu.setPC(p.base);
+    cpu.setPC0(p.base);
     cpu.setIRD(p.code[0]);
     cpu.setIRC(p.code[1]);
 }
@@ -1297,6 +1342,7 @@ int main(int argc, char** argv) {
         else if (a == "--t0only") gTraceBit = gT0Only = true;
         else if (a == "--devport") gDevPort = true;
         else if (a == "--overlay") gOverlay = true;
+        else if (a == "--pagecross") gMmu = gPageCross = true;
         else if (a == "--stats") stats = true;
         else if (a == "--extra" && i + 1 < argc) {
             // Comma-separated seeds run after the range: the regressions.
@@ -1322,6 +1368,10 @@ int main(int argc, char** argv) {
     // Such a guest is broken on hardware too: the combination is refused.
     if (gVmRte && gSave) {
         std::fprintf(stderr, "--vmrte cannot combine with --savestate\n");
+        return 2;
+    }
+    if (gPageCross && (model != 40 || gMmuPage || gTcFlip)) {
+        std::fprintf(stderr, "--pagecross needs --model 40 and 4 KB pages (no --mmupage, --tcflip)\n");
         return 2;
     }
     gModel = model;
@@ -1388,8 +1438,8 @@ int main(int argc, char** argv) {
         load(*nat, m, p, uint32_t(s));
         engine->flushAll();               // new bytes under any old block
         if (watchJit) {
-            nat->watchLo = kCode;
-            nat->watchHi = kCode + 2 * uint32_t(p.code.size());
+            nat->watchLo = p.base;
+            nat->watchHi = p.base + 2 * uint32_t(p.code.size());
         }
         if (const char* w = std::getenv("FUZZ_WATCH")) {   // "lo,hi" hex, both cores
             char* end = nullptr;
@@ -1469,6 +1519,7 @@ int main(int argc, char** argv) {
                 retired.add(*engine);
                 fresh->setFetchWindow(config.fetchWindow);
                 fresh->fetchSpans = nat->fetchSpans;
+                fresh->crossSpans = nat->crossSpans;
                 auto freshEngine = makeEngine(*fresh);
                 engine = std::move(freshEngine);   // the old engine still sees the old core
                 nat = std::move(fresh);
@@ -1571,7 +1622,7 @@ int main(int argc, char** argv) {
             std::vector<std::pair<uint32_t, uint32_t>> insns;   // word index, words
             char line[128];
             for (uint32_t w = kBodyWord; w < p.bodyEnd;) {
-                const int n = ref->disassemble(line, kCode + 2 * w);
+                const int n = ref->disassemble(line, p.base + 2 * w);
                 const uint32_t words = uint32_t(n > 0 ? n : 2) / 2;
                 insns.push_back({w, words});
                 w += words;
@@ -1624,14 +1675,14 @@ int main(int argc, char** argv) {
                 // effect differs is usually visible against the JIT's state.
                 load(*ref, m, p, uint32_t(s));
                 char line[128];
-                for (uint32_t a = kCode; a < kCode + 2 * p.code.size();) {
+                for (uint32_t a = p.base; a < p.base + 2 * p.code.size();) {
                     const int n = ref->disassemble(line, a);
                     std::printf("    %06X  %s\n", a, line);
                     a += uint32_t(n > 0 ? n : 2);
                 }
                 ref->setClock(c0);
-                ref->watchLo = kCode;
-                ref->watchHi = kCode + 2 * uint32_t(p.code.size());
+                ref->watchLo = p.base;
+                ref->watchHi = p.base + 2 * uint32_t(p.code.size());
                 unsigned shown = 0;
                 while (ref->getClock() < target && shown < 4000) {
                     const uint32_t pc = ref->getPC0();
@@ -1725,6 +1776,16 @@ int main(int argc, char** argv) {
                     (unsigned long long)ref->fetchSpans, (unsigned long long)nat->fetchSpans);
         if (ref->fetchSpans != 0 || config.fetchWindow != (nat->fetchSpans > 0)) {
             std::printf("[jit_program_fuzz] FAIL: the fetch window did not run as configured\n");
+            return 1;
+        }
+    }
+    // --pagecross proves something only if the code's second page was
+    // fetched through its own window.
+    if (gPageCross) {
+        std::printf("[jit_program_fuzz] pagecross: windows opened on the remapped page %llu\n",
+                    (unsigned long long)nat->crossSpans);
+        if (nat->crossSpans == 0) {
+            std::printf("[jit_program_fuzz] FAIL: the remapped page was never fetched\n");
             return 1;
         }
     }

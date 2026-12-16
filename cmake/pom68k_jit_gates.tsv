@@ -89,6 +89,7 @@ jit_program_fuzz_040_direct040_test	unit,jit,asset-none,host-any,scope-engine,ti
 jit_program_fuzz_040_mmu_combined_test	unit,jit,asset-none,host-any,scope-engine,tier-daily
 jit_program_fuzz_040_tcflip_test	unit,jit,asset-none,host-any,scope-engine,tier-daily
 jit_program_fuzz_040_overlay_test	unit,jit,asset-none,host-any,scope-engine,tier-daily
+jit_program_fuzz_040_pagecross_test	unit,jit,asset-none,host-any,scope-engine,tier-daily
 jit_program_fuzz_040_fine_test	unit,jit,asset-none,host-any,scope-engine,tier-daily
 jit_program_fuzz_040_test	unit,jit,asset-none,host-any,scope-engine,tier-daily
 jit_program_fuzz_040_trace_test	unit,jit,asset-none,host-any,scope-engine,tier-daily
