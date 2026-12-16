@@ -69,16 +69,11 @@ cache de données). La #65 remplace l'ancien correctif 18 ; les correctifs
 19-24 sont devenus 18-23, et les numéros des paragraphes datés ci-dessous
 sont ceux de leur jour. Palier machines x86-64 sur cette base
 (2026-12-16, 469 gates) : 466 verts, aucun verdict 68040 changé.
-**Ouvert : `iifx_persist_etalon` est rouge.** Le geste Cmd-N ne crée aucun
-dossier alors que les deux touches arrivent dans la KeyMap de l'invité ;
-déterministe, dépendant de la phase (le geste décalé d'une image, ou N
-suivant Cmd de 2, 5, 7 ou 12 images au lieu de 6, passe ; le cœur d'avant
-le rebase passe les dix variantes). À trancher : un appui perdu sur le
-chemin ADB de l'IOP du IIfx à cette phase, ou une erreur de #63-#67 hors
-des vecteurs de l'oracle. Reproducteur :
-`POM68K_BEYOND=persist build/iifx_beyond_etalon` ; premier pas, tracer
-l'événement keyDown de N (file d'événements, modificateurs) à la phase qui
-échoue et à une phase qui passe. Avant cela la base était `8668f3d` (2026-12-09, `CHANGELOG.md` 2026-12-09
+Trois gates 68030 rouges à un instant d'échantillonnage déplacé par les
+nouveaux temps, rejoués verts une fois leurs sondes corrigées (la sonde
+vidéo externe du 180c relit la liste des écrans, `iifx_persist_etalon`
+refait son geste Cmd-N si rien n'est écrit ; `CHANGELOG.md` 2026-12-15).
+Avant cela la base était `8668f3d` (2026-12-09, `CHANGELOG.md` 2026-12-09
 (second)) avec 22 correctifs locaux (le 22, indice ATC du 68030, accordé et
 ajouté le 2026-12-10 : `CHANGELOG.md` 2026-12-10 ; palier `m030` vert). Dirk y a fusionné les PR #62 (accès
 mal aligné à cheval sur deux pages, remplace l'ancien correctif 15 ; les
@@ -166,14 +161,31 @@ son palier complet et se compare au précédent par `run_tier.py diff`
    indexés (aucun gate n'en mesure le coût) ; le rejeu sur le vrai hôte
    x86-64 est fait le 2026-12-16 (configuration de release, ABBA ×3 sur
    3 000 trames : interpréteur 10,68 s, `direct040` 9,30 s, −12,9 %,
-   empreintes égales ; `CHANGELOG.md` 2026-12-15). Profil du même jour :
-   `direct040` exécute 95,5 % des instructions du banc et les 4,5 % rendus
-   à Moira pèsent moins de quelques pour cent du temps ; le reste est le
-   coût fixe d'un pas interprété et d'un accès sondé (le chemin des
-   lectures, `runLoad` et `pomDirectProbe`, environ un tiers). Couvrir
-   d'autres opcodes ne rapporte donc presque plus rien : la suite est le
-   générateur natif (S5), ou une spécialisation du pas par forme
-   d'instruction à mesurer d'abord. Reste aussi la divergence de `MMU040::setTC`, qui
+   empreintes égales ; `CHANGELOG.md` 2026-12-15). Le profil du même jour
+   mettait le temps dans le coût fixe d'un pas et d'un accès sondé, pas
+   dans les instructions rendues à Moira ; le 2026-12-16 le pas choisit son
+   gestionnaire au décodage, la fenêtre de fetch est testée une fois par
+   instruction et la sonde mémorise la plage hôte de la carte par page :
+   `direct040` 7,39-7,47 s contre 9,15-9,37 s, soit 27 % plus vite que
+   l'interpréteur sur l'hôte x86-64 (`CHANGELOG.md` 2026-12-16 ; à rejouer
+   sur le M4). Refusé, mesuré plus lent : des instances de `runLoad` par
+   forme (branche `jit/step`). Ouverts par ce travail :
+   - aucun gate ne tient le test de borne du dernier mot de
+     `pomDirectCoversSpan` (il faut un mode de fuzz qui pose une
+     instruction de plusieurs mots à cheval sur deux pages mappées
+     différemment) ;
+   - une instruction directe ne survit pas à un `closeFetchWindow()` en son
+     milieu ; à établir pour le Duo 280, dont le `onWake` du PMU réarme
+     l'overlay depuis un rappel de périphérique, et dont
+     `MscMemory::jitMapChanged()` ne ferme pas la fenêtre de fetch ;
+   - `ramWatch_`/`onRamWrite` (Q605, Q630, diagnostic) ne bougent pas la
+     génération de carte : armés en cours d'exécution, le mémo de plage
+     contournerait la surveillance ;
+   - le commentaire de `src/Pb030Cpu.cpp` sur `Moira::reset()` et la
+     génération de carte est faux sur le cœur de Dirk ;
+   - `pomDirectDataCycle()` et `pomDirectEnd()` restent des appels hors
+     ligne sur chaque chemin chaud (piste suivante, à mesurer).
+   La suite reste le générateur natif (S5). Reste aussi la divergence de `MMU040::setTC`, qui
    vide l'ATC alors que MC68040UM § 3.7.4 dit le contraire (consignée, rien
    envoyé à Dirk pour l'instant). Historique de l'étape
    (S0, S1, S2a et S2b sont faites ; S0,

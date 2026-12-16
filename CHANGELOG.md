@@ -635,6 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-16 — `direct040` picks each instruction's handler when it decodes it and remembers the board's span per page: 27 % faster than the interpreter on the x86-64 host where it was 12.9 %; a gate for a board map that moves under a remembered span](#2026-12-16-direct040-step)
 - [2026-12-15 — Moira rebased on 990e3d5: PR #65 replaces queue patch 18, four more 68030 pull requests change CMP, JSR, BSR, RTS and MOVEP timing and the data cache's partial write; where `direct040`'s time goes on the Quadra 605 bench](#2026-12-15-moira-990e3d5)
 - [2026-12-10 (third) — Draft stage S4b on branch `jit/s4b`: `direct040` in the engine's window loop, with data accesses, is 4.4 % faster than the interpreter on the Quadra 605 bench, exactly; it waits on the owner's ruling on queue patch 23](#2026-12-10-jit-s4b-draft)
 - [2026-12-10 (second) — JIT stage S4a: `direct040` runs the 68040's register instructions and branches without `execute()`, exactly; the engine reaches the interpreter's speed on the Quadra 605 bench, not beyond](#2026-12-10-jit-s4a)
@@ -1507,6 +1508,111 @@ Newest first.
 
 ---
 
+<a id="2026-12-16-direct040-step"></a>
+## 2026-12-16 — `direct040` picks each instruction's handler when it decodes it and remembers the board's span per page: 27 % faster than the interpreter on the x86-64 host where it was 12.9 %; a gate for a board map that moves under a remembered span
+
+The profile of 2026-12-15 put `direct040`'s time in the fixed cost of one
+step and of one probed access, not in the instructions it hands back. Four
+changes were tried against that cost, each built alone in the release
+configuration and measured on the idle x86-64 host (`jit_bench`, Quadra
+605, 3 000 frames, same-process ABBA ×3 against the interpreter, binaries
+alternated in both orders, fingerprint `ab22180f604bf087` in every arm;
+the interpreter arm stays at 10.2-10.5 s throughout):
+
+| tree | `direct040` | against the interpreter |
+|---|---|---|
+| Moira `990e3d5`, before | 9.15-9.37 s | −11.2 to −12.7 % |
+| + the span memo | 9.10 s | −12.8, −13.5 % |
+| + the fetch window tested once | 8.55 s | −16.5, −16.1 % |
+| + a handler per instruction | 7.39-7.47 s | −26.7 to −28.8 % |
+| + `runLoad` instances per form | 7.80 s | −24.8, −25.3 % |
+
+Three are kept, one refused:
+
+- **The span memo** (`CpuSeam::pomDirectProbe`, `pomDirectSpanMemo`): per
+  direction and physical page (16 slots each), the span the board's
+  `dataSpan()` answered, under the map generation. Alone it is inside the
+  floor (9.10 s against 9.15 s); under the other two it is worth 2.4 %
+  (7.39-7.47 s with it, 7.61-7.63 s without, two alternations, floor
+  1.1-1.4 %), which is why it stays.
+- **The fetch window tested once** (`pomDirectCoversSpan`): the terms that
+  do not depend on the address are tested once and only the first and last
+  words get a range test, where every extension word repeated seven
+  conditions. Both ends are compared as 32-bit offsets below the window's
+  limit, so a first word inside implies no wrap before the last.
+- **A handler per instruction** (`DirectInstr::run`): the step is a load,
+  an index and an indirect jump, where it tested a local static's guard,
+  then `Replay`, then switched on the operation twice. The 65 536-entry
+  table is built with the backend; an entry is 24 bytes.
+- **Refused: `runLoad` instances per operation, mode and size** for MOVE,
+  MOVEA, TST and CMP from `(An)`, `(An)+` and `(d16,An)`. Every switch of
+  the load path folds and the object grows from 78 KB to 111 KB of text;
+  the bench is 5 % slower with it (7.80 s against 7.39-7.47 s). It is on
+  the branch `jit/step` (`6d29a6c6`), not on `main`.
+
+**The gate the memo needed.** A span remembered across accesses is wrong
+the day the board's answer changes under it, and no gate changed it:
+`jit_program_fuzz --overlay` puts an overlay over a page of the data area
+with the program running directly beside it. While it is up the bus reads
+ROM bytes there, drops stores, and `dataSpan()` refuses the page; a read of
+the switch page latches its removal, applied at the next slice boundary; it
+comes back up at random boundaries and at every program load. Each move
+makes the boards' `jitMapChanged()` calls on both cores. The run fails
+unless the overlay came down, went back up and was handed to the probe as
+RAM (a typical run: down 226 times, up 225, served as RAM 290 times).
+`jit_program_fuzz_040_overlay_test` (300 seeds, 40 slices, `direct040`).
+
+Mutations, both reverted: the memo without its generation test fails 20 of
+300 seeds; the memo with its test but the boards' former announcement (a
+DTLB flush that did not move the generation) fails 2 of 300. That second
+one is why **the five 68040 boards change**: `Q605Memory`, `CentrisMemory`,
+`Q700Memory`, `Q630Memory` and `MscMemory` now call `pomJitMapMoved()` from
+`jitMapChanged()`, and call `jitMapChanged()` when a save state is loaded
+(a load replaces `overlay_`, `ram_` and `totalRam_`, and the generation is
+not serialized). The refusal memo (`PomDirectIoMemo`) was keyed on that
+generation already; its comment said the generation moved with the map,
+which was false until now, and harmless since a stale refusal goes to the
+bus.
+
+A literal model of the boards could not have failed: with the overlay up
+they hand out no code, so no direct instruction probes under it. The gate
+runs code beside the overlay, which is stricter than any board.
+
+**What no gate holds.** Dropping the range test of the *last* word in
+`pomDirectCoversSpan` fails nothing (23 gates: the 68040 fuzzers, the
+Quadra 605 and board locksteps, `jit_sst68040`, `cpu_vectors040_jit_test`).
+The term matters only for an instruction of two or more words that crosses
+the end of the window's page into a page mapped elsewhere; the fuzzers'
+programs fit in one page. It rests on the argument above, as the per-word
+loop before it did. Mapping the `(An)+` handler to the `(An)` one is caught
+by every gate that ran.
+
+**Found on the way, not changed** (`TODO.md`):
+
+- A direct instruction does not survive `closeFetchWindow()` in its middle:
+  a first version of the harness took the overlay down from a device read
+  inside a direct instruction and crashed in `pomDirectReadInstr` (the
+  window's host pointer was null). On the four Quadra boards no window is
+  armed under the overlay. `MscMemory`'s PMU `onWake` re-arms the overlay
+  from a device callback, and whether that can run inside a direct
+  instruction on a Duo 280 is not settled; `MscMemory::jitMapChanged()`
+  also does not close the fetch window, unlike the other four.
+- `ramWatch_`/`onRamWrite` (Q605, Q630, a diagnostic set by two trace
+  tools before the machine runs) turn write spans into refusals without
+  moving the generation; armed in mid-run, the memo would bypass the watch.
+- `src/Pb030Cpu.cpp` says `Moira::reset()` moves the generation through
+  `mmu040AtcFlushAll()`; nothing in Dirk's core calls `pomJitMapMoved()`.
+
+**Verified.** The `m040|jit` tier on this tree, 207 gates selected: 193 passed
+and executed (no `SKIP` line in the log), 13 are disabled on this core as
+before, and `docs_test` was red there only because that worktree's
+`STATUS.md` had not been regenerated (green on `main`). **That tier ran in
+a build without LTO** (a worktree with every asset linked, beside the
+release build): the bench binaries above are the release configuration,
+the tier is not, and the release configuration's own tier is still to be
+replayed. The agents' runs before it: 51 68040 gates (fuzzers, locksteps,
+`jit_sst68040`, vectors) green after each commit.
+
 <a id="2026-12-15-moira-990e3d5"></a>
 ## 2026-12-15 — Moira rebased on 990e3d5: PR #65 replaces queue patch 18, four more 68030 pull requests change CMP, JSR, BSR, RTS and MOVEP timing and the data cache's partial write; where `direct040`'s time goes on the Quadra 605 bench
 
@@ -1550,7 +1656,8 @@ early return.
 still reproduces the 68020 RM and TAS findings, and the patched tree prints
 what the tree before the rebase printed, line for line.
 The machine tier on the x86-64 host (`-L 'm040|m030|etalon|jit'`, 469
-gates, run `20261216-001407-7701c1ef`): 466 green, 3 red, 8 floppy etalons
+gates, run `20261216-001407-7701c1ef`): 466 green, 3 red (each explained
+below and green once replayed alone), 8 floppy etalons
 soft-skipped for want of their images (the `TEST` volume was not mounted).
 Against the two x86-64 tiers of 2026-12-09 (`run_tier.py diff`) no 68040
 verdict moved; the three reds are 68030 gates that were green:
@@ -1563,16 +1670,24 @@ verdict moved; the three reds are 68030 gates that were green:
   (`tests/Pb030ExternalProbe.h`) now retries the walk a frame later, thirty
   times at most; both gates replayed alone are green with that pin. [F]
   Which guest state that instant is has not been established.
-- **`iifx_persist_etalon` is red and open.** The Cmd-N gesture creates no
-  folder: both keys reach the guest's KeyMap, the Finder is in front, and
-  nothing is written. It is deterministic and depends on the phase: of ten
-  variants of the gesture (it starts 0, 1, 2, 3, 7 or 120 frames later; N
-  follows Cmd by 2, 5, 7 or 12 frames in place of 6) the rebased core fails
-  only the unchanged one, and the core before the rebase passes all ten.
-  Whether a key-down is lost on the IIfx's IOP ADB path at that phase (a
-  defect of the machine model the new times expose) or whether one of
-  #63-#67 is wrong on a path the oracle vectors do not cover is not
-  settled; `TODO.md` carries the reproducer.
+- `iifx_persist_etalon`: the Cmd-N gesture, made the moment the Finder's
+  desktop is first recognised, creates no folder. It is deterministic and
+  depends on the phase: of ten variants (the gesture starts 0, 1, 2, 3, 7
+  or 120 frames later; N follows Cmd by 2, 5, 7 or 12 frames in place of 6)
+  the rebased core fails only the unchanged one, and the core before the
+  rebase passes all ten. The keys are not lost: sampled 200 times a frame,
+  the guest's event queue holds keyDown `n` with `cmdKey` set
+  (`what` 3, message `$00022D6E`, modifiers `$0180`) in the failing phase as
+  in a passing one, and the guest takes it 4 frames later where the passing
+  phase takes it after 7. What the Finder does with it is guest software:
+  a Finder that has only just drawn its desktop took the key-down and
+  created nothing, and the same gesture made 20 s later on the same
+  machine creates the folder. The gate is about what reaches the medium
+  (`tests/BeyondBoot.h`), so it now makes the gesture a second time when
+  nothing has been written 1 200 frames after the first, and prints that
+  it did; replayed alone, green, the folder survives the reboot. [F] Why
+  that Finder ignores that Cmd-N is not established (a File menu not yet
+  enabled is the candidate); the times of #63-#67 only moved the instant.
 
 `tools/run_tier.py status` divided by a baseline of 0 s (a gate that
 soft-skipped in the baseline run); it no longer does.

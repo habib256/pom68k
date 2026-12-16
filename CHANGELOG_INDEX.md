@@ -1,6 +1,6 @@
 # CHANGELOG — index by subsystem
 
-**Generated** by `tools/changelog_index.py` from the 939 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
+**Generated** by `tools/changelog_index.py` from the 940 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
 
 `CHANGELOG.md` carries two indexes of its own — [by date](CHANGELOG.md#index-by-date), newest first, and [by topic](CHANGELOG.md#index-by-topic), phrased as the question a reader arrives with. This third one answers a different question: *everything that ever happened to one subsystem*.
 
@@ -8,7 +8,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 
 | Subsystem | Entries |
 |---|---:|
-| [JIT — the second execution engine](#jit--the-second-execution-engine) | 128 |
+| [JIT — the second execution engine](#jit--the-second-execution-engine) | 129 |
 | [CPU cores, MMU, FPU and the WinUAE oracle](#cpu-cores-mmu-fpu-and-the-winuae-oracle) | 194 |
 | [MCU firmware LLE — Egret, Cuda, PIC, PG&E](#mcu-firmware-lle--egret-cuda-pic-pge) | 38 |
 | [Storage — SCSI, IWM, SWIM, media](#storage--scsi-iwm-swim-media) | 106 |
@@ -154,6 +154,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 - **2026-12-10 (fourth)** — [Queue patch 23 granted and stage S4b merged; the locksteps' checksum does cover `readBuffer` and `writeBuffer`](CHANGELOG.md#2026-12-10-jit-s4b)
 - **2026-12-10 (second)** — [JIT stage S4a: `direct040` runs the 68040's register instructions and branches without `execute()`, exactly; the engine reaches the interpreter's speed on the Quadra 605 bench, not beyond](CHANGELOG.md#2026-12-10-jit-s4a)
 - **2026-12-10 (third)** — [Draft stage S4b on branch `jit/s4b`: `direct040` in the engine's window loop, with data accesses, is 4.4 % faster than the interpreter on the Quadra 605 bench, exactly; it waits on the owner's ruling on queue patch 23](CHANGELOG.md#2026-12-10-jit-s4b-draft)
+- **2026-12-16** — [`direct040` picks each instruction's handler when it decodes it and remembers the board's span per page: 27 % faster than the interpreter on the x86-64 host where it was 12.9 %; a gate for a board map that moves under a remembered span](CHANGELOG.md#2026-12-16-direct040-step)
 
 ## CPU cores, MMU, FPU and the WinUAE oracle
 

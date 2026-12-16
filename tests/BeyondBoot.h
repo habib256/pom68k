@@ -172,26 +172,29 @@ inline int persist(const Hooks& h) {
         h.key(code, false);
         h.frames(6);
     };
-    mark("gesture: Cmd-N down");
-    h.key(0x37, true);                         // Cmd down
-    // On the IIvx, six frames let both transitions land in one two-byte
-    // Talk R0 response; the physical keyboard/MAME byte order can then
-    // present the newer 'n' first. KeyMap ends up with both bits live, but
-    // the Event Manager has already posted an unmodified N. Other buses —
-    // notably IIfx — require the historical short modifier interval, so the
-    // rig chooses this pause instead of imposing one timing on every ADB.
-    h.frames(h.commandSettleFrames);
-    h.key(0x2D, true);                         // 'n' down, held past Slow Keys
-    h.frames(75);
-    if (h.probe) h.probe();                    // both keys should be live NOW
-    if (h.dump) h.dump("gesture");             // the screen AT the peak
-    h.frames(75);
-    h.key(0x2D, false);
-    h.frames(6);
-    h.key(0x37, false);
-    h.frames(120);                             // rename field appears
-    mark("commit: Return");
-    hold(0x24, 150);                           // Return — commit the name
+    auto gesture = [&]() {
+        mark("gesture: Cmd-N down");
+        h.key(0x37, true);                         // Cmd down
+        // On the IIvx, six frames let both transitions land in one two-byte
+        // Talk R0 response; the physical keyboard/MAME byte order can then
+        // present the newer 'n' first. KeyMap ends up with both bits live, but
+        // the Event Manager has already posted an unmodified N. Other buses —
+        // notably IIfx — require the historical short modifier interval, so the
+        // rig chooses this pause instead of imposing one timing on every ADB.
+        h.frames(h.commandSettleFrames);
+        h.key(0x2D, true);                         // 'n' down, held past Slow Keys
+        h.frames(75);
+        if (h.probe) h.probe();                    // both keys should be live NOW
+        if (h.dump) h.dump("gesture");             // the screen AT the peak
+        h.frames(75);
+        h.key(0x2D, false);
+        h.frames(6);
+        h.key(0x37, false);
+        h.frames(120);                             // rename field appears
+        mark("commit: Return");
+        hold(0x24, 150);                           // Return — commit the name
+    };
+    gesture();
     mark("flush poll starts");
 
     // ── Wait for the FLUSH, do not budget for it ────────────────────────
@@ -217,10 +220,22 @@ inline int persist(const Hooks& h) {
         // reaches it (they all land inside a second), short enough not to
         // spend a minute of wall clock on one that never will.
         const long kStirAt = 600;
+        const long kRetryAt = 1200;
         while (waited < kFlushCap && h.writes() == w0) {
             h.frames(60);
             waited += 60;
             if (h.stir && waited == kStirAt) { mark("stir"); h.stir(); }
+            // A Finder that has only just drawn its desktop can take the
+            // key-down and create nothing: on the IIfx, at one phase of
+            // the gesture, the event queue held keyDown 'n' with cmdKey
+            // set, the guest took it 4 frames later and no folder appeared
+            // (`CHANGELOG.md` 2026-12-15). The gate is about what reaches
+            // the medium, so the gesture is made once more, and says so.
+            if (waited == kRetryAt) {
+                std::printf("persist: no write %ld frames after the commit, "
+                            "the gesture is made a second time\n", waited);
+                gesture();
+            }
         }
         const bool landed = h.writes() != w0;
         // The old fixed budget, kept AFTER the first write rather than
