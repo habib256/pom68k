@@ -204,8 +204,13 @@ son palier complet et se compare au précédent par `run_tier.py diff`
      Finder 15,7 s au lieu de 40 s. Son premier lockstep a trouvé un défaut
      de `runMoveMM` (destination prouvée avant une source qui rate l'ATC et
      peut évincer son entrée), corrigé, tenu aussi sans asset
-     (`jit_program_fuzz_040_atcset_test`). Ouvert : pourquoi les locksteps
-     des Quadra n'ont jamais rencontré ce cas ;
+     (`jit_program_fuzz_040_atcset_test`). Les locksteps de carte des
+     Quadra ne l'avaient jamais rencontré parce qu'avec leurs points de
+     contrôle fixes de 50 cycles leurs 2 000 000 de pas s'arrêtent à
+     ~394 M cycles ; sous gigue le Quadra 700 échoue aussi sur l'ancien
+     code et a sa gate (`CHANGELOG.md` 2026-12-17 (later)). À voir : une
+     variante sous gigue pour les autres locksteps de carte (68030
+     compris), dont la couverture en cycles est aussi courte ;
    - `pomDirectDataCycle()` et `pomDirectEnd()` : intégrées dans le
      binaire de release AArch64 (`94945bcf`, `nm` : aucun symbole) ; seuls
      `pomDirectPrefetch()` et `pomDirectPrefetchPoll()` restent hors ligne,

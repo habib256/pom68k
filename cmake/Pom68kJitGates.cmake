@@ -298,10 +298,12 @@ add_test(NAME jit_lockstep_board_q630_direct040_test
 set_tests_properties(jit_lockstep_board_q630_direct040_test PROPERTIES
                      ENVIRONMENT "POM68K_JIT_BACKEND=direct040;POM68K_JIT_BLOCKS=1;POM68K_JIT_HOT=1;POM68K_JIT_LOCKSTEP_JITTER=600;POM68K_JIT_LOCKSTEP_FINE_AT=1400000"
                      LABELS "jit" TIMEOUT 1800)
-# The Duo 280's 68LC040 (MSC), default path, reference without the window MscCpu arms since 2026-12-16;
-# it holds runMoveMM's destination proved again after a source access through Moira (CHANGELOG.md 2026-12-16).
-add_test(NAME jit_lockstep_board_duo280_direct040_test COMMAND jit_lockstep_board_test duo280 2000000 WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
-set_tests_properties(jit_lockstep_board_duo280_direct040_test PROPERTIES ENVIRONMENT "POM68K_JIT_BACKEND=direct040;POM68K_JIT_LOCKSTEP_JITTER=600" LABELS "jit;m040" TIMEOUT 1800)
+# The Duo 280's 68LC040 (MSC) and the Quadra 700, default path, checkpoints jittered up to 600 cycles (2.4-4.4 G cycles): they hold
+# runMoveMM's destination proved again after a source access through Moira (CHANGELOG.md 2026-12-16 (night), 2026-12-17 (later)).
+foreach(board IN ITEMS duo280 q700)
+    add_test(NAME jit_lockstep_board_${board}_direct040_test COMMAND jit_lockstep_board_test ${board} 2000000 WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    set_tests_properties(jit_lockstep_board_${board}_direct040_test PROPERTIES ENVIRONMENT "POM68K_JIT_BACKEND=direct040;POM68K_JIT_LOCKSTEP_JITTER=600" LABELS "jit;m040" TIMEOUT 1800)
+endforeach()
 # …and the 68030 boards other than the LC II: RBV, Sonora, VASP, Jaws,
 # Niagra, MSC (Duo 230), Glue (SE/30) and OSS (IIfx).
 foreach(board IN ITEMS iici lc3 iivx pb170 pb180 duo230 se30 iifx)

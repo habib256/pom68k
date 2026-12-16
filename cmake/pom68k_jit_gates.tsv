@@ -40,6 +40,7 @@ jit_lockstep_board_pb180_test	unit,jit,m030,asset-required,host-any,scope-engine
 jit_lockstep_board_q630_jitter_test	unit,jit,m040,asset-required,host-any,scope-engine,tier-full
 jit_lockstep_board_q630_test	unit,jit,m040,asset-required,host-any,scope-engine,tier-full
 jit_lockstep_board_q630_direct040_test	unit,jit,m040,asset-required,host-any,scope-engine,tier-full
+jit_lockstep_board_q700_direct040_test	unit,jit,m040,asset-required,host-any,scope-engine,tier-full
 jit_lockstep_board_q630_threaded_test	unit,jit,m040,asset-required,host-any,scope-engine,tier-full
 jit_lockstep_board_q700_test	unit,jit,m040,asset-required,host-any,scope-engine,tier-full
 jit_lockstep_board_se30_test	unit,jit,m030,asset-required,host-any,scope-engine,tier-full

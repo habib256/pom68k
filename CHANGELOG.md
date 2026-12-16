@@ -635,6 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-17 (later) — Why no Quadra lockstep met `runMoveMM`'s evicted destination: the registered ones stop at 394 M cycles, before the case; with jittered checkpoints the Quadra 700 fails on the code before the fix too, and gets its own gate](#2026-12-17-q700-lockstep)
 - [2026-12-17 — The Nightly's asan-ubsan leg was red since 2026-12-11: `Moira040Cpu`'s constructor downcast `this` to the board's wrapper before it existed](#2026-12-17-ubsan-downcast)
 - [2026-12-16 (night) — The Duo 280 never opened the 68040 fetch window, so `direct040` ran none of its instructions and the default JIT booted it slower than the interpreter; armed, its boot to the Finder takes 15.7 s instead of 40 s; its first lockstep finds a `direct040` defect: a MOVE memory-to-memory whose source misses the data ATC wrote through a destination the miss had evicted](#2026-12-16-duo280-window)
 - [2026-12-16 (evening) — Branch `jit/open-items` merged after its release-configuration tier on the M4 (472 gates, only `docs_test` red, for the registry it adds); `direct040` 6.4 % faster on the merged tree, −32 to −34 % against the interpreter on the M4](#2026-12-16-open-items-merged)
@@ -1510,6 +1511,35 @@ Newest first.
 - **2026-07-14** — [M4.5: SingleStepTests/680x0 — 1 000 058 / 1 000 060](#2026-07-14--m45-singlesteptests680x0--1-000-058--1-000-060)
 - **2026-07-14** — [M4 complete: cycle-accurate boot hardware](#2026-07-14--m4-complete-cycle-accurate-boot-hardware)
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
+
+---
+
+<a id="2026-12-17-q700-lockstep"></a>
+## 2026-12-17 (later) — Why no Quadra lockstep met `runMoveMM`'s evicted destination: the registered ones stop at 394 M cycles, before the case; with jittered checkpoints the Quadra 700 fails on the code before the fix too, and gets its own gate
+
+The night entry left open why the Quadra boards' locksteps never met the
+destination a source's ATC miss evicts. A counter in `runMoveMM` (local,
+not committed), each board under `direct040` with checkpoints jittered up
+to 600 cycles: sources through Moira with a destination already proved,
+and how many of those destinations the second probe refuses —
+
+| board | proved, source slow | destination lost |
+|---|---|---|
+| Quadra 700 | 1 224 941 | 20 |
+| Duo 280 | 247 653 | 4 |
+| Centris 650 | 390 | 0 |
+| Quadra 630 | 16 | 0 |
+| Quadra 605 (`jit_lockstep_test`) | 0 | 0 |
+
+With the code before the fix (the destination kept), the Quadra 700 fails
+at step 1 311 663 (clock 1 586 004 638) on the core checksum, the data ATC
+again. Under its registered gate's settings (`jit_lockstep_board_q700_test`:
+50-cycle checkpoints, no jitter) the same 2 000 000 steps cover only
+393 641 310 cycles, the case never occurs and the gate passes; the
+Centris 650's and Quadra 630's do the same, and the one Quadra lockstep
+already jittered, the Quadra 630's `direct040` gate, runs on a board that
+never loses a destination. Gate: `jit_lockstep_board_q700_direct040_test`
+(the Duo 280's settings, 2 419 341 868 cycles, 22 s on the M4).
 
 ---
 

@@ -112,6 +112,7 @@ jit_sst68040_fpuh	S1	CHANGELOG.md#2026-12-05-jit-s1
 jit_lockstep_68000_test	S2a	CHANGELOG.md#2026-12-05-jit-s2a
 jit_lockstep_direct040_test	S4a	CHANGELOG.md#2026-12-10-jit-s4a
 jit_lockstep_board_q630_direct040_test	S4a	CHANGELOG.md#2026-12-10-jit-s4a
+jit_lockstep_board_q700_direct040_test	S4b	CHANGELOG.md#2026-12-17-q700-lockstep
 jit_program_fuzz_040_direct040_test	S4a	CHANGELOG.md#2026-12-10-jit-s4a
 jit_program_fuzz_040_mmu_combined_test	S4b	CHANGELOG.md#2026-12-10-double-fault-tcflip
 jit_program_fuzz_040_tcflip_test	S4b	CHANGELOG.md#2026-12-10-double-fault-tcflip
