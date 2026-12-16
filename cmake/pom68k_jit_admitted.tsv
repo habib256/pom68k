@@ -42,6 +42,7 @@ jit_lockstep_030_test	S1	CHANGELOG.md#2026-12-05-jit-s1
 jit_lockstep_blocks_test	S1	CHANGELOG.md#2026-12-05-jit-s1
 jit_lockstep_board_centris650_test	S1	CHANGELOG.md#2026-12-05-jit-s1
 jit_lockstep_board_duo230_test	S1	CHANGELOG.md#2026-12-05-jit-s1
+jit_lockstep_board_duo280_direct040_test	S4b	CHANGELOG.md#2026-12-16-duo280-window
 jit_lockstep_board_iici_jitter_test	S1	CHANGELOG.md#2026-12-05-jit-s1
 jit_lockstep_board_iici_test	S1	CHANGELOG.md#2026-12-05-jit-s1
 jit_lockstep_board_iici_threaded_blocks_test	S1	CHANGELOG.md#2026-12-05-jit-s1

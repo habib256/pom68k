@@ -801,7 +801,6 @@ private:
         const bool slow = !ps || !pd;
         if (slow && !cpu.pomDirectSlowOk()) return false;
         auto put = [&](uint32_t x) { if (pd) storeN(cpu, pd, phys, d.size, x); else cpu.pomDirectWrite(dea, d.size, x); };
-        const uint32_t gen = cpu.pomJitMmuGen;
         auto body = [&](auto via) {
         cpu.pomDirectBegin();
         applyEa(cpu, d.mode);
@@ -809,10 +808,16 @@ private:
         uint32_t v;
         if (ps) { cpu.pomDirectDataCycle(); v = load(ps, d.size); }
         else v = cpu.pomDirectRead(sea, d.size);
-        // The destination was proved before the source's bus access, which
-        // may have moved the board's map: then Moira's write() decides.
+        // The destination was proved before the source's access through
+        // Moira, which may have moved the board's map, or missed the data ATC
+        // and inserted the source's page over the destination's entry (same
+        // set, the replacement counter's way): Moira's write() would then
+        // miss and insert again. Proved again, it is the probe's answer
+        // after the source, as execMove reads before it translates the
+        // destination. Gate: jit_lockstep_board_duo280_direct040_test (the
+        // Duo 280's MOVE.L (A0)+,(A1)+ copy, ROM $C990).
         if constexpr (decltype(via)::value)
-            if (pd && cpu.pomJitMmuGen != gen) pd = nullptr;
+            if (pd) pd = cpu.pomDirectProbe(dea, d.size, true, phys);
         if (d.mode == 3) r.a[d.an] += sstep;
         switch (d.dm) {
             case 2:   // execMove2: flags, writeOp, flags, prefetch<POLL>

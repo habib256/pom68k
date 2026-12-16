@@ -6,14 +6,15 @@
 // 650 (DjMEMC), and the 68030 Mac IIci (RBV), LC III (Sonora), Mac IIvx
 // (VASP), PowerBook 170/180 (Jaws/Niagra, PMU firmware LLE) and PowerBook
 // Duo 230 (MSC, PG&E firmware LLE), the SE/30 (Glue, 68030) and the Mac
-// IIfx (OSS and its IOPs). jit_lockstep_test does this for the Quadra 605 with that
+// IIfx (OSS and its IOPs), and the Duo 280's 68LC040 on the same MSC
+// board. jit_lockstep_test does this for the Quadra 605 with that
 // board's hidden-state hooks; these boards expose none, so the comparison
 // here is architectural only — every register, the clock, the supervisor
 // stacks and the system globals (first 2 KB of RAM) at every checkpoint,
 // and the whole of RAM every `POM68K_JIT_LOCKSTEP_FULL_EVERY` checkpoints
 // and at the end.
 //
-//   jit_lockstep_board_test q630|q700|centris650|iici|lc3|iivx|pb170|pb180|duo230|se30|iifx [steps]
+//   jit_lockstep_board_test q630|q700|centris650|iici|lc3|iivx|pb170|pb180|duo230|duo280|se30|iifx [steps]
 //
 // POM68K_JIT_LOCKSTEP_BUDGET (default 50 cycles) is the checkpoint spacing,
 // as in jit_lockstep_test; POM68K_JIT_LOCKSTEP_FINE_AT=N drops it to one
@@ -27,6 +28,8 @@
 // checkpoint as it would outlive no checkpoint at all, and the windowed side
 // must have received spans (MoiraCpu::pomFetchSpans). POM68K_JIT_LOCKSTEP_REF_WINDOW=1
 // gives the reference the window too (engine agreement alone).
+// POM68K_JIT_LOCKSTEP_CORE_DIFF=1 names, at a core-checksum divergence, the
+// items of Moira::serialize() that differ (their index in his stream).
 //
 // The boot disk is attached in memory
 // (writeBack = false) so both machines see identical media. Soft-skips
@@ -84,6 +87,17 @@ struct State {
     uint16_t sr;
     int64_t clock;
     bool halted;
+};
+
+// POM68K_JIT_LOCKSTEP_CORE_DIFF=1 (diagnostic): at a core-checksum
+// divergence, the index of the first item of Moira::serialize() that
+// differs, as his Checksummer sees the stream.
+struct CoreRecorder {
+    std::vector<uint64_t> items;
+    template <class T> CoreRecorder& operator<<(T& v) {
+        items.push_back(uint64_t(moira::archiveBits(v)));
+        return *this;
+    }
 };
 
 template <class Cpu> State capture(Cpu& cpu) {
@@ -231,6 +245,15 @@ int run(const char* name, std::function<std::unique_ptr<Mem>()> makeMem,
             std::printf("  recent JIT pcs:");
             for (int k = 1; k <= 8; k++) std::printf(" %08X", lastPc[(i + k) & 7]);
             std::printf("\n");
+            if (std::getenv("POM68K_JIT_LOCKSTEP_CORE_DIFF")) {
+                CoreRecorder a, b;
+                cpuRef->serialize(a);
+                cpuJit->serialize(b);
+                for (size_t k = 0; k < std::min(a.items.size(), b.items.size()); k++)
+                    if (a.items[k] != b.items[k])
+                        std::printf("  core item %zu: interp $%llX jit $%llX\n", k,
+                                    (unsigned long long)a.items[k], (unsigned long long)b.items[k]);
+            }
             return 1;
         }
     }
@@ -457,6 +480,27 @@ int main(int argc, char** argv) {
             rom, disk755, steps,
             [](MscMemory& m) { return m.pgeActive(); });
     }
-    std::fprintf(stderr, "usage: %s q630|q700|centris650|iici|lc3|iivx|pb170|pb180|duo230|se30|iifx [steps]\n", argv[0]);
+    // PowerBook Duo 280 (MSC, 68LC040), PG&E firmware LLE: the 68040 side of
+    // the MSC, the board whose window MscCpu arms since 2026-12-16 (before,
+    // the windowed side received no span and this comparison would fail).
+    if (board == "duo280") {
+        const std::string rom = testasset::findAny({
+            "roms/1MB ROMs/1994-04 - 015621D7 - Powerbook Duo 280 & 280c.ROM" });
+        const std::string pge = testasset::findAny({ "roms/pge/pge_boot.bin" });
+        const std::string disk755 = testasset::findAny({ "hdv/System 7.5.5 HD.dsk" });
+        if (rom.empty() || pge.empty() || disk755.empty()) {
+            std::printf("SKIP: [jit_lockstep_board] duo280 needs its ROM, roms/pge/pge_boot.bin and hdv/System 7.5.5 HD.dsk\n");
+            return 0;
+        }
+        testasset::report({ rom, pge, disk755 });
+        const pom68k::MscBoardIdentity id = pom68k::mscBoardIdentity(pom68k::SnapMachine::Duo280);
+        return run<MscMemory, MscCpu>("PowerBook Duo 280",
+            [&] { return std::make_unique<MscMemory>(core, 8u << 20, id.cpuHz, id.boxId, id.cscPanel); },
+            [&](MscMemory& m, const jit::ResolvedConfig& j) {
+                return std::make_unique<MscCpu>(m, j, core.cpu, false); },
+            rom, disk755, steps,
+            [](MscMemory& m) { return m.pgeActive(); });
+    }
+    std::fprintf(stderr, "usage: %s q630|q700|centris650|iici|lc3|iivx|pb170|pb180|duo230|duo280|se30|iifx [steps]\n", argv[0]);
     return 2;
 }

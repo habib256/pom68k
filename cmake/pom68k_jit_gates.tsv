@@ -28,6 +28,7 @@ jit_lockstep_a64_coarse_test	unit,jit,smoke,asset-required,host-a64,scope-engine
 jit_lockstep_blocks_test	unit,jit,smoke,asset-required,host-any,scope-engine,tier-full
 jit_lockstep_board_centris650_test	unit,jit,m040,asset-required,host-any,scope-engine,tier-full
 jit_lockstep_board_duo230_test	unit,jit,m030,asset-required,host-any,scope-engine,tier-full
+jit_lockstep_board_duo280_direct040_test	unit,jit,m040,asset-required,host-any,scope-engine,tier-full
 jit_lockstep_board_iici_jitter_test	unit,jit,m030,asset-required,host-any,scope-engine,tier-full
 jit_lockstep_board_iici_test	unit,jit,m030,asset-required,host-any,scope-engine,tier-full
 jit_lockstep_board_iici_threaded_blocks_test	unit,jit,m030,asset-required,host-any,scope-engine,tier-full
