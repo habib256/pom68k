@@ -80,10 +80,17 @@ bureau, l'ancien cœur échoue de même 5 images plus tard) ; la gate attend
 l'article, le second geste est retiré (`CHANGELOG.md` 2026-12-16). Restent
 [F] : pourquoi le Finder ne réajuste pas ses menus avant `_MenuKey`, et
 laquelle des #63-#67 déplace l'instant de 5 ticks (aucune bissection).
-Dus : le palier
-`m040|jit` en configuration de release sur l'arbre du 2026-12-16 (joué
-sans LTO seulement) et un `m030` des Duo (leur `MscMemory` bouge la
-génération de carte).
+Palier `m040|m030|etalon|jit` en configuration de release sur `a758f486`
+(x86-64, 2026-12-16, 470 gates, `build/tier-runs/20261216-073024-a758f486`) :
+**interrompu par l'arrêt de l'hôte à 462 gates finies, toutes vertes**
+(13 désactivées à part), donc non enregistré dans `STATUS.md`. Toutes les
+gates `jit` et les gates des Duo y sont passées. N'ont pas tourné dans ce
+palier : `sonora_persist_etalon`, `centris_persist_etalon`,
+`q605_persist_etalon`, `q630_persist_etalon`, `q700_persist_etalon`,
+`lcii_persist_etalon`, `q700_soak_etalon`, `lcii_floppy_etalon` (les six
+`persist` sont vertes dans le rejeu sans LTO du même jour, sur l'arbre
+suivant). Dû : rejouer le palier entier sur la tête de `main` et
+l'enregistrer.
 Avant cela la base était `8668f3d` (2026-12-09, `CHANGELOG.md` 2026-12-09
 (second)) avec 22 correctifs locaux (le 22, indice ATC du 68030, accordé et
 ajouté le 2026-12-10 : `CHANGELOG.md` 2026-12-10 ; palier `m030` vert). Dirk y a fusionné les PR #62 (accès
