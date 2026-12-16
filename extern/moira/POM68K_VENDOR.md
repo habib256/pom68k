@@ -312,6 +312,37 @@ program counter convention above; the `ird`/`irc` prefetch queue on the
 from a register snapshot plus the completed data cycle, not the 030/040
 continuation latches); the stateful timing above; and the `flags` word.
 
+### The A64 generator's layout, field by field (S5 inventory, 2026-12-17)
+
+`JitBackendA64.cpp` and its two `.inl` files (5 248 lines, still the
+design of `0139930a`, out of every build since 2026-11-23) read 45 fields of the fork's
+`PomJitLayout`; the count is of `L.<field>` uses in those files. S5's table
+of displacements (`TODO.md` point 4: a member's address minus the object's,
+taken at run time from a live `CpuSeam`, no `offsetof` on a non-standard-
+layout class) has to answer the **his** rows; the **out** rows go with the
+fork's caches; **re-derive** rows have no single field on his core.
+
+| Fork field (uses) | Class | On Dirk's core |
+|---|---|---|
+| `d` (30), `a` (34) | his | `reg.r[16]` (`reg.d`, `reg.a` overlay it), `u32` |
+| `pc` (9), `pc0` (7) | his | `reg.pc`, `reg.pc0`, `u32`; his `pc` is the address of the word in `irc`, so at a boundary `getPC()` is `reg.pc - 2` where the fork had `pc0 == pc` (§ above) |
+| `srC` `srV` `srZ` `srN` `srX` (16, 23, 16, 14, 8), `srS` `srM` `srT0` `srT1` `srIpl` (1-2 each) | his | `reg.sr.{c,v,z,n,x,s,m,t0,t1}` are `bool`, `reg.sr.ipl` is `u8`; the stores must stay one byte wide |
+| `irc` (6), `ird` (5) | his | `queue.irc`, `queue.ird`, `u16`; `queue.edb` is new |
+| `clock` (20) | his | `clock`, `i64`; the cycles also pass through `budget.penalty`, `budget.accumulated`, `budget.stalled` (re-derive) |
+| `flags` (2) | his | `flags`, with `State::MMU` and `State::SAVE_REGS` masked at an idle boundary (`pomJitIdle`) |
+| `cacr` (2) | his | `reg.cacr` |
+| `regIpl` (1), `iplPin` (1) | his | `reg.ipl` (the level sampled), `ipl` (the pins) |
+| `atcAccessI040` (4), `atcAccessD040` (2) | re-derive | his `MMU040::icounter`, `dcounter` (2-bit, `atcAccess()`), stepped once per ATC access, hits included (patch 20) |
+| `atcWindow040` (3), `dtlbR` (3), `dtlbW` (3) | re-derive | the fetch window is his `fetchWindow` (patch 19); the data side is `CpuSeam::pomDirectProbe`'s memo, which `direct040` already uses |
+| `icValid` (9), `icTag` (7), `icMisses` (5), `icHits` `icFetches` `icPenalty` (3 each), `icLive` (2) | out | the fork's 68020/68030 i-cache throughput model; his `iCache` is a different object and owns every 68020/68030 fetch |
+| `cache040Live` (16), `cache040Hits` (6), `cache040NativeReadHits` (5), `cache040NativeWriteHits` (3), `cache040IRot` (2), `cache040R` `cache040W` `cache040Gen` `cache040DRot` (1 each) | out | the fork's 68040 cache model (`docs/CACHE_040.md`); his core emulates no 68040 cache |
+| `movemArmed` (1), `mmuRmw` (1) | out | fork-only restart latches; his restart is a register snapshot plus `dataCycle` |
+| `is030` (38) | — | a model test, not a field: `cpuModel` |
+
+Of the 45, 21 have a field of his to point at, 5 are re-derived from his
+replacement counters, his fetch window and `direct040`'s probe, 18 leave
+with the fork's caches and latches, and `is030` is a model test.
+
 ## Fork history
 
 The rest of this file is the record of the fork POM68K kept from 2026-07 to

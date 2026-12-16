@@ -166,7 +166,9 @@ son palier complet et se compare au précédent par `run_tier.py diff`
    périphérique par `read()` de Moira, changements de flot hors fenêtre,
    formes simples ; reste JSR/JMP/PEA aux modes qu'aucun gate n'exécute et
    les écritures de périphérique), puis le générateur natif AArch64. Plan
-   de (b), étape S5 : une table de déplacements calculée à l'exécution
+   de (b), étape S5 (inventaire champ par champ des 45 champs que lit le
+   générateur A64 : `extern/moira/POM68K_VENDOR.md` § The A64 generator's
+   layout) : une table de déplacements calculée à l'exécution
    dans `CpuSeam` (adresse d'un membre moins adresse de l'objet, pas
    d'`offsetof` sur une classe non standard) remplace `PomJitLayout` ; les
    chemins du cache 68040 et de l'ATC du fork disparaissent ; le contrat par
