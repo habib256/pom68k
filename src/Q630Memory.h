@@ -323,10 +323,15 @@ public:
     // Debug hooks (q605_trace)
     std::function<void(uint32_t, bool, uint32_t)> onIoAccess;   // addr, isWrite, value
     std::function<void(uint32_t, bool)> onBusError;             // addr, isWrite
-    // RAM write-watch: fires onRamWrite(addr,size,value) when a write's
-    // byte range covers ramWatch_ (0 = disabled). Diagnostic only.
-    uint32_t ramWatch_ = 0;
-    std::function<void(uint32_t, int, uint32_t)> onRamWrite;
+    // RAM write-watch: fires `fn(addr,size,value)` when a write's byte
+    // range covers `addr` (0 = disabled). Diagnostic only. While armed,
+    // dataSpan() refuses RAM stores; the JIT remembers its answers under the
+    // map generation, so arming or disarming is a map move (jitMapChanged).
+    void setRamWatch(uint32_t addr, std::function<void(uint32_t, int, uint32_t)> fn) {
+        ramWatch_ = addr;
+        onRamWrite = std::move(fn);
+        jitMapChanged();
+    }
 
     // Quadra pseudo-VIA (VIA2) state — MAME devices/machine/pseudovia.cpp
     // quadra flavor: reg 0 = port B, 1/15 = port A (nubus IRQs, active
@@ -439,6 +444,8 @@ private:
 
     void jitMapChanged();
     jit::CodeGuard* jitGuard_ = nullptr;   // JIT code invalidation
+    uint32_t ramWatch_ = 0;                           // setRamWatch()
+    std::function<void(uint32_t, int, uint32_t)> onRamWrite;
 
     uint32_t totalRam_;
     // $5FFFFFFC board ID (MAME macquadra630.cpp): Quadra 630 $A55A2252,

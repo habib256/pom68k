@@ -121,8 +121,7 @@ int main(int argc, char** argv) {
     mem.cuda().factoryDefaults();
 
     if (wwatch) {
-        mem.ramWatch_ = wwatch;
-        mem.onRamWrite = [&](uint32_t a, int sz, uint32_t v) {
+        mem.setRamWatch(wwatch, [&](uint32_t a, int sz, uint32_t v) {
             static long n = 0;
             // Q605_WWFROM: only log write-watch hits at/after this clock, so a
             // hot address can be observed near a late event without burning the
@@ -133,7 +132,7 @@ int main(int argc, char** argv) {
             std::printf("  WWATCH $%08X sz%d = $%0*X  pc=$%08X A0=$%08X A1=$%08X A2=$%08X A3=$%08X A4=$%08X clk=%lld\n",
                         a, sz, sz * 2, v, cpu.getPC0(), cpu.getA(0), cpu.getA(1),
                         cpu.getA(2), cpu.getA(3), cpu.getA(4), (long long)cpu.getClock());
-        };
+        });
     }
 
     // IOSB ASC feed counters: distinguish left/right FIFO traffic.

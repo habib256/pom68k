@@ -290,8 +290,7 @@ int runQ605(const std::string& img, long bootFrames) {
     // site once, so the guest routine can be read without a second run.
     if (const char* ww = std::getenv("POM68K_PROBE_WWATCH")) {
         const uint32_t addr = uint32_t(std::strtoul(ww, nullptr, 16));
-        mem.ramWatch_ = addr;
-        mem.onRamWrite = [&](uint32_t a, int sz, uint32_t v) {
+        mem.setRamWatch(addr, [&](uint32_t a, int sz, uint32_t v) {
             static long n = 0;
             static std::vector<uint32_t> seenPc;
             if (n++ > 300) return;
@@ -313,7 +312,7 @@ int runQ605(const std::string& img, long bootFrames) {
                 std::printf("   %c $%08X  %s\n", dpc == pc ? '>' : ' ', dpc, da);
                 dpc += len;
             }
-        };
+        });
     }
 
     cpu.hardReset();
