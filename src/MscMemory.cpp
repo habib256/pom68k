@@ -226,6 +226,7 @@ bool MscMemory::loadRom(const std::vector<uint8_t>& data) {
 
 void MscMemory::reset() {
     overlay_ = true;
+    jitMapChanged();             // as Q605Memory::reset(): the overlay is a map move
     sccIrq_ = false;
     scc_.reset();
     scc_.setClocks(cpuHz_, 7833600);
@@ -344,6 +345,11 @@ void MscMemory::jitMapChanged() {
     // The map generation and the DTLB: what direct040's probe remembers of
     // dataSpan() on the Duo 280's 68LC040 (CpuSeam::pomDirectProbe).
     if (cpu_) cpu_->pomJitMapMoved();
+    // The 68LC040's fetch window (queue patch 19, armed by MscCpu) holds a
+    // host pointer for a physical page; the overlay flips the bytes behind
+    // it without touching the MMU, whose epoch cannot see it (Moira.h,
+    // closeFetchWindow). A no-op on the 68030 Duos, which never open it.
+    if (cpu_) cpu_->closeFetchWindow();
 }
 
 uint8_t MscMemory::read8(uint32_t addr) {

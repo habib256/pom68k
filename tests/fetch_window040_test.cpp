@@ -30,6 +30,8 @@
 // Part 2 is the Quadra 605 map and wrapper (Q605Memory, Cpu040) with a
 // synthetic ROM: the boot overlay flip, then the overlay raised again by the
 // host under an open RAM window (jitMapChanged() must close it).
+// Part 3 is the same program on the Duo 280's MSC map and wrapper
+// (MscMemory, MscCpu, 68LC040).
 //
 // Asset-free. Exit 0 = every case identical, nonzero = the first divergence.
 
@@ -39,6 +41,8 @@
 #include "JitTestConfig.h"
 #include "Q605Memory.h"
 #include "Q605Profile.h"
+#include "MscCpu.h"
+#include "MscMemory.h"
 #endif
 
 #include <algorithm>
@@ -461,19 +465,68 @@ void partCore() {
 // ── Part 2: the Quadra 605 map and wrapper, synthetic ROM ──────────────
 #ifndef FETCH_WINDOW_CORE_ONLY
 
-void partQ605() {
-    // Reset vectors in ROM: SSP $2000, PC $40000100. ROM $100: JMP $3000 (the
-    // first fetch from the ROM window drops the boot overlay). RAM $3000: the
-    // loop. While the overlay is up, $3000 reads ROM $3000: another loop
-    // that leaves through the ROM window ($40000200: JMP $3000), which drops
-    // the overlay again.
+// The ROM of the overlay cases. Reset vectors: SSP $2000, PC $40000100.
+// ROM $100: JMP $3000 (the first fetch from the ROM window drops the boot
+// overlay). RAM $3000: the loop. While the overlay is up, $3000 reads ROM
+// $3000: another loop that leaves through the ROM window ($40000200:
+// JMP $3000), which drops the overlay again.
+std::vector<uint8_t> overlayRom() {
     std::vector<uint8_t> rom(1u << 20, 0xFF);
     put32(rom, 0, 0x2000);
     put32(rom, 4, 0x40000100);
     putWords(rom, 0x100, { 0x4EF9, 0x0000, 0x3000 });
     putWords(rom, 0x200, { 0x4EF9, 0x0000, 0x3000 });
     putWords(rom, 0x3000, { 0x5481, 0xDA81, 0x4EF9, 0x4000, 0x0200 });
+    return rom;
+}
 
+template <class Mem> void writeOverlayLoop(Mem& m) {
+    (void)m.read8(0x40000000);                  // drop the overlay to write RAM
+    static const u16 loop[] = { 0x5281, 0xDC81, 0x60FA };   // ADDQ; ADD.L; BRA.S
+    for (u32 a = 0x3000; a < 0x3006; a += 2) m.write16(a, loop[(a - 0x3000) / 2]);
+}
+
+// Both CPUs run the overlay program; the host raises the overlay with no CPU
+// reset (the board's reset() re-arms it and calls jitMapChanged()) under an
+// open RAM window, and the two must agree after every instruction.
+template <class Mem, class Cpu>
+void overlayDiff(const char* name, Mem& memRef, Mem& memWin, Cpu& ref, Cpu& win) {
+    memRef.setCpu(&ref);
+    memWin.setCpu(&win);
+    ref.setEngine(0);
+    win.setEngine(0);
+    ref.hardReset();
+    win.hardReset();
+    for (int g = 0; memRef.cpuHeld() && g < 400000; g++) memRef.tick(1000);
+    for (int g = 0; memWin.cpuHeld() && g < 400000; g++) memWin.tick(1000);
+
+    int flips = 0;
+    for (int i = 0; i < 6000; i++) {
+        ref.execute();
+        win.execute();
+        if (i % 1000 == 500) { memRef.reset(); memWin.reset(); flips++; }
+        const bool same = ref.getPC() == win.getPC() && ref.getClock() == win.getClock() &&
+                          ref.getD(1) == win.getD(1) && ref.getD(5) == win.getD(5) &&
+                          ref.getD(6) == win.getD(6) && ref.getSR() == win.getSR() &&
+                          ref.pomChecksumKeepingWindow() == win.pomChecksumKeepingWindow();
+        if (!same) {
+            CHECK(false, "%s: diverged after instruction %d (PC ref $%08X win $%08X, "
+                  "D1 ref %u win %u, clock ref %lld win %lld)", name, i, ref.getPC(),
+                  win.getPC(), ref.getD(1), win.getD(1), (long long)ref.getClock(),
+                  (long long)win.getClock());
+            return;
+        }
+    }
+    CHECK(ref.getD(5) != 0, "%s: the overlay loop never ran (D5 = 0)", name);
+    CHECK(ref.pomFetchSpans == 0, "%s: the reference received spans", name);
+    CHECK(win.pomFetchSpans > 0, "%s: the window never opened", name);
+    std::printf("[fetch_window040] %-8s overlay       ok: 6000 instructions, %d overlay raises, "
+                "D1=%u D5=$%X D6=$%X, spans %llu\n", name, flips, ref.getD(1), ref.getD(5),
+                ref.getD(6), (unsigned long long)win.pomFetchSpans);
+}
+
+void partQ605() {
+    std::vector<uint8_t> rom = overlayRom();
     pom68k::CoreConfig core = q605Core();
     core.firmware.cudaLle = false;              // asset-free: the HLE Cuda
     jit::ResolvedConfig on = testjit::resolveFromEnvironment();
@@ -484,53 +537,43 @@ void partQ605() {
     auto makeMem = [&]() {
         auto m = std::make_unique<Q605Memory>(core, 8u << 20);
         m->loadRom(rom);
-        (void)m->read8(0x40000000);             // drop the overlay to write RAM
-        for (u32 a = 0x3000; a < 0x3006; a += 2) {
-            static const u16 loop[] = { 0x5281, 0xDC81, 0x60FA };   // ADDQ; ADD.L; BRA.S
-            m->write16(a, loop[(a - 0x3000) / 2]);
-        }
+        writeOverlayLoop(*m);
         return m;
     };
     auto memRef = makeMem(), memWin = makeMem();
     Cpu040 ref(*memRef, off, core.cpu, core.diagnostics);
     Cpu040 win(*memWin, on, core.cpu, core.diagnostics);
-    memRef->setCpu(&ref);
-    memWin->setCpu(&win);
-    ref.setEngine(0);
-    win.setEngine(0);
-    ref.hardReset();
-    win.hardReset();
-    for (int g = 0; memRef->cpuHeld() && g < 400000; g++) memRef->tick(1000);
-    for (int g = 0; memWin->cpuHeld() && g < 400000; g++) memWin->tick(1000);
+    overlayDiff("Q605", *memRef, *memWin, ref, win);
+}
 
-    int flips = 0;
-    for (int i = 0; i < 6000; i++) {
-        ref.execute();
-        win.execute();
-        // The overlay raised by the host with no CPU reset (Q605Memory::reset
-        // re-arms it and calls jitMapChanged()), under an open RAM window.
-        if (i % 1000 == 500) { memRef->reset(); memWin->reset(); flips++; }
-        const bool same = ref.getPC() == win.getPC() && ref.getClock() == win.getClock() &&
-                          ref.getD(1) == win.getD(1) && ref.getD(5) == win.getD(5) &&
-                          ref.getD(6) == win.getD(6) && ref.getSR() == win.getSR() &&
-                          ref.pomChecksumKeepingWindow() == win.pomChecksumKeepingWindow();
-        if (!same) {
-            CHECK(false, "Q605: diverged after instruction %d (PC ref $%08X win $%08X, "
-                  "D1 ref %u win %u, clock ref %lld win %lld)", i, ref.getPC(), win.getPC(),
-                  ref.getD(1), win.getD(1), (long long)ref.getClock(), (long long)win.getClock());
-            return;
-        }
-    }
-    CHECK(ref.getD(5) != 0, "Q605: the overlay loop never ran (D5 = 0)");
-    CHECK(ref.pomFetchSpans == 0, "Q605: the reference received spans");
-    CHECK(win.pomFetchSpans > 0, "Q605: the window never opened");
-    std::printf("[fetch_window040] Q605 overlay           ok: 6000 instructions, %d overlay raises, "
-                "D1=%u D5=$%X D6=$%X, spans %llu\n", flips, ref.getD(1), ref.getD(5),
-                ref.getD(6), (unsigned long long)win.pomFetchSpans);
+// The Duo 280's 68LC040 on the MSC map (MscMemory, MscCpu): the same ROM
+// and loop. The MSC drops its overlay at a read of the ROM window
+// ($4xxxxxxx) like the MEMCjr, and MscMemory::reset() re-arms it; the window
+// is armed by MscCpu since 2026-12-16 (it never opened on this board before)
+// and MscMemory::jitMapChanged() must close it.
+void partDuo280() {
+    std::vector<uint8_t> rom = overlayRom();
+    jit::ResolvedConfig on = testjit::resolveFromEnvironment();
+    jit::ResolvedConfig off = on;
+    on.fetchWindow = true;
+    off.fetchWindow = false;
+    const pom68k::CoreConfig core = pom68k::defaultCoreConfig();
+    auto makeMem = [&]() {
+        auto m = std::make_unique<MscMemory>(core, 8u << 20, MscMemory::kCpuHz230,
+                                             MscMemory::kIdDuo280);
+        m->loadRom(rom);
+        writeOverlayLoop(*m);
+        return m;
+    };
+    auto memRef = makeMem(), memWin = makeMem();
+    MscCpu ref(*memRef, off, core.cpu);
+    MscCpu win(*memWin, on, core.cpu);
+    overlayDiff("Duo 280", *memRef, *memWin, ref, win);
 }
 
 #else
 void partQ605() {}
+void partDuo280() {}
 #endif
 
 }  // namespace
@@ -538,6 +581,7 @@ void partQ605() {}
 int main() {
     partCore();
     partQ605();
+    partDuo280();
     if (failures) {
         std::printf("FAIL: [fetch_window040] %d check(s) failed\n", failures);
         return 1;
