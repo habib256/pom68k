@@ -384,6 +384,16 @@ public:
     // A change of flow whose target the window does not cover: Dirk's
     // fullPrefetchAt<C68020, poll ? POLL : 0>(), faults included.
     void pomDirectFullPrefetchAt(u32 newpc, bool poll);
+    // Dirk's prefetch<C68020, poll ? POLL : 0>() and readExt<C68020>(), for
+    // the instruction words read after an access through pomDirectRead(),
+    // pomDirectDeviceRead() or pomDirectWrite(). Such an access may run a
+    // device (the wrapper's sync(), the register's own side effect), and a
+    // device may move the board's map, whose announcement closes the fetch
+    // window (jitMapChanged(): an overlay switched, MscMemory's PMU wake).
+    // His readInstr() tests the window at each word and reads the bus when
+    // it is gone, as execute() would; the pomDirect* fetches above assume it.
+    void pomDirectBusPrefetch(bool poll);
+    void pomDirectBusReadExt();
     // An access through pomDirectRead() needs what read() needs at an
     // instruction boundary: no MOVES function code, no completed data cycle.
     bool pomDirectSlowOk() const { return fcSource == 0 && !dataCycle.completed; }

@@ -29,7 +29,7 @@
 //   jit_program_fuzz [--model 0|20|30|40] [--seeds N] [--first S] [--extra S,S..]
 //                    [--len N] [--raw PERMILLE] [--slices N] [--budget CYCLES]
 //                    [-v] [--trace] [--shrink] [--bisect] [--watch-jit]
-//                    [--patch ADDR=WORD] [--progress] [--smc] [--irq] [--irq-timed] [--fpu] [--ext] [--ext2] [--lc040] [--sys] [--fpexc] [--savestate] [--dcache] [--mmu] [--mmuprot] [--mmutt] [--mmupage] [--tcflip] [--vmrte] [--devport] [--overlay] [--pagecross]
+//                    [--patch ADDR=WORD] [--progress] [--smc] [--irq] [--irq-timed] [--fpu] [--ext] [--ext2] [--lc040] [--sys] [--fpexc] [--savestate] [--dcache] [--mmu] [--mmuprot] [--mmutt] [--mmupage] [--tcflip] [--vmrte] [--devport] [--overlay] [--overlaynow] [--pagecross]
 //
 // A failure prints the seed; `--first S --seeds 1 -v` replays it alone.
 // `--shrink` turns body instructions into NOPs while a divergence remains,
@@ -115,12 +115,18 @@ constexpr uint32_t kPort = 0x00018000;
 // On the boards themselves codeSpan() refuses everything while the overlay
 // is up, so no direct instruction runs under it; here the program keeps
 // running directly and meets every answer dataSpan() has given before.
-// The moves are made between slices because a board's announcement closes
-// the fetch window, which a direct instruction does not survive in its
-// middle.
+// --overlaynow: the moves happen inside the access that causes them, as on
+// the boards (read8 of the ROM window, MscMemory's PMU onWake from a device
+// tick): a read of the switch page under the overlay takes it down at once,
+// and a read or a store at kRaise (a device page) puts it back up at once.
+// Each announcement closes the fetch window in the middle of the
+// instruction that made the access, and moves the map generation under
+// any span that instruction proved before it.
 bool gOverlay = false;
+bool gOverlayNow = false;
 constexpr uint32_t kOverlay = 0x00014000;
 constexpr uint32_t kSwitch = 0x00016000;
+constexpr uint32_t kRaise = 0x00017000;
 // --pagecross (68040, implies --mmu): the program straddles the end of a
 // logical page, and the next logical page is mapped to another physical
 // page (kCrossPhys, its descriptor swapped with that page's). The physical
@@ -153,6 +159,7 @@ public:
     bool overlayUp = false;
     bool overlayLatch = false;           // the switch page was read under the overlay
     uint64_t overlayDowns = 0;           // removals applied, every program
+    uint64_t overlayNowMoves = 0;        // --overlaynow: moves made inside an access
     mutable uint64_t overlaySpans = 0;   // dataSpan() answers that served kOverlay's page as RAM
     // What a board's jitMapChanged() does when the overlay moves: the write
     // guard's map flag, the CPU's map generation and data TLB, the 68040
@@ -166,6 +173,9 @@ public:
     void lowerOverlay() { overlayUp = overlayLatch = false; overlayDowns++; mapChanged(); }
     static bool inOverlay(moira::u32 a) { return gOverlay && (a & 0xFFF000) == kOverlay; }
     static bool inSwitch(moira::u32 a) { return gOverlay && (a & 0xFFF000) == kSwitch; }
+    static bool inRaise(moira::u32 a) { return gOverlayNow && (a & 0xFFF000) == kRaise; }
+    // --overlaynow: the overlay goes up at once (a read or store at kRaise)
+    void raiseNow() { if (!overlayUp) { overlayNowMoves++; raiseOverlay(); } }
     // Where the plain RAM that holds `p` ends: the next page that is not
     // RAM (the device port, the switch page, the overlay while it is up).
     // `code`: for fetches, which never take the two overlay pages.
@@ -173,6 +183,7 @@ public:
         uint32_t end = uint32_t(mem.size());
         if (gDevPort && p < kPort) end = std::min(end, kPort);
         if (gOverlay && p < kSwitch) end = std::min(end, kSwitch);
+        if (gOverlayNow && p < kRaise) end = std::min(end, kRaise);
         if (gOverlay && p < kOverlay && (code || overlayUp)) end = std::min(end, kOverlay);
         return end;
     }
@@ -233,7 +244,7 @@ public:
 private:
     const moira::u8* fetchSpan(moira::u32 phys, moira::u32& len) const override {
         len = 0;
-        if (phys >= (1u << 24) || inPort(phys) || inOverlay(phys) || inSwitch(phys)) return nullptr;
+        if (phys >= (1u << 24) || inPort(phys) || inOverlay(phys) || inSwitch(phys) || inRaise(phys)) return nullptr;
         len = ramEnd(phys, true) - phys;
         ++fetchSpans;
         if (gPageCross && (phys & ~0xFFFu) == kCrossPhys) ++crossSpans;
@@ -259,15 +270,18 @@ public:
 private:
     moira::u8 read8(moira::u32 a) const override {
         if (inPort(a)) return moira::u8(portReads++ * 0x9D + 0x31);
+        auto& self = *const_cast<FuzzCpu*>(this);
         if (inSwitch(a)) {
-            if (overlayUp) const_cast<FuzzCpu*>(this)->overlayLatch = true;
+            if (overlayUp && gOverlayNow) { self.overlayNowMoves++; self.lowerOverlay(); }
+            else if (overlayUp) self.overlayLatch = true;
             return overlayRom()[a & 0xFFF];
         }
+        if (inRaise(a)) { self.raiseNow(); return overlayRom()[(a + 0x800) & 0xFFF]; }
         if (overlayUp && inOverlay(a)) return overlayRom()[a & 0xFFF];
         return mem[a & 0xFFFFFF];
     }
     moira::u16 read16(moira::u32 a) const override {
-        if (inPort(a) || inSwitch(a) || inOverlay(a)) {
+        if (inPort(a) || inSwitch(a) || inOverlay(a) || inRaise(a)) {
             const moira::u8 hi = read8(a);
             return moira::u16(hi << 8 | read8(a + 1));
         }
@@ -275,6 +289,7 @@ private:
     }
     void write8(moira::u32 a, moira::u8 v) const override {
         auto& self = *const_cast<FuzzCpu*>(this);
+        if (inRaise(a)) { self.raiseNow(); return; }
         if (inSwitch(a) || (overlayUp && inOverlay(a))) return;   // ROM: the store is dropped
         if (self.guard) self.guard->note(a & 0xFFFFFF, 1);
         if ((a & 0xFFFFFF) >= watchLo && (a & 0xFFFFFF) < watchHi)
@@ -303,7 +318,8 @@ jit::MemoryHooks hooks(FuzzCpu* cpu) {
         // The port is I/O for fetches too: a board's codeSpan refuses its
         // register pages, and a jump into one (PEA/RTS onto $18xxx) must
         // reach the bus on both sides.
-        if (p >= c.mem.size() || FuzzCpu::inPort(p) || FuzzCpu::inOverlay(p) || FuzzCpu::inSwitch(p)) {
+        if (p >= c.mem.size() || FuzzCpu::inPort(p) || FuzzCpu::inOverlay(p) || FuzzCpu::inSwitch(p) ||
+            FuzzCpu::inRaise(p)) {
             len = 0;
             return nullptr;
         }
@@ -313,7 +329,7 @@ jit::MemoryHooks hooks(FuzzCpu* cpu) {
     h.dataSpan = [](void* s, uint32_t p, uint32_t& len, int write) -> uint8_t* {
         auto& c = *static_cast<FuzzCpu*>(s);
         len = 0;
-        if (p >= c.mem.size() || FuzzCpu::inPort(p)) return nullptr;
+        if (p >= c.mem.size() || FuzzCpu::inPort(p) || FuzzCpu::inRaise(p)) return nullptr;
         // --overlay: the switch page is ROM, readable once the overlay is
         // down (Q605Memory::dataSpan's ROM window); the covered page is RAM
         // only then.
@@ -1342,6 +1358,7 @@ int main(int argc, char** argv) {
         else if (a == "--t0only") gTraceBit = gT0Only = true;
         else if (a == "--devport") gDevPort = true;
         else if (a == "--overlay") gOverlay = true;
+        else if (a == "--overlaynow") gOverlay = gOverlayNow = true;
         else if (a == "--pagecross") gMmu = gPageCross = true;
         else if (a == "--stats") stats = true;
         else if (a == "--extra" && i + 1 < argc) {
@@ -1501,6 +1518,7 @@ int main(int argc, char** argv) {
                 fresh->overlayUp = nat->overlayUp;
                 fresh->overlayLatch = nat->overlayLatch;
                 fresh->overlayDowns = nat->overlayDowns;
+                fresh->overlayNowMoves = nat->overlayNowMoves;
                 fresh->overlaySpans = nat->overlaySpans;
                 fresh->setModel(m);
                 fresh->setFPUModel(fpuModelFor(m));
@@ -1799,6 +1817,14 @@ int main(int argc, char** argv) {
         if (ref->overlayDowns == 0 || overlayRaises == 0 || nat->overlaySpans == 0) {
             std::printf("[jit_program_fuzz] FAIL: the overlay never moved, or never reached the probe\n");
             return 1;
+        }
+        if (gOverlayNow) {
+            std::printf("[jit_program_fuzz] overlay moves made inside an access: %llu\n",
+                        (unsigned long long)ref->overlayNowMoves);
+            if (ref->overlayNowMoves == 0) {
+                std::printf("[jit_program_fuzz] FAIL: no access moved the overlay\n");
+                return 1;
+            }
         }
     }
     // POM68K_JIT_REQUIRE_NATIVE (the jit-fast contract, as in

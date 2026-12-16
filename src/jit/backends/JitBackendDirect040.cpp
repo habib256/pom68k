@@ -26,6 +26,7 @@
 
 #include <bit>
 #include <cstdint>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -600,12 +601,27 @@ private:
     // readBuffer = irc, then readExtLast; abs.L readExt, readBuffer = irc,
     // readExtLast. With SKIP_LAST_RD (JSR) the last word is consumed and
     // not refilled.
-    static void applyEa(CpuSeam& cpu, uint8_t code, bool skipLast = false) {
-        auto last = [&] { if (skipLast) cpu.pomDirectSkipExt(); else cpu.pomDirectReadExt(); };
+    // The instruction words a body reads: through the window (Plain), or
+    // after an access through Moira's read() or write() (Bus), which may have
+    // run a device that closed the window (CpuSeam::pomDirectBusPrefetch).
+    // A body is instantiated once for each; the Plain one makes no access
+    // that can reach a device before its last word, so it keeps the window.
+    using Plain = std::false_type;
+    using Bus = std::true_type;
+    static POM_DIRECT_INLINE void readExt(CpuSeam& cpu, Plain) { cpu.pomDirectReadExt(); }
+    static POM_DIRECT_INLINE void readExt(CpuSeam& cpu, Bus) { cpu.pomDirectBusReadExt(); }
+    static POM_DIRECT_INLINE void prefetch(CpuSeam& cpu, Plain) { cpu.pomDirectPrefetch(); }
+    static POM_DIRECT_INLINE void prefetch(CpuSeam& cpu, Bus) { cpu.pomDirectBusPrefetch(false); }
+    static POM_DIRECT_INLINE void prefetchPoll(CpuSeam& cpu, Plain) { cpu.pomDirectPrefetchPoll(); }
+    static POM_DIRECT_INLINE void prefetchPoll(CpuSeam& cpu, Bus) { cpu.pomDirectBusPrefetch(true); }
+
+    template <class Via = Plain>
+    static void applyEa(CpuSeam& cpu, uint8_t code, bool skipLast = false, Via via = {}) {
+        auto last = [&] { if (skipLast) cpu.pomDirectSkipExt(); else readExt(cpu, via); };
         switch (code) {
             case 5: case 6: case 9: case 10: last(); break;
             case 7: cpu.pomDirectSetReadBuffer(); last(); break;
-            case 8: cpu.pomDirectReadExt(); cpu.pomDirectSetReadBuffer(); last(); break;
+            case 8: readExt(cpu, via); cpu.pomDirectSetReadBuffer(); last(); break;
             default: break;
         }
     }
@@ -642,7 +658,7 @@ private:
         // translation, an ATC miss) is Moira's read(), faults included.
         if (!p && !cpu.pomDirectSlowOk()) return false;
         const uint32_t step = stepOf(d.an, d.size);
-        auto body = [&] {
+        auto body = [&](auto via) {
             cpu.pomDirectBegin();
             unsigned bitNo = d.op == Op::BtstDnM ? (r.d[d.rx] & 7) : 0;
             uint32_t imm = 0;
@@ -679,24 +695,24 @@ private:
                     // execCmpa: cmp<Long> of the sign-extended operand, POLL_IPL, prefetch
                     cmpFlags(r, 4, d.size == 2 ? sext16(uint16_t(v)) : v, r.a[d.rx]);
                     cpu.pomDirectPollIpl();
-                    cpu.pomDirectPrefetch();
+                    prefetch(cpu, via);
                     cpu.pomDirectEnd(d.cycles);
                     return;
                 }
                 case Op::CmpiM: cmpFlags(r, d.size, imm, v); break;
                 case Op::BtstImM:
                 case Op::BtstDnM:
-                    // bit<BTST>: Z only, after the prefetch (fetchIrc<POLL>, no fault on the window)
-                    cpu.pomDirectPrefetchPoll();
+                    // bit<BTST>: Z only, after the prefetch (fetchIrc<POLL>)
+                    prefetchPoll(cpu, via);
                     r.sr.z = !((v >> bitNo) & 1);
                     cpu.pomDirectEnd(d.cycles);
                     return;
                 default: break;
             }
-            cpu.pomDirectPrefetchPoll();
+            prefetchPoll(cpu, via);
             cpu.pomDirectEnd(d.cycles);
         };
-        if (p) body(); else cpu.pomDirectGuarded(body);
+        if (p) body(Plain{}); else cpu.pomDirectGuarded([&] { body(Bus{}); });
         return true;
     }
 
@@ -716,7 +732,7 @@ private:
         const uint32_t step = stepOf(d.an, d.size);
         const uint32_t v = r.r[d.ry] & mask(d.size);
         auto put = [&](uint32_t x) { if (p) storeN(cpu, p, phys, d.size, x); else cpu.pomDirectWrite(ea, d.size, x); };
-        auto body = [&] {
+        auto body = [&](auto via) {
         cpu.pomDirectBegin();
         switch (d.mode) {
             case 2:
@@ -726,7 +742,7 @@ private:
                 if (d.mode == 3) r.a[d.an] += step;
                 put(v);
                 moveFlags(r, d.size, v);
-                cpu.pomDirectPrefetch();
+                prefetch(cpu, via);
                 break;
             case 4:
                 moveFlags(r, d.size, v);
@@ -742,7 +758,7 @@ private:
                 if (d.size == 4) cpu.pomDirectPollIpl();
                 put(v);
                 moveFlags(r, d.size, v);
-                if (d.size == 4) cpu.pomDirectPrefetch(); else cpu.pomDirectPrefetchPoll();
+                if (d.size == 4) prefetch(cpu, via); else prefetchPoll(cpu, via);
                 break;
             default:
                 // execMove7, execMove8: writeOp<AW/AL> (writeBuffer, computeEA,
@@ -751,12 +767,12 @@ private:
                 applyEa(cpu, d.mode);
                 put(v);
                 moveFlags(r, d.size, v);
-                cpu.pomDirectPrefetchPoll();
+                prefetchPoll(cpu, via);
                 break;
         }
         cpu.pomDirectEnd(d.cycles);
         };
-        if (p) body(); else cpu.pomDirectGuarded(body);
+        if (p) body(Plain{}); else cpu.pomDirectGuarded([&] { body(Bus{}); });
         return true;
     }
 
@@ -785,54 +801,59 @@ private:
         const bool slow = !ps || !pd;
         if (slow && !cpu.pomDirectSlowOk()) return false;
         auto put = [&](uint32_t x) { if (pd) storeN(cpu, pd, phys, d.size, x); else cpu.pomDirectWrite(dea, d.size, x); };
-        auto body = [&] {
+        const uint32_t gen = cpu.pomJitMmuGen;
+        auto body = [&](auto via) {
         cpu.pomDirectBegin();
         applyEa(cpu, d.mode);
         if (d.mode == 4) r.a[d.an] -= sstep;
         uint32_t v;
         if (ps) { cpu.pomDirectDataCycle(); v = load(ps, d.size); }
         else v = cpu.pomDirectRead(sea, d.size);
+        // The destination was proved before the source's bus access, which
+        // may have moved the board's map: then Moira's write() decides.
+        if constexpr (decltype(via)::value)
+            if (pd && cpu.pomJitMmuGen != gen) pd = nullptr;
         if (d.mode == 3) r.a[d.an] += sstep;
         switch (d.dm) {
             case 2:   // execMove2: flags, writeOp, flags, prefetch<POLL>
                 cpu.pomDirectSetWriteBuffer(wbOf(d.size, v));
                 put(v);
                 moveFlags(r, d.size, v);
-                cpu.pomDirectPrefetchPoll();
+                prefetchPoll(cpu, via);
                 break;
             case 3:   // execMove3: writeOp<PI, POLL> (the register advanced first), prefetch, flags
                 cpu.pomDirectSetWriteBuffer(wbOf(d.size, v));
                 r.a[d.dr] += dstep;
                 cpu.pomDirectPollIpl();
                 put(v);
-                cpu.pomDirectPrefetch();
+                prefetch(cpu, via);
                 moveFlags(r, d.size, v);
                 break;
             case 4:   // execMove4: flags, fetchIrc<POLL>, computeEA, writeBuffer (low word), An, write
                 moveFlags(r, d.size, v);
-                cpu.pomDirectPrefetchPoll();
+                prefetchPoll(cpu, via);
                 cpu.pomDirectSetWriteBuffer(uint16_t(v));
                 r.a[d.dr] -= dstep;
                 put(v);
                 break;
             case 8:   // execMove8 (memory source): readExt, the write, flags, readExt, prefetch<POLL>
-                cpu.pomDirectReadExt();
+                readExt(cpu, via);
                 put(v);
                 moveFlags(r, d.size, v);
-                cpu.pomDirectReadExt();
-                cpu.pomDirectPrefetchPoll();
+                readExt(cpu, via);
+                prefetchPoll(cpu, via);
                 break;
             default:  // 5, 6, 7 — execMoveDisp, execMove7: writeOp, flags, prefetch<POLL>
                 cpu.pomDirectSetWriteBuffer(wbOf(d.size, v));
-                applyEa(cpu, d.dm);
+                applyEa(cpu, d.dm, false, via);
                 put(v);
                 moveFlags(r, d.size, v);
-                cpu.pomDirectPrefetchPoll();
+                prefetchPoll(cpu, via);
                 break;
         }
         cpu.pomDirectEnd(d.cycles);
         };
-        if (!slow) body(); else cpu.pomDirectGuarded(body);
+        if (!slow) body(Plain{}); else cpu.pomDirectGuarded([&] { body(Bus{}); });
         return true;
     }
 

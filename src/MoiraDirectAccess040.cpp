@@ -98,4 +98,12 @@ void CpuSeam::pomDirectFullPrefetchAt(u32 newpc, bool poll) {
     else fullPrefetchAt<moira::Core::C68020, 0>(newpc);
 }
 
+// prefetch<C68020, F>() and readExt<C68020>(): readInstr() through the
+// window while it holds, else through the MMU and the bus
+void CpuSeam::pomDirectBusPrefetch(bool poll) {
+    if (poll) prefetch<moira::Core::C68020, moira::Flag::POLL>();
+    else prefetch<moira::Core::C68020>();
+}
+void CpuSeam::pomDirectBusReadExt() { readExt<moira::Core::C68020>(); }
+
 }  // namespace jit
