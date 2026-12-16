@@ -39,11 +39,17 @@ void Pb030Cpu::runCycles(moira::i64 cycles) {
         // wake reset of power cycling — 1 288 797 of them in one PowerBook
         // 180 boot (measured 2026-11-12) — and it changes no byte of RAM.
         // What it does change is the translation (TC cleared, overlay
-        // back), and both moves reach the engine as a map generation bump:
-        // Moira::reset() through mmu040AtcFlushAll() -> pomJitMapMoved(),
-        // the overlay through mapChanged(). A block of an older generation
-        // re-proves its (logical, physical, length) triple before it runs
-        // (JitEngine.cpp, executeUntil). hardReset() still flushes.
+        // back), and neither moves the map generation (pomJitMmuGen).
+        // Moira::reset() runs MMU::reset(), which resets both units, so the
+        // 68040 unit's epoch moves on this 68030 too: pomJitCovers() refuses
+        // the engine's code window and the next block re-arms it under the
+        // new translation. The overlay goes through mapChanged(), the write
+        // guard's map flag, so the engine drops every block before the next
+        // one runs. After a reset without the overlay a block keeps its
+        // generation and is not re-proved against its (logical, physical,
+        // length) triple; `threaded` runs each of its instructions through
+        // execute() behind the pc and window guards, so that costs nothing
+        // but a trace whose shape may be stale. hardReset() still flushes.
         if(mem_.consumeReset()) reset();
         const auto chunk=std::min<moira::i64>(end-machineClock(),256);
         if(mem_.cpuHeld()) stall(int(chunk));
