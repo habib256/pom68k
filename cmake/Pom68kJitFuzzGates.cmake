@@ -43,6 +43,9 @@ set_tests_properties(jit_program_fuzz_040_pagecross_test PROPERTIES LABELS "jit;
 # --overlaynow: the overlay moves inside the access that moves it, closing the fetch window in a direct instruction's middle.
 add_test(NAME jit_program_fuzz_040_overlaynow_test COMMAND jit_program_fuzz --model 40 --overlaynow --ext --slices 40 --seeds 300)
 set_tests_properties(jit_program_fuzz_040_overlaynow_test PROPERTIES LABELS "jit;unit" TIMEOUT 300 ENVIRONMENT "POM68K_JIT_BACKEND=direct040")
+# --atcset: A0..A6 on seven pages of one data-ATC set, so a source access that misses evicts the destination's entry.
+add_test(NAME jit_program_fuzz_040_atcset_test COMMAND jit_program_fuzz --model 40 --atcset --ext --seeds 300)
+set_tests_properties(jit_program_fuzz_040_atcset_test PROPERTIES LABELS "jit;unit" TIMEOUT 300 ENVIRONMENT "POM68K_JIT_BACKEND=direct040")
 # 187 s alone on the x86-64 host, 300 s reached beside five other gates (2026-12-15)
 set_tests_properties(jit_program_fuzz_040_fine_test PROPERTIES TIMEOUT 900)
 set_tests_properties(jit_program_fuzz_040_direct040_test PROPERTIES

@@ -29,7 +29,7 @@
 //   jit_program_fuzz [--model 0|20|30|40] [--seeds N] [--first S] [--extra S,S..]
 //                    [--len N] [--raw PERMILLE] [--slices N] [--budget CYCLES]
 //                    [-v] [--trace] [--shrink] [--bisect] [--watch-jit]
-//                    [--patch ADDR=WORD] [--progress] [--smc] [--irq] [--irq-timed] [--fpu] [--ext] [--ext2] [--lc040] [--sys] [--fpexc] [--savestate] [--dcache] [--mmu] [--mmuprot] [--mmutt] [--mmupage] [--tcflip] [--vmrte] [--devport] [--overlay] [--overlaynow] [--pagecross]
+//                    [--patch ADDR=WORD] [--progress] [--smc] [--irq] [--irq-timed] [--fpu] [--ext] [--ext2] [--lc040] [--sys] [--fpexc] [--savestate] [--dcache] [--mmu] [--mmuprot] [--mmutt] [--mmupage] [--tcflip] [--vmrte] [--devport] [--overlay] [--overlaynow] [--pagecross] [--atcset]
 //
 // A failure prints the seed; `--first S --seeds 1 -v` replays it alone.
 // `--shrink` turns body instructions into NOPs while a divergence remains,
@@ -140,6 +140,14 @@ constexpr uint32_t kRaise = 0x00017000;
 // CpuSeam::pomDirectCoversSpan's two range terms refuse those words.
 bool gPageCross = false;
 constexpr uint32_t kCrossPhys = 0x00060000;
+// --atcset (68040, implies --mmu, 4 KB pages): A0..A6 start on seven pages
+// 64 KB apart, all in set 0 of the data ATC (four ways), so that a data
+// access misses and evicts all the time, and an instruction's second
+// access can find its page gone after its first one inserted another.
+// direct040's runMoveMM proved its destination before a source access
+// through Moira: without asking again it stores through an evicted entry.
+bool gAtcSet = false;
+constexpr uint32_t kAtcSetBase = 0x00100000;
 
 const uint8_t* overlayRom() {
     static const auto rom = [] {
@@ -951,6 +959,7 @@ Program build(uint64_t seed, uint32_t len, uint32_t rawPermille) {
         // --smc: pointers into the program itself, so stores rewrite
         // translated code all the time (the write guard's whole job).
         if (gSmc && a < 4) l(p.base + 0x40 + (r.below(0x100) & ~1u));
+        else if (gAtcSet) l(kAtcSetBase + 0x10000 * a + (r.below(0x800) & ~1u) + 0x400);
         else l(kData + (r.below(0x8000) & ~1u) + 0x2000);
     }
     c.push_back(0x2E7C); l(kStack);                // MOVEA.L #stack,A7
@@ -1352,6 +1361,7 @@ int main(int argc, char** argv) {
         else if (a == "--mmuprot") gMmu = gMmuProt = true;
         else if (a == "--mmutt") gMmu = gMmuTt = true;
         else if (a == "--mmupage") gMmu = gMmuPage = true;
+        else if (a == "--atcset") gMmu = gAtcSet = true;
         else if (a == "--tcflip") gMmu = gTcFlip = true;
         else if (a == "--vmrte") gMmu = gMmuProt = gVmRte = true;
         else if (a == "--tracebit") gTraceBit = true;
@@ -1389,6 +1399,10 @@ int main(int argc, char** argv) {
     }
     if (gPageCross && (model != 40 || gMmuPage || gTcFlip)) {
         std::fprintf(stderr, "--pagecross needs --model 40 and 4 KB pages (no --mmupage, --tcflip)\n");
+        return 2;
+    }
+    if (gAtcSet && (model != 40 || gMmuPage || gTcFlip)) {
+        std::fprintf(stderr, "--atcset needs --model 40 and 4 KB pages (no --mmupage, --tcflip)\n");
         return 2;
     }
     gModel = model;

@@ -119,4 +119,5 @@ jit_program_fuzz_040_fine_test	S4b	CHANGELOG.md#2026-12-11-direct040-device-read
 jit_program_fuzz_040_overlay_test	S4b	CHANGELOG.md#2026-12-16-direct040-step
 jit_program_fuzz_040_pagecross_test	S4b	CHANGELOG.md#2026-12-16-direct040-pagecross
 jit_program_fuzz_040_overlaynow_test	S4b	CHANGELOG.md#2026-12-16-direct040-pagecross
+jit_program_fuzz_040_atcset_test	S4b	CHANGELOG.md#2026-12-16-duo280-window
 jit_program_fuzz_040_t0_direct040_test	S4a	CHANGELOG.md#2026-12-10-jit-s4a
