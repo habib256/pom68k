@@ -16,6 +16,17 @@ MscCpu::MscCpu(MscMemory& mem, const jit::ResolvedConfig& jitConfig,
     // through the window). POM68K_JIT_FETCH=0 turns it off. The 68030 Duos
     // ignore it (Moira: 68LC040/68040 only).
     if (mem.is040()) setFetchWindow(jitConfig.fetchWindow);
+    // ...and Moira040Cpu's two engine hooks: the inline deadline test and,
+    // since no tap listens to this wrapper's sync() (no onSyncCharge), a
+    // direct instruction charging its own cycles between two deadlines
+    // (CpuSeam::pomDirectCharge). catchUp() below is Moira040Cpu::catchUp()
+    // without its taps: flushTicks() once the deadline is reached.
+    if (mem.is040()) {
+        jit_.setPeriphDeadline(&periphDeadline_, [](moira::Moira* cpu) {
+            static_cast<MscCpu*>(cpu)->flushTicks();
+        });
+        jit_.setSyncTapsIdle([](void*) { return true; }, this);
+    }
     if (cpuConfig.cacheBoost) cacheBoost_ = *cpuConfig.cacheBoost;
     boost_ = cacheBoost_;
     floppyGate_ = cpuConfig.floppyBoostGate.value_or(true);
