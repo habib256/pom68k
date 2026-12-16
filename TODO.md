@@ -208,9 +208,16 @@ son palier complet et se compare au précédent par `run_tier.py diff`
      Quadra ne l'avaient jamais rencontré parce qu'avec leurs points de
      contrôle fixes de 50 cycles leurs 2 000 000 de pas s'arrêtent à
      ~394 M cycles ; sous gigue le Quadra 700 échoue aussi sur l'ancien
-     code et a sa gate (`CHANGELOG.md` 2026-12-17 (later)). À voir : une
-     variante sous gigue pour les autres locksteps de carte (68030
-     compris), dont la couverture en cycles est aussi courte ;
+     code et a sa gate (`CHANGELOG.md` 2026-12-17 (later)). Les neuf autres
+     locksteps de carte (Centris 650 sous `direct040`, les 68030 sous
+     `threaded`) passés sous la même gigue le 2026-12-17 sur le M4 :
+     tous identiques (2,4 G cycles, 0,6 G pour la SE/30 et la IIfx) ; non
+     enregistrés ;
+   - la couverture n'est plus le levier : sur `jit_bench` (Quadra 605,
+     3 000 trames, M4, 2026-12-17) `direct040` décline 1,65 M
+     instructions sur 305,7 M (0,5 %), mesuré par un histogramme local des
+     seules instructions déclinées. Le temps restant est le coût fixe du pas,
+     ce qui va dans le sens du générateur natif (S5) ;
    - `pomDirectDataCycle()` et `pomDirectEnd()` : intégrées dans le
      binaire de release AArch64 (`94945bcf`, `nm` : aucun symbole) ; seuls
      `pomDirectPrefetch()` et `pomDirectPrefetchPoll()` restent hors ligne,
