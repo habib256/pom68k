@@ -140,6 +140,33 @@ int main() {
         return true;
     };
     h.key = [&](uint8_t code, bool down) { mem.keyEvent(code, down); };
+    // Ready = the Finder's File menu has its New Folder item enabled, read
+    // where MenuKey reads it. [B] Inside Macintosh: Macintosh Toolbox
+    // Essentials, Menu Manager — MenuList ($A1C) is a handle to {lastMenu,
+    // lastRight, mbResID, then (MenuHandle, menuLeft) per menu}; a MenuInfo
+    // is {menuID, menuWidth, menuHeight, menuProc, enableFlags, title}, bit
+    // 0 of enableFlags the menu, bit n its item n. Menu 257 item 1 is this
+    // volume's French Finder 7 (File, "Nouveau dossier"), read off the guest.
+    // Under 24-bit addressing ($CB2 MMU32Bit = 0) a master pointer carries
+    // the Memory Manager's flags in its high byte.
+    h.ready = [&]() {
+        bool ok = true;
+        auto r8 = [&](uint32_t a) -> uint32_t {
+            uint32_t phys = 0;
+            if (!cpu.debugTranslate(a, true, phys)) { ok = false; return 0; }
+            return mem.peek8(phys);
+        };
+        auto r16 = [&](uint32_t a) { return r8(a) << 8 | r8(a + 1); };
+        auto r32 = [&](uint32_t a) { return r16(a) << 16 | r16(a + 2); };
+        const uint32_t mask = r8(0xCB2) ? 0xFFFFFFFFu : 0x00FFFFFFu;
+        const uint32_t list = r32(r32(0xA1C) & mask) & mask;
+        const uint32_t last = r16(list);
+        for (uint32_t off = 6; ok && off <= last && off < 6 * 32; off += 6) {
+            const uint32_t m = r32(r32(list + off) & mask) & mask;
+            if (ok && r16(m) == 257) return ok && (r32(m + 10) & 0x3) == 0x3;
+        }
+        return false;
+    };
     h.disk = [&]() -> std::vector<uint8_t>& { return mem.scsiDisk().image(); };
     h.writes = [&]() { return mem.scsiDisk().writeBlocks; };
     // A CPU reset, not a machine reset — TRIED and reverted 2026-08-13.

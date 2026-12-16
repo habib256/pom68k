@@ -97,6 +97,16 @@ struct Hooks {
     // wrong answer into a named one. See persist().
     std::function<std::string()> frontApp;
     std::function<void()> focusFinder;
+    // Optional: the guest's own word that Cmd-N would create a folder NOW
+    // — on the IIfx, the File menu's New Folder item is enabled. A Finder
+    // that has only just drawn its desktop enables its menus in two passes
+    // a few ticks apart, and a Cmd-N whose key-down arrives between them
+    // reaches MenuKey with the item disabled: MenuKey returns 0 and nothing
+    // is created — on the core before the 990e3d5 rebase as on the core
+    // after it, at a phase five frames apart (`CHANGELOG.md` 2026-12-15,
+    // `iifx_persist_etalon`). persist() polls this before the gesture; a
+    // gate that binds nothing gestures at once, as before.
+    std::function<bool()> ready;
 };
 
 inline int soak(const Hooks& h) {
@@ -156,6 +166,22 @@ inline int persist(const Hooks& h) {
                         "not the Finder\n", h.name, app.c_str());
             return 1;
         }
+    }
+    // Wait for the gesture to mean something to the guest: a few
+    // consecutive ready frames (the menu list is rebuilt in place while the
+    // Finder adjusts it), capped so a volume whose menus this hook cannot
+    // read still gets its gesture.
+    if (h.ready) {
+        const long kReadyCap = 600, kReadyRun = 3;
+        long waited = 0, run = 0;
+        while (waited < kReadyCap && run < kReadyRun) {
+            h.frames(1);
+            waited++;
+            run = h.ready() ? run + 1 : 0;
+        }
+        std::printf("persist: %s after %ld frames\n",
+                    run >= kReadyRun ? "guest ready" : "guest NOT ready, gesturing anyway",
+                    waited);
     }
     std::vector<uint8_t>& disk = h.disk();
     long before[folderprobe::kCount];
@@ -220,22 +246,10 @@ inline int persist(const Hooks& h) {
         // reaches it (they all land inside a second), short enough not to
         // spend a minute of wall clock on one that never will.
         const long kStirAt = 600;
-        const long kRetryAt = 1200;
         while (waited < kFlushCap && h.writes() == w0) {
             h.frames(60);
             waited += 60;
             if (h.stir && waited == kStirAt) { mark("stir"); h.stir(); }
-            // A Finder that has only just drawn its desktop can take the
-            // key-down and create nothing: on the IIfx, at one phase of
-            // the gesture, the event queue held keyDown 'n' with cmdKey
-            // set, the guest took it 4 frames later and no folder appeared
-            // (`CHANGELOG.md` 2026-12-15). The gate is about what reaches
-            // the medium, so the gesture is made once more, and says so.
-            if (waited == kRetryAt) {
-                std::printf("persist: no write %ld frames after the commit, "
-                            "the gesture is made a second time\n", waited);
-                gesture();
-            }
         }
         const bool landed = h.writes() != w0;
         // The old fixed budget, kept AFTER the first write rather than
