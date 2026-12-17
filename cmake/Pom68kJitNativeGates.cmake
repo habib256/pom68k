@@ -10,7 +10,9 @@
 # compares at 200 points a program, where a flag a run got wrong is still
 # visible. The locksteps are direct040's, on the same boards and settings.
 if(POM68K_JIT_NATIVE040)
-    add_test(NAME jit_program_fuzz_040_native040_test COMMAND jit_program_fuzz --model 40 --batch --slices 200 --seeds 1000)
+    # --ext: the wider templates, BSR/JSR to a subroutine and its RTS among them
+    # (the locksteps compile too few runs to reach either)
+    add_test(NAME jit_program_fuzz_040_native040_test COMMAND jit_program_fuzz --model 40 --batch --ext --slices 200 --seeds 1000)
     # --smc: stores into the program, a run's own words among them
     add_test(NAME jit_program_fuzz_040_native040_smc_test COMMAND jit_program_fuzz --model 40 --batch --smc --seeds 1000)
     # timed interrupts (the deadline handler inside a run), save states, the MMU, trace

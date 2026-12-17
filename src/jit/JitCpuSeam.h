@@ -247,7 +247,7 @@ public:
         u32 clock, r, pc, pc0, prevPc0, srT1, srT0, srS, srX, srN, srZ, srV, srC,
             regIpl, irc, ird, penalty, accumulated, stalled, ipl, fcl, readBuffer,
             writeBuffer, flags, fwHost, fwBase, fwLimit, fwNarrow, fwAtc, icounter, batchDeadline,
-            batchDue, target;
+            batchDue, target, dcounter, srM, srIpl;
     };
     PomNativeLayout pomNativeLayout() const {
         const char* self = reinterpret_cast<const char*>(this);
@@ -259,7 +259,23 @@ public:
                 at(&budget.stalled), at(&ipl), at(&fcl), at(&readBuffer), at(&writeBuffer), at(&flags),
                 at(&fetchWindow.host), at(&fetchWindow.base), at(&fetchWindow.limit),
                 at(&fetchWindow.narrow), at(&fetchWindow.atc), at(&mmu.mmu040.icounter),
-                at(&pomBatchDeadline), at(&pomBatchDue), at(&pomDirectTarget)};
+                at(&pomBatchDeadline), at(&pomBatchDue), at(&pomDirectTarget),
+                at(&mmu.mmu040.dcounter), at(&reg.sr.m), at(&reg.sr.ipl)};
+    }
+    // Everything a native run's data TLB entry was proved under, besides
+    // the entry's own page: pomDirectProbe()'s memo conditions (the data
+    // translation epoch, which moves with every ATC, TT or TC change, and
+    // the supervisor bit), the board's map generation, the data-TLB flush
+    // epoch (a page gaining translated code, a map move), and the probe's
+    // own preconditions (no MOVES source, no restarted data cycle).
+    struct PomNativeDataKey {
+        u32 depoch = ~0u, gen = 0, dtlb = 0;
+        bool super = false, open = false, mmu = false;
+        bool operator==(const PomNativeDataKey&) const = default;
+    };
+    PomNativeDataKey pomNativeDataKey() const {
+        return {mmu.mmu040.depoch, pomJitMmuGen, pomJitDtlbEpoch, bool(reg.sr.s),
+                fcSource == 0 && !dataCycle.completed, mmu.isEnabled()};
     }
     // The host byte of a window address (the caller has established
     // pomDirectCoversSpan for the bytes it reads)
@@ -556,7 +572,9 @@ public:
     PomJitDtlb pomJitDtlbR, pomJitDtlbW;
     uint8_t* (*pomJitDtlbFillFn)(void*, u32, int) = nullptr;
     void* pomJitDtlbFillCtx = nullptr;
-    void pomJitDtlbFlush() { pomJitDtlbR.clear(); pomJitDtlbW.clear(); }
+    // pomJitDtlbEpoch: native040's data TLB (keyed on it) flushes with these
+    u32 pomJitDtlbEpoch = 0;
+    void pomJitDtlbFlush() { pomJitDtlbR.clear(); pomJitDtlbW.clear(); pomJitDtlbEpoch++; }
     static u32 pomJitDataTag(u32 addr, bool super) {
         return (addr >> 12) | (super ? 0x80000000u : 0);
     }

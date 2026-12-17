@@ -96,13 +96,15 @@
 > (`src/jit/backends/JitBackendNative040A64.inl`) is `direct040` with the
 > straight lines of instructions it runs compiled to host code, each
 > instruction at `direct040`'s boundary contract (registers, flags, its
-> fetches through the window, its data accesses through the probe, its
-> cycles through `pomDirectCharge()`'s arithmetic), loops run in place, the
-> rest through `direct040`'s step. It reads the core's fields through
+> fetches through the window, its data accesses as the probe accepts them,
+> through a data TLB checked inline, its cycles through `pomDirectCharge()`'s
+> arithmetic), loops run in place, BSR and RTS ending a run, the rest
+> through `direct040`'s step; one call of its step goes on from run to run
+> while the engine's loop would. It reads the core's fields through
 > displacements `CpuSeam::pomNativeLayout()` takes from the live object.
-> −28.4 % against `direct040` on the Quadra 605 bench in the release
+> −61 % against `direct040` on the Quadra 605 bench in the release
 > configuration (provisional, host busy), fingerprints equal; not `auto`'s
-> choice yet (`CHANGELOG.md` 2026-12-17 (night)). Gates:
+> choice yet (`CHANGELOG.md` 2026-12-17 (night) and 2026-12-18). Gates:
 > `cmake/Pom68kJitNativeGates.cmake`.
 
 A **second execution engine**, living beside the Moira interpreter and never

@@ -30,6 +30,10 @@
 #define POM68K_NATIVE040 1
 #include "../JitCodeBuffer.h"
 #include "A64Asm.h"
+#include <array>
+#include <cstddef>
+#include <memory>
+#include <unordered_map>
 #include <cstring>
 #else
 #define POM68K_NATIVE040 0

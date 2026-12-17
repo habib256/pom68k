@@ -1683,6 +1683,13 @@ int main(int argc, char** argv) {
             std::printf("  shrunk seed=%llu to %zu live instruction(s)\n", (unsigned long long)s,
                         size_t(std::count_if(insns.begin(), insns.end(), [&](auto in) {
                             return p.code[in.first] != 0x4E71; })));
+            // The live instructions, as the reference disassembles them
+            load(*ref, m, p, uint32_t(s));
+            for (const auto& [w, words] : insns) {
+                if (p.code[w] == 0x4E71) continue;
+                ref->disassemble(line, p.base + 2 * w);
+                std::printf("    $%06X  %s\n", p.base + 2 * w, line);
+            }
         }
         if (!ok && bisect) {
             // Smallest single-slice target that still diverges: the JIT

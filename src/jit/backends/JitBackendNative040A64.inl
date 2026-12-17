@@ -10,38 +10,47 @@
 // logical address once that address has been entered kHot times (or
 // POM68K_JIT_HOT): the register instructions (MOVEQ, MOVE/MOVEA between
 // registers, the ALU, ADDQ/SUBQ, the immediate forms on Dn, EXT, SWAP, CLR,
-// NEG, NOT, EXG, Scc, LEA, the bit instructions on Dn, NOP), the data
-// operands at (An), (An)+, -(An), (d16,An), abs.W and abs.L (MOVE to and
-// from a register, TST, CMP, CMPA, CMPI, BTST, ADD/SUB/AND/OR, and the
-// read-modify-write ADD/SUB/AND/OR/EOR and CLR), and Bcc, which goes on when
-// not taken. It ends at the first other instruction, at BRA or DBcc, or at a
-// branch back to its own start, which makes it a loop run again in place.
+// NEG, NOT, EXG, Scc, LEA in every mode, the bit instructions on Dn, NOP),
+// the data operands at (An), (An)+, -(An), (d16,An), (d8,An,Xn) in the
+// brief format, abs.W and abs.L (MOVE to and from a register and between
+// two of them, MOVEM, TST, CMP, CMPA, CMPI, BTST, ADD/SUB/AND/OR, and the
+// read-modify-write ADD/SUB/AND/OR/EOR and CLR), Bcc, which goes on when
+// not taken, and BSR and RTS, which end it. It ends at the first other
+// instruction, at BRA or DBcc, or at a branch back to its own start, which
+// makes it a loop run again in place.
 // Each instruction keeps the boundary contract direct040 gives it
 // (jit::CpuSeam § Stage S4a): its registers and flags, its fetches through
 // the core's window (an instruction-ATC counter step per word when the
 // window's translation is an ATC hit, 4 cycles per word on a narrow port,
-// the IPL sampled), its data accesses through CpuSeam::pomDirectProbe()
-// (called out of line: on a hit, what read()/write() do before their bus
-// cycles and the write guard's note; on a refusal the run returns before
-// the instruction, which direct040 or Moira then runs), then its cycles
-// through pomDirectCharge()'s arithmetic — so the clock,
-// budget.accumulated and budget.stalled move as Moira's syncCyclePenalty()
-// moves them, and the wrapper's deadline handler runs exactly where it runs
-// under direct040.
-//
+// the IPL sampled), its data accesses as pomDirectProbe() accepts them
+// (through the run's data TLB inline, else the probe out of line, which
+// fills the TLB; a refusal returns before the instruction, which direct040
+// or Moira then runs; so does a store into the run's own words), each data
+// cycle's step of the data ATC counter, then its cycles through
+// pomDirectCharge()'s arithmetic — so the clock, budget.accumulated and
+// budget.stalled move as Moira's syncCyclePenalty() moves them, and the
+// wrapper's deadline handler runs exactly where it runs under direct040.
+// Every refusal is decided before the instruction's first effect (an
+// instruction with two accesses proves both, then makes their data cycles).
+
 // What a run may assume, and where each assumption is checked:
 //   * the instruction words: the run is compiled from a snapshot of every
 //     word it decodes or prefetches (its opcode and extension words, and
 //     the two words after it), and is entered only while the window covers
 //     all of them, they are byte for byte the snapshot, and the prefetch
-//     queue holds the first two (tryRun). A store that lands on them ends
-//     the run after its instruction; a store elsewhere cannot change them.
+//     queue holds the first two (tryRun). A store that would land on them
+//     is refused; a store elsewhere cannot change them.
 //   * the window (host, base, limit, epoch, supervisor bit, ATC, port
 //     width) and the CPU flags: only a device changes them, and a device
 //     runs only from the deadline handler (a data access the probe accepts
 //     is plain memory), after which the run returns.
 //   * the batched charge (CpuSeam::pomBatchDeadline set) and no trace (T0,
 //     T1 clear): checked at entry.
+//   * the data TLB's key (CpuSeam::pomNativeDataKey(): the data
+//     translation epoch, the supervisor bit, the map generation, the dtlb
+//     flush epoch, the probe's preconditions): synchronised at entry; only
+//     an instruction a run does not compile, or a device from the deadline
+//     handler, moves it (a store to a page table changes no ATC entry).
 //   * the instruction cache latch, which Moira's fetchFirstAt() flushes on
 //     a taken branch: on a 68040 nothing ever sets it (readInstr() tracks
 //     fetches below the 68040 only, MoiraDataflow_cpp.h), so it is
@@ -57,6 +66,39 @@
 #if POM68K_NATIVE040
 
 using a64::Asm;
+
+// The instructions a run compiles, and the branches that end or loop it
+constexpr bool nativeCompilable(Op o) {
+    switch (o) {
+        case Op::Moveq: case Op::MoveDD: case Op::MoveaR: case Op::AddqD: case Op::SubqD:
+        case Op::AddqA: case Op::SubqA: case Op::TstD: case Op::AddR: case Op::SubR:
+        case Op::CmpR: case Op::AndR: case Op::OrR: case Op::EorR: case Op::AddaR:
+        case Op::SubaR: case Op::CmpaR: case Op::ExtW: case Op::ExtL: case Op::SwapD:
+        case Op::ClrD: case Op::NegD: case Op::NotD: case Op::ExgDD: case Op::ExgAA:
+        case Op::ExgDA: case Op::LeaAi: case Op::LeaDi: case Op::Nop: case Op::ImmD:
+        case Op::SccD: case Op::BitImD: case Op::BitDD: case Op::MoveImm: case Op::LeaG: case Op::MoveSrD:
+        // a data operand at (An), (An)+, -(An), (d16,An), abs.W, abs.L
+        case Op::LdMove: case Op::LdMovea: case Op::LdTst: case Op::LdCmp: case Op::LdAdd:
+        case Op::LdSub: case Op::LdAnd: case Op::LdOr: case Op::CmpaM: case Op::StMove:
+        case Op::Rmw: case Op::ClrM: case Op::BtstImM: case Op::BtstDnM: case Op::CmpiM:
+        case Op::MoveMM: case Op::MovemLoad: case Op::MovemStore:
+            return true;
+        default:
+            return false;
+    }
+}
+constexpr bool nativeTerminator(Op o) { return o == Op::BccB || o == Op::BccW || o == Op::Dbcc; }
+// BSR and RTS end a run (they never start one: a run is two items at least)
+constexpr bool nativeCall(Op o) { return o == Op::BsrB || o == Op::BsrW || o == Op::Rts; }
+constexpr size_t kNativeOps = size_t(Op::MoveImm) + 1;
+constexpr std::array<bool, kNativeOps> nativeStartableTable() {
+    std::array<bool, kNativeOps> t{};
+    for (size_t i = 0; i < kNativeOps; i++) t[i] = nativeCompilable(Op(i)) || nativeTerminator(Op(i));
+    return t;
+}
+
+constexpr std::array<bool, kNativeOps> kNativeStartable = nativeStartableTable();
+
 
 class Native040Backend final : public Direct040Backend {
 public:
@@ -81,13 +123,15 @@ public:
 private:
     static constexpr int kMaxInstrs = 32;
     static constexpr int kMaxWords = 128;
-    static constexpr int kSlots = 8192;
+    static constexpr int kSlots = 32768;
     static constexpr uint16_t kHot = 16;
     static constexpr size_t kMinItems = 2;
     // Development counters (an A/B switch, off: no cost)
     static constexpr bool kStats = false;
     static inline uint64_t opsLeft_[80] = {};
-    struct Stats { uint64_t looked = 0, entered = 0, zero = 0, instrs = 0, compiled = 0, refused = 0, invalid = 0, notEnterable = 0; };
+    static inline uint64_t opsZero_[80] = {};
+    static inline std::unordered_map<uint32_t, uint64_t> zeroPc_;
+    struct Stats { uint64_t looked = 0, entered = 0, zero = 0, instrs = 0, compiled = 0, refused = 0, invalid = 0, notEnterable = 0, evicted = 0, drops = 0, bytes = 0; };
     Stats st_;
 public:
     ~Native040Backend() override {
@@ -96,33 +140,93 @@ public:
                 (unsigned long long)st_.looked, (unsigned long long)st_.entered, (unsigned long long)st_.zero,
                 (unsigned long long)st_.instrs, (unsigned long long)st_.compiled, (unsigned long long)st_.refused,
                 (unsigned long long)st_.invalid, (unsigned long long)st_.notEnterable);
+        if (kStats && st_.looked) std::fprintf(stderr, "[native040] evicted %llu drops %llu bytes %llu\n", (unsigned long long)st_.evicted, (unsigned long long)st_.drops, (unsigned long long)st_.bytes);
+        if (kStats && st_.looked) for (int i = 0; i < 80; i++) if (opsZero_[i]) std::fprintf(stderr, "zero op %d %llu\n", i, (unsigned long long)opsZero_[i]);
+        if (kStats && st_.looked) for (auto& [pc, n] : zeroPc_) if (n > 100000) std::fprintf(stderr, "zero pc %08x %llu\n", pc, (unsigned long long)n);
         if (kStats && st_.looked) for (int i = 0; i < 80; i++) if (opsLeft_[i]) std::fprintf(stderr, "left op %d %llu\n", i, (unsigned long long)opsLeft_[i]);
     }
 private:
-    static constexpr size_t kCodeBytes = 16u << 20;
+    static constexpr size_t kCodeBytes = 32u << 20;
 
-    // The hot index (8 bytes a slot, looked up at every step) apart from
-    // the cold data (the snapshot) of the same slot
-    struct Slot {
-        uint32_t pc0 = 1;            // odd: empty
-        uint16_t heat = 0;
-        bool refused = false;        // nothing worth a run starts here
-        int (*code)(CpuSeam*) = nullptr;
-    };
+    // A compiled run (or a refusal) of one logical address: kept for the
+    // life of the code buffer, so that a run the hot index evicts is found
+    // again without compiling it again
     struct Snap {
         uint16_t words = 0;          // snapshot length
         uint8_t bytes[2 * kMaxWords];
     };
+    struct RunRec {
+        int (*code)(CpuSeam*) = nullptr;
+        bool refused = false;        // nothing worth a run starts here
+        Snap snap;
+    };
+    // The hot index, looked up at every step: direct-mapped, backed by runs_
+    struct Slot {
+        uint32_t pc0 = 1;            // odd: empty
+        uint16_t heat = 0;
+        RunRec* rec = nullptr;
+    };
     std::vector<Slot> slots_ = std::vector<Slot>(kSlots);
-    std::vector<Snap> snaps_ = std::vector<Snap>(kSlots);
+    std::unordered_map<uint32_t, std::unique_ptr<RunRec>> runs_;
     CodeBuffer buf_;
     bool bufReady_ = false;
     bool layoutOk_ = false;
     bool layoutTried_ = false;
     CpuSeam::PomNativeLayout L_{};
 
+    // The data TLB the runs read inline: per direction, 64 logical 4 KB
+    // pages whose accesses pomDirectProbe() accepts and whose host bytes
+    // are contiguous (the board's dataSpan() covers the page), each with the
+    // data ATC counter's step of an access (1 with the MMU on) and the host
+    // address of the page's byte 0 minus its logical address. Filled by the
+    // out-of-line probes after a hit; valid while the key it was filled
+    // under holds (tlbSync(), at every entry). A write entry is filled only
+    // for a page with no translated code in it (CodeGuard): a page that
+    // gains some flushes the dtlb epoch, so the inline store owes no note.
+    struct TlbEntry { uint32_t page = ~0u; uint32_t step = 0; uintptr_t delta = 0; };
+    static constexpr unsigned kTlb = 64;
+    struct Tlb { TlbEntry r[kTlb]; TlbEntry w[kTlb]; };
+    static_assert(sizeof(TlbEntry) == 16 && offsetof(Tlb, w) == 16 * kTlb, "the emitted TLB lookup's layout");
+    Tlb tlb_;
+    CpuSeam::PomNativeDataKey tlbKey_{};
+
+    POM_DIRECT_INLINE void tlbSync(const CpuSeam& cpu) {
+        const CpuSeam::PomNativeDataKey k = cpu.pomNativeDataKey();
+        if (k == tlbKey_) [[likely]] return;
+        tlbReset(k);
+    }
+    void tlbReset(const CpuSeam::PomNativeDataKey& k) {
+        tlbKey_ = k;
+        tlb_ = Tlb{};
+    }
+    // After a probe that accepted [ea, ea + size) at host p (physical phys)
+    void tlbFill(CpuSeam& cpu, uint32_t ea, bool write, const uint8_t* p, uint32_t phys) {
+        tlbSync(cpu);
+        if (!tlbKey_.open) return;
+        const uint32_t lo = phys & ~0xFFFu;
+        uint32_t len = 0;
+        uint8_t* q = cpu.pomDataSpanFn ? cpu.pomDataSpanFn(cpu.pomDataSpanSelf, lo, len, write) : nullptr;
+        if (!q || len < 4096 || q + (phys - lo) != p) return;
+        if (write) {
+            if (const CodeGuard* g = cpu.pomGuard; g && g->pageMap) {
+                const uint32_t first = lo >> CodeGuard::kShift, count = 4096u >> CodeGuard::kShift;
+                for (uint32_t i = first; i < first + count && i < g->pages; i++)
+                    if (g->pageMap[i]) return;
+            }
+        }
+        const uint32_t page = ea >> 12;
+        TlbEntry& e = (write ? tlb_.w : tlb_.r)[page & (kTlb - 1)];
+        e.page = page;
+        e.step = tlbKey_.mmu ? 1u : 0u;
+        e.delta = reinterpret_cast<uintptr_t>(q) - (uintptr_t(page) << 12);
+    }
+    static Native040Backend* self(CpuSeam* c) {
+        return static_cast<Native040Backend*>(static_cast<Backend*>(c->pomDirectBackend));
+    }
+
     void dropAll() {
-        for (Slot& s : slots_) { s.pc0 = 1; s.heat = 0; s.refused = false; s.code = nullptr; }
+        for (Slot& s : slots_) s = Slot{};
+        runs_.clear();
         if (bufReady_) buf_.reset();
     }
 
@@ -130,16 +234,29 @@ private:
     // conditions hold, else direct040's step.
     // A run starts only on an instruction it compiles: the others (a
     // memory operand, most of all) go straight to direct040's handler.
+    // One call goes on from step to step while the engine's loop would
+    // (Engine::runDirectWindow: the clock below the slice's end, the CPU
+    // flags idle), so that the steps between two runs cost no return to it;
+    // it returns what it retired at the first instruction neither a run nor
+    // direct040 takes (the engine's execute()), or at the loop's own exit.
+    // (The engine's opcode histogram, a diagnostic, sees the first step of
+    // each call, as it already saw a run as one step.)
     static int nativeStep(CpuSeam& cpu) {
-        const DirectInstr& d = decoded_[cpu.getIRD()];
-        if (startable(d.op)) {
-            auto* self = static_cast<Native040Backend*>(static_cast<Backend*>(cpu.pomDirectBackend));
-            if (const int k = self->tryRun(cpu)) return k;
+        int done = 0;
+        auto* self = static_cast<Native040Backend*>(static_cast<Backend*>(cpu.pomDirectBackend));
+        for (;;) {
+            const DirectInstr& d = decoded_[cpu.getIRD()];
+            int k = 0;
+            if (kNativeStartable[size_t(d.op)]) k = self->tryRun(cpu);
+            if (!k) {
+                if constexpr (kStats) opsLeft_[size_t(d.op)]++;
+                if (!d.run(cpu, d)) return done;
+                k = 1;
+            }
+            done += k;
+            if (cpu.getClock() >= cpu.pomDirectTarget || !cpu.pomJitIdle()) return done;
         }
-        if constexpr (kStats) opsLeft_[size_t(d.op)]++;
-        return d.run(cpu, d) ? 1 : 0;
     }
-    static bool startable(Op o) { return compilable(o) || terminator(o); }
 
     int tryRun(CpuSeam& cpu) {
         const moira::Registers& r = cpu.pomReg();
@@ -148,23 +265,35 @@ private:
         if constexpr (kStats) st_.looked++;
         Slot& s = slots_[(pc0 >> 1) & (kSlots - 1)];
         if (s.pc0 != pc0) {
-            s.pc0 = pc0; s.heat = 1; s.refused = false; s.code = nullptr;
-            return 0;
+            if constexpr (kStats) st_.evicted++;
+            auto it = runs_.find(pc0);
+            s.pc0 = pc0; s.heat = 1; s.rec = it == runs_.end() ? nullptr : it->second.get();
+            if (!s.rec || !s.rec->code) return 0;
         }
-        if (!s.code) {
-            if (s.refused || ++s.heat < (cpu.pomDirectHot > 0 ? cpu.pomDirectHot : kHot)) return 0;
-            if (!compileRun(cpu, s, snaps_[(pc0 >> 1) & (kSlots - 1)])) { s.refused = true; if constexpr (kStats) st_.refused++; return 0; }
+        RunRec* rec = s.rec;
+        if (!rec || !rec->code) {
+            if ((rec && rec->refused) || ++s.heat < (cpu.pomDirectHot > 0 ? cpu.pomDirectHot : kHot)) return 0;
+            if (!rec) {
+                auto& slot = runs_[pc0];
+                if (!slot) slot = std::make_unique<RunRec>();
+                rec = s.rec = slot.get();
+            }
+            if (!compileRun(cpu, pc0, *rec)) {
+                if (!s.rec) return 0;   // the buffer was dropped
+                rec->refused = true; if constexpr (kStats) st_.refused++; return 0;
+            }
             if constexpr (kStats) st_.compiled++;
         }
-        const Snap& sn = snaps_[(pc0 >> 1) & (kSlots - 1)];
+        const Snap& sn = rec->snap;
+        tlbSync(cpu);
         if (!enterable(cpu, pc0, sn)) {
-            // The words changed under the run: compile again once hot
-            if (!sameWords(cpu, pc0, sn)) { s.code = nullptr; s.heat = 0; if constexpr (kStats) st_.invalid++; }
+    // The words changed under the run: compile again once hot
+            if (!sameWords(cpu, pc0, sn)) { rec->code = nullptr; s.heat = 0; if constexpr (kStats) st_.invalid++; }
             if constexpr (kStats) st_.notEnterable++;
             return 0;
         }
-        const int k = s.code(&cpu);
-        if constexpr (kStats) { st_.entered++; st_.instrs += unsigned(k); if (!k) st_.zero++; }
+        const int k = rec->code(&cpu);
+        if constexpr (kStats) { st_.entered++; st_.instrs += unsigned(k); if (!k) { st_.zero++; opsZero_[size_t(decoded_[cpu.getIRD()].op)]++; zeroPc_[pc0]++; } }
         return k;
     }
 
@@ -197,6 +326,7 @@ private:
         uint16_t ird = 0, irc = 0; // when !runtime
         bool runtime = false;      // words read from the window at `target`
         uint32_t target = 0;
+        bool dynamic = false;      // the target at [sp, #kTarget] (RTS), words read from the window
         uint32_t pc0Done = 0;      // the instruction just completed
         int prevIdx = -1;          // its predecessor (for the deadline handler), -1: memory
         unsigned f = 0;            // its fetches (its narrow-port penalty)
@@ -207,65 +337,39 @@ private:
     enum class StubKind : uint8_t { Exit, Due, Slow, Refuse0 };
     struct Stub { int label; StubKind kind; Post post; int cont = -1, exitL = -1, dueL = -1; };
 
-    static bool compilable(Op o) {
-        switch (o) {
-            case Op::Moveq: case Op::MoveDD: case Op::MoveaR: case Op::AddqD: case Op::SubqD:
-            case Op::AddqA: case Op::SubqA: case Op::TstD: case Op::AddR: case Op::SubR:
-            case Op::CmpR: case Op::AndR: case Op::OrR: case Op::EorR: case Op::AddaR:
-            case Op::SubaR: case Op::CmpaR: case Op::ExtW: case Op::ExtL: case Op::SwapD:
-            case Op::ClrD: case Op::NegD: case Op::NotD: case Op::ExgDD: case Op::ExgAA:
-            case Op::ExgDA: case Op::LeaAi: case Op::LeaDi: case Op::Nop: case Op::ImmD:
-            case Op::SccD: case Op::BitImD: case Op::BitDD: case Op::MoveImm:
-            // a data operand at (An), (An)+, -(An), (d16,An), abs.W, abs.L
-            case Op::LdMove: case Op::LdMovea: case Op::LdTst: case Op::LdCmp: case Op::LdAdd:
-            case Op::LdSub: case Op::LdAnd: case Op::LdOr: case Op::CmpaM: case Op::StMove:
-            case Op::Rmw: case Op::ClrM: case Op::BtstImM: case Op::BtstDnM: case Op::CmpiM:
-                return true;
-            default:
-                return false;
-        }
-    }
-    static bool terminator(Op o) { return o == Op::BccB || o == Op::BccW || o == Op::Dbcc; }
+    static bool compilable(Op o) { return nativeCompilable(o); }
+    static bool terminator(Op o) { return nativeTerminator(o); }
+    static bool callOp(Op o) { return nativeCall(o); }
     static bool memoryOp(Op o) {
         switch (o) {
             case Op::LdMove: case Op::LdMovea: case Op::LdTst: case Op::LdCmp: case Op::LdAdd:
             case Op::LdSub: case Op::LdAnd: case Op::LdOr: case Op::CmpaM: case Op::StMove:
             case Op::Rmw: case Op::ClrM: case Op::BtstImM: case Op::BtstDnM: case Op::CmpiM:
+            case Op::MoveMM: case Op::MovemLoad: case Op::MovemStore:
                 return true;
             default:
                 return false;
         }
     }
+    // The frame's scratch slot (sp + kScratch)
+    static constexpr uint32_t kScratch = 96;
+    static constexpr uint32_t kTarget = 104;   // RTS: its return address
     // The modes a run addresses itself; indexed and PC-relative stay with direct040
-    static bool nativeMode(uint8_t m) { return m == 2 || m == 3 || m == 4 || m == 5 || m == 7 || m == 8; }
+    static bool nativeMode(uint8_t m) { return m == 2 || m == 3 || m == 4 || m == 5 || m == 6 || m == 7 || m == 8; }
 
-    // The probe of a native access, out of line: pomDirectProbe(), and on a
-    // hit what read()/write() do before their bus cycles (the function
-    // code, the data ATC's counter step) and, for a store, the write guard
-    // the board's write16 notes. Null: nothing changed, the instruction is
-    // direct040's (or Moira's).
-    static uint8_t* loadProbe(CpuSeam* c, uint32_t ea, uint32_t size) {
-        uint8_t* p = c->pomDirectProbe(ea, size, false);
-        if (p) c->pomDirectDataCycle();
-        return p;
-    }
-    // ADD/SUB/AND/OR/EOR Dx,<mem>: its read and its write; CLR <mem>: its write
-    static uint8_t* rmwProbe(CpuSeam* c, uint32_t ea, uint32_t size) {
+    // The probe of a span (MOVE <mem>,<mem>'s each side, MOVEM's whole
+    // list): `flags` >> 8 data cycles, bit 0 a write (the guard noted per
+    // word: a note for a store then refused asks the guard about a store
+    // direct040 or Moira makes next, and under native040 no block is cached)
+    static uint8_t* spanProbe(CpuSeam* c, uint32_t ea, uint32_t span, uint32_t flags) {
+        const bool write = flags & 1;
         uint32_t phys;
-        uint8_t* p = c->pomDirectProbe(ea, size, true, phys);
+        uint8_t* p = c->pomDirectProbe(ea, span, write, phys);
         if (p) {
-            c->pomDirectDataCycle();
-            c->pomDirectDataCycle();
-            for (uint32_t o = 0; o < size; o += 2) c->pomDirectNote(phys + o, size == 1 ? 1 : 2);
-        }
-        return p;
-    }
-    static uint8_t* storeProbe(CpuSeam* c, uint32_t ea, uint32_t size) {
-        uint32_t phys;
-        uint8_t* p = c->pomDirectProbe(ea, size, true, phys);
-        if (p) {
-            c->pomDirectDataCycle();
-            for (uint32_t o = 0; o < size; o += 2) c->pomDirectNote(phys + o, size == 1 ? 1 : 2);
+            for (uint32_t i = 0; i < (flags >> 8); i++) c->pomDirectDataCycle();
+            if (write)
+                for (uint32_t o = 0; o < span; o += 2) c->pomDirectNote(phys + o, span == 1 ? 1 : 2);
+            self(c)->tlbFill(*c, ea, write, p, phys);
         }
         return p;
     }
@@ -286,9 +390,32 @@ private:
     // What the emitter reads of a run: its address and its words
     struct Run { uint32_t pc0; uint16_t words; const uint8_t* bytes; };
 
-    bool compileRun(CpuSeam& cpu, Slot& slot, Snap& sn) {
+    // An indexed operand in the 68020's full format stays with direct040
+    // (and Moira), and so does a MOVE whose destination is indexed by the
+    // register its source's (An)+ or -(An) moves (direct040's own refusals)
+    static bool extOk(CpuSeam& cpu, uint32_t pc, const DirectInstr& d) {
+        auto ext = [&](unsigned k) { return cpu.pomDirectPeek(pc + 2 + 2 * k); };
+        auto brief = [&](uint8_t mode, unsigned k) { return (mode != 6 && mode != 10) || !(ext(k) & 0x100); };
+        if (d.op == Op::LeaG) return brief(d.mode, 0);
+        if (!memoryOp(d.op)) return true;
+        const unsigned k = immWords(d);
+        if (!brief(d.mode, k)) return false;
+        if (d.op == Op::MoveMM) {
+            const unsigned dk = unsigned(eaExt(d.mode));
+            if (!brief(d.dm, dk)) return false;
+            if ((d.mode == 3 || d.mode == 4) && d.dm == 6 && (ext(dk) >> 12) == 8u + d.an) return false;
+        }
+        return true;
+    }
+    static uint32_t callTarget(CpuSeam& cpu, uint32_t pc, Op o, uint16_t op) {
+        if (o == Op::BsrB) return pc + 2 + uint32_t(int32_t(int8_t(op & 0xFF)));
+        if (o == Op::BsrW) return pc + 2 + uint32_t(int32_t(int16_t(cpu.pomDirectPeek(pc + 2))));
+        return 0;
+    }
+
+    bool compileRun(CpuSeam& cpu, uint32_t pc0, RunRec& rec) {
         if (!prepare(cpu)) return false;
-        const uint32_t pc0 = slot.pc0;
+        Snap& sn = rec.snap;
         // Decode from the window, as far as the run goes
         std::vector<Item> items;
         uint32_t pc = pc0;
@@ -298,18 +425,22 @@ private:
             if (!cpu.pomDirectCoversSpan(pc, 1)) break;
             const uint16_t op = cpu.pomDirectPeek(pc);
             DirectInstr d = decode(op);
-            if (!compilable(d.op) && !terminator(d.op)) break;
+            if (!compilable(d.op) && !terminator(d.op) && !(callOp(d.op) && i > 0)) break;
             if (!cpu.pomDirectCoversSpan(pc, d.words + 2u)) break;   // its words and the two after
             if ((pc + 2u * d.words + 4 - pc0) / 2 > kMaxWords) break;
-            if (d.op == Op::MoveSrD) break;
             if (memoryOp(d.op) && !nativeMode(d.mode)) break;
+            if (d.op == Op::MoveMM && !nativeMode(d.dm)) break;
+            if (!extOk(cpu, pc, d)) break;
+            if ((d.op == Op::BsrB || d.op == Op::BsrW) && (callTarget(cpu, pc, d.op, op) & 1)) break;
             Item it;
             it.d = d; it.op = op; it.pc0 = pc; it.next = pc + 2u * d.words;
             it.fetches = d.words; cum += d.words; it.cumF = cum;
             it.firstExt = (pc + 2 - pc0) / 2;
-            it.fclData = (d.op == Op::StMove && d.mode == 4) || d.op == Op::Rmw || d.op == Op::ClrM;
+            it.fclData = (d.op == Op::StMove && d.mode == 4) || d.op == Op::Rmw || d.op == Op::ClrM ||
+                         (d.op == Op::MoveMM && d.dm == 4);
             items.push_back(it);
             pc = it.next;
+            if (callOp(d.op)) break;
             if (terminator(d.op)) {
                 // A branch back to the run's start is its loop; past a Bcc
                 // not taken the run goes on; nothing follows BRA or DBcc
@@ -328,17 +459,24 @@ private:
         Asm a;
         if (!emit(a, Run{pc0, sn.words, sn.bytes}, items, loop)) return false;
         if (!a.finish()) return false;
-        if (buf_.used() + a.byteSize() + 64 > buf_.capacity()) { dropAll(); return false; }
+        if (buf_.used() + a.byteSize() + 64 > buf_.capacity()) { if constexpr (kStats) st_.drops++; dropAll(); return false; }
         if (!buf_.makeWritable()) return false;
         uint8_t* at = buf_.alloc(a.byteSize(), 16);
         if (!at) { buf_.makeExecutable(); return false; }
         std::memcpy(at, a.bytes(), a.byteSize());
+        if constexpr (kStats) st_.bytes += a.byteSize();
         if (!buf_.makeExecutable()) return false;
-        slot.code = reinterpret_cast<int (*)(CpuSeam*)>(at);
+        rec.code = reinterpret_cast<int (*)(CpuSeam*)>(at);
         return true;
     }
 
     static uint16_t word(const Run& s, unsigned i) { return uint16_t(s.bytes[2 * i] << 8 | s.bytes[2 * i + 1]); }
+    // The cycles pomDirectEnd() charges (MOVEM: 4 more per register)
+    static unsigned cyclesOf(const Run& s, const Item& it) {
+        if (it.d.op == Op::MovemLoad || it.d.op == Op::MovemStore)
+            return it.d.cycles + 4u * unsigned(std::popcount(word(s, it.firstExt)));
+        return it.d.cycles;
+    }
 
     static uint32_t branchTarget(CpuSeam& cpu, const Item& it) {
         if (it.d.op == Op::BccB) return it.pc0 + 2 + uint32_t(int32_t(int8_t(it.op & 0xFF)));
@@ -530,6 +668,23 @@ private:
                 return true;
             case Op::Nop:
                 return true;
+            case Op::MoveSrD: {
+                // getSR(): T1 T0 (clear in a run) S M, the IPL mask, then the CCR
+                auto orBit = [&](uint32_t off, unsigned sh) {
+                    ldrHot(a, L_, 10, off, 1);
+                    if (sh) a.lslW(10, 10, sh);
+                    a.orrW(9, 9, 10);
+                };
+                ldrHot(a, L_, 9, L_.srC, 1);
+                orBit(L_.srV, 1); orBit(L_.srZ, 2); orBit(L_.srN, 3); orBit(L_.srX, 4);
+                orBit(L_.srIpl, 8); orBit(L_.srM, 12); orBit(L_.srS, 13);
+                writeD(a, d.ry, 2, 9);
+                return true;
+            }
+            case Op::LeaG:
+                formEa(a, s, d.mode, d.an, it.firstExt, 4, 11);
+                stA(a, 11, d.rx);
+                return true;
             case Op::ImmD: {
                 uint32_t imm = word(s, it.firstExt);
                 if (sz == 4) imm = imm << 16 | word(s, it.firstExt + 1);
@@ -590,17 +745,36 @@ private:
     // side effect. (An)+ and -(An) move the register after the probe.
     // Its extension words start after the immediate's (BTST #n, CMPI).
     void eaInto(Asm& a, const Run& s, const Item& it, uint32_t step) const {
-        const DirectInstr& d = it.d;
-        const unsigned e = it.firstExt + immWords(d);
-        switch (d.mode) {
-            case 2: case 3: ldA(a, 1, d.an); break;
-            case 4: ldA(a, 1, d.an); a.subImmW(1, 1, step); break;
-            case 5: ldA(a, 1, d.an); a.movW(9, uint32_t(int32_t(int16_t(word(s, e))))); a.addW(1, 1, 9); break;
-            case 7: a.movW(1, uint32_t(int32_t(int16_t(word(s, e))))); break;
-            default: a.movW(1, uint32_t(word(s, e)) << 16 | word(s, e + 1)); break;
+        formEa(a, s, it.d.mode, it.d.an, it.firstExt + immWords(it.d), step, 1);
+    }
+    // computeEA<C68020> of ea code `mode` (register `an`, extension words
+    // from word e of the run) into w`rd`; the PC-relative base is the
+    // extension word's address. Indexed: the brief format (compileRun
+    // proved it), base + d8 + Xn.size << scale. Temporaries w9, w10.
+    void formEa(Asm& a, const Run& s, uint8_t mode, uint8_t an, unsigned e, uint32_t step, unsigned rd) const {
+        const uint32_t extAt = s.pc0 + 2u * e;
+        switch (mode) {
+            case 2: case 3: ldA(a, rd, an); break;
+            case 4: ldA(a, rd, an); a.subImmW(rd, rd, step); break;
+            case 5: ldA(a, rd, an); a.movW(9, uint32_t(int32_t(int16_t(word(s, e))))); a.addW(rd, rd, 9); break;
+            case 7: a.movW(rd, uint32_t(int32_t(int16_t(word(s, e))))); break;
+            case 8: a.movW(rd, uint32_t(word(s, e)) << 16 | word(s, e + 1)); break;
+            case 9: a.movW(rd, extAt + uint32_t(int32_t(int16_t(word(s, e))))); break;
+            default: {   // 6, 10
+                const uint16_t ext = word(s, e);
+                ldR(a, 9, ext >> 12);
+                if (!(ext & 0x800)) a.sxtH(9, 9);
+                if (const unsigned sc = (ext >> 9) & 3) a.lslW(9, 9, sc);
+                const uint32_t d8 = uint32_t(int32_t(int8_t(ext & 0xFF)));
+                if (mode == 6) { ldA(a, 10, an); a.addW(9, 9, 10); a.movW(10, d8); }
+                else a.movW(10, extAt + d8);
+                a.addW(rd, 9, 10);
+                break;
+            }
         }
     }
     static unsigned immWords(const DirectInstr& d) {
+        if (d.op == Op::MovemLoad || d.op == Op::MovemStore) return 1u;   // the register mask
         return d.op == Op::BtstImM ? 1u : d.op == Op::CmpiM ? (d.size == 4 ? 2u : 1u) : 0u;
     }
     void stepAn(Asm& a, const DirectInstr& d, uint32_t step) const {
@@ -609,31 +783,195 @@ private:
         if (d.mode == 3) a.addImmW(10, 10, step); else a.subImmW(10, 10, step);
         stA(a, 10, d.an);
     }
+    // The probe of [w1, w1 + span), x0 its host byte, else to refuseL with
+    // nothing changed. The TLB, inline: an even address (above a byte),
+    // inside its 4 KB page, on an entry of its page; its effects are the
+    // probe's: the data ATC counter's step per data cycle (`cycles` of
+    // them), the function code being the exit's. Else the out-of-line
+    // probe `helper` (x0 the CpuSeam, w1 the address, w2 the span, w3
+    // `cycles` << 8 | write), which has the same effects and fills the TLB.
+    // Clobbers x0-x17 (the call), keeps w1 on the inline path only.
+    void probeInto(Asm& a, unsigned span, bool write, unsigned cycles, uint64_t helper, int refuseL) const {
+        const int miss = a.label(), hit = a.label();
+        if (span > 1) {
+            a.ubfxW(3, 1, 0, 1); a.cbnzW(3, miss);
+            a.ubfxW(3, 1, 0, 12); a.cmpImmW(3, 4096u - span); a.bCond(Asm::HI, miss);
+        }
+        a.ldrLiteralX(4, reinterpret_cast<uint64_t>(write ? &tlb_.w[0] : &tlb_.r[0]));
+        a.ubfxW(3, 1, 12, 6); a.lslW(3, 3, 4); a.addX(4, 4, 3);
+        a.ldrW(5, 4, 0); a.lsrW(6, 1, 12); a.cmpW(5, 6); a.bCond(Asm::NE, miss);
+        a.ldrX(5, 4, 8); a.addXuxtw(0, 5, 1);
+        if (cycles) {
+            a.ldrW(6, 4, 4);
+            if (cycles > 1) { a.movW(8, cycles); a.mulW(6, 6, 8); }
+            ldrFar(a, 7, L_.dcounter, 1);
+            a.addW(7, 7, 6);
+            a.movW(8, 3); a.andW(7, 7, 8);
+            strFar(a, 7, L_.dcounter, 1);
+        }
+        a.b(hit);
+        a.bind(miss);
+        a.movRegX(0, 19);
+        a.movW(2, span);
+        a.movW(3, cycles << 8 | (write ? 1u : 0u));
+        a.ldrLiteralX(9, helper);
+        a.blr(9);
+        a.cbzX(0, refuseL);
+        a.bind(hit);
+    }
+    // `n` data cycles' steps of the data ATC counter (pomDirectDataCycle()),
+    // the MMU's state being the TLB key's (synchronised at entry). Keeps x0-x2.
+    void dataCycles(Asm& a, unsigned n) const {
+        a.ldrLiteralX(4, reinterpret_cast<uint64_t>(&tlbKey_.mmu));
+        a.ldrB(6, 4, 0);
+        if (n > 1) { a.movW(8, n); a.mulW(6, 6, 8); }
+        ldrFar(a, 7, L_.dcounter, 1);
+        a.addW(7, 7, 6);
+        a.movW(8, 3); a.andW(7, 7, 8);
+        strFar(a, 7, L_.dcounter, 1);
+    }
+    // A byte-swapped load of `size` bytes at [xn + off] into wt (w10 scratch for a store)
+    static void loadBE(Asm& a, unsigned wt, unsigned xn, uint32_t off, int size) {
+        if (size == 4) { a.ldrW(wt, xn, off); a.rev32W(wt, wt); }
+        else if (size == 2) { a.ldrH(wt, xn, off); a.rev16W(wt, wt); }
+        else a.ldrB(wt, xn, off);
+    }
+    static void storeBE(Asm& a, unsigned wv, unsigned xn, uint32_t off, int size) {
+        if (size == 4) { a.rev32W(10, wv); a.strW(10, xn, off); }
+        else if (size == 2) { a.rev16W(10, wv); a.strH(10, xn, off); }
+        else a.strB(wv, xn, off);
+    }
+    // A store of [x0, x0 + span) into the run's own words goes to `to`
+    // (the refusal: direct040 makes the store and the fetches after it):
+    // x0 + span - 1 - x27 < 2 * words + span - 1
+    static void smcCheck(Asm& a, const Run& s, unsigned span, int to) {
+        a.addImmX(10, 0, span - 1);
+        a.subX(10, 10, 27);
+        a.movW(11, 2u * s.words + span - 1);
+        a.cmpX(10, 11);
+        a.bCond(Asm::CC, to);
+    }
+
+    // MOVE <mem>,<mem> (runMoveMM's Plain path): both accesses proved
+    // before any change, the source's host byte kept in the frame's
+    // scratch slot across the destination's probe; then the source's An,
+    // the read, the destination as execMove2..5, 7, 8 write it after a
+    // memory source.
+    bool moveMMBody(Asm& a, const Run& s, const Item& it, int refuseL) const {
+        const DirectInstr& d = it.d;
+        const int sz = d.size;
+        const uint32_t sstep = (d.an == 7 && sz == 1) ? 2u : uint32_t(sz);
+        const uint32_t dstep = (d.dr == 7 && sz == 1) ? 2u : uint32_t(sz);
+        // Both probes without their data cycle, which come once both are
+        // proved: a destination refused after the source's step would
+        // leave the counter moved by an instruction that did not run
+        eaInto(a, s, it, sstep);
+        probeInto(a, unsigned(sz), false, 0, reinterpret_cast<uint64_t>(&spanProbe), refuseL);
+        a.strX(0, 31, kScratch);
+        // The destination's address: from An as the source's (An)+ or -(An) left it
+        const unsigned e = it.firstExt + unsigned(eaExt(d.mode));
+        formEa(a, s, d.dm, d.dr, e, dstep, 1);
+        if (d.dm >= 2 && d.dm <= 6 && d.dr == d.an) {   // An + a constant (+ an index other than An)
+            if (d.mode == 3) a.addImmW(1, 1, sstep);
+            if (d.mode == 4) a.subImmW(1, 1, sstep);
+        }
+        probeInto(a, unsigned(sz), true, 0, reinterpret_cast<uint64_t>(&spanProbe), refuseL);
+        smcCheck(a, s, unsigned(sz), refuseL);
+        dataCycles(a, 2);
+        a.ldrX(2, 31, kScratch);
+        loadBE(a, 9, 2, 0, sz);
+        stepAn(a, d, sstep);
+        // writeBuffer: the operand's (its high word for a long), the low
+        // word for -(An); abs.L's path sets none
+        if (d.dm != 8) {
+            if (sz == 4 && d.dm != 4) a.lsrW(10, 9, 16); else a.movRegW(10, 9);
+            strHot(a, L_, 10, L_.writeBuffer, 2);
+        }
+        if (d.dm == 3 || d.dm == 4) {
+            ldA(a, 10, d.dr);
+            if (d.dm == 3) a.addImmW(10, 10, dstep); else a.subImmW(10, 10, dstep);
+            stA(a, 10, d.dr);
+        }
+        storeBE(a, 9, 0, 0, sz);
+        moveFlags(a, sz, 9);
+        return true;
+    }
+
+    // MOVEM (runMovem): the whole span proved at once, inside one page;
+    // a data cycle per register, and one more for a load (.L's
+    // read-ahead, .W's word too many). Loads: (An)+ written after the
+    // loop from the address formed before it; stores to -(An) go from A7
+    // down to D0 (An itself stored as its initial value minus the size),
+    // then An; the others go from D0 up.
+    bool movemBody(Asm& a, const Run& s, const Item& it, int refuseL) const {
+        const DirectInstr& d = it.d;
+        const uint32_t size = d.size;
+        const bool isLoad = d.op == Op::MovemLoad;
+        const uint16_t mask = word(s, it.firstExt);
+        const uint32_t n = uint32_t(std::popcount(mask));
+        const uint32_t span = n * size + (isLoad && size == 2 ? 2 : 0);
+        if (!span || span > 4096) return false;
+        if (d.mode == 4) { ldA(a, 1, d.an); a.subImmW(1, 1, n * size); }
+        else eaInto(a, s, it, size);
+        probeInto(a, span < 2 ? 2 : span, !isLoad, isLoad ? n + 1 : 0,
+                  reinterpret_cast<uint64_t>(&spanProbe), refuseL);
+        if (!isLoad) { smcCheck(a, s, span, refuseL); dataCycles(a, n); }
+        if (isLoad) {
+            if (d.mode == 3) { ldA(a, 11, d.an); a.addImmW(11, 11, n * size); }
+            uint32_t off = 0;
+            for (unsigned i = 0; i < 16; i++) {
+                if (!(mask & (1u << i))) continue;
+                loadBE(a, 9, 0, off, int(size));
+                if (size == 2) a.sxtH(9, 9);
+                stR(a, 9, i);
+                off += size;
+            }
+            if (d.mode == 3) stA(a, 11, d.an);
+            return true;
+        }
+        if (d.mode == 4) {
+            uint32_t at = n * size;
+            for (int i = 15; i >= 0; i--) {
+                if (!(mask & (0x8000u >> i))) continue;
+                at -= size;
+                ldR(a, 9, unsigned(i));
+                if (unsigned(i) == 8u + d.an) a.subImmW(9, 9, size);
+                storeBE(a, 9, 0, at, int(size));
+            }
+            ldA(a, 9, d.an); a.subImmW(9, 9, n * size); stA(a, 9, d.an);
+        } else {
+            uint32_t off = 0;
+            for (unsigned i = 0; i < 16; i++) {
+                if (!(mask & (1u << i))) continue;
+                ldR(a, 9, i);
+                storeBE(a, 9, 0, off, int(size));
+                off += size;
+            }
+        }
+        return true;
+    }
+
     // runLoad and runStore on their window path (Plain), the probe a call.
     // Every refusal is decided before the first change.
-    bool memBody(Asm& a, const Run& s, const Item& it, int refuseL, int smcL) const {
+    bool memBody(Asm& a, const Run& s, const Item& it, int refuseL) const {
         const DirectInstr& d = it.d;
         const int sz = d.size;
         const uint32_t step = (d.an == 7 && sz == 1) ? 2u : uint32_t(sz);
         eaInto(a, s, it, step);
-        a.movRegX(0, 19);
-        a.movW(2, uint32_t(sz));
-        a.ldrLiteralX(9, reinterpret_cast<uint64_t>(
-            d.op == Op::StMove || d.op == Op::ClrM ? &storeProbe : d.op == Op::Rmw ? &rmwProbe : &loadProbe));
-        a.blr(9);
-        a.cbzX(0, refuseL);
+        const bool write = d.op == Op::StMove || d.op == Op::ClrM || d.op == Op::Rmw;
+        if (write) {
+            // A store into the run's own words is direct040's: refused
+            // before the data cycles (an RMW has two)
+            probeInto(a, unsigned(sz), true, 0, reinterpret_cast<uint64_t>(&spanProbe), refuseL);
+            smcCheck(a, s, unsigned(sz), refuseL);
+            dataCycles(a, d.op == Op::Rmw ? 2u : 1u);
+        } else {
+            probeInto(a, unsigned(sz), false, 1, reinterpret_cast<uint64_t>(&spanProbe), refuseL);
+        }
         auto put = [&](unsigned w) {
             if (sz == 4) { a.rev32W(10, w); a.strW(10, 0, 0); }
             else if (sz == 2) { a.rev16W(10, w); a.strH(10, 0, 0); }
             else a.strB(w, 0, 0);
-        };
-        auto smc = [&] {
-            // the store's bytes against the run's words: x0 + size - 1 - x27 < 2 * words + size - 1
-            a.addImmX(10, 0, unsigned(sz - 1));
-            a.subX(10, 10, 27);
-            a.movW(11, 2u * s.words + unsigned(sz - 1));
-            a.cmpX(10, 11);
-            a.bCond(Asm::CC, smcL);
         };
         if (d.op == Op::ClrM) {
             // An, the flags, writeBuffer = 0, the write
@@ -641,7 +979,6 @@ private:
             moveFlagsConst(a, sz, 0);
             strHot(a, L_, 31, L_.writeBuffer, 2);
             put(31);
-            smc();
             return true;
         }
         if (d.op == Op::Rmw) {
@@ -665,7 +1002,6 @@ private:
                 strHot(a, L_, 12, L_.writeBuffer, 2);
             }
             put(x);
-            smc();
             return true;
         }
         if (d.op == Op::StMove) {
@@ -681,12 +1017,6 @@ private:
             strHot(a, L_, 10, L_.writeBuffer, 2);
             stepAn(a, d, step);
             moveFlags(a, sz, 9);
-            // the store's bytes against the run's words: x0 + size - 1 - x27 < 2 * words + size - 1
-            a.addImmX(10, 0, unsigned(sz - 1));
-            a.subX(10, 10, 27);
-            a.movW(11, 2u * s.words + unsigned(sz - 1));
-            a.cmpX(10, 11);
-            a.bCond(Asm::CC, smcL);
             return true;
         }
         if (sz == 4) { a.ldrW(9, 0, 0); a.rev32W(9, 9); }
@@ -773,7 +1103,7 @@ private:
         const int tailDue = a.label();
 
         // Prologue
-        a.stpPreX(29, 30, 31, -96);
+        a.stpPreX(29, 30, 31, -112);   // [sp, #96]: the scratch slot
         a.stpX(19, 20, 31, 16); a.stpX(21, 22, 31, 32); a.stpX(23, 24, 31, 48);
         a.stpX(25, 26, 31, 64); a.stpX(27, 28, 31, 80);
         a.movRegX(19, 0);
@@ -815,23 +1145,64 @@ private:
             const DirectInstr& d = it.d;
             a.bind(bodyL[size_t(i)]);
             if (memoryOp(d.op)) {
-                const int smcL = a.label();
-                if (!memBody(a, s, it, refuse(i), smcL)) return false;
+                const int refuseL = refuse(i);
+                const bool ok = d.op == Op::MoveMM ? moveMMBody(a, s, it, refuseL)
+                              : (d.op == Op::MovemLoad || d.op == Op::MovemStore) ? movemBody(a, s, it, refuseL)
+                              : memBody(a, s, it, refuseL);
+                if (!ok) return false;
                 Post p = linearPost(i);
-                charge(a, stubs, d.cycles, it.fetches, p);
+                charge(a, stubs, cyclesOf(s, it), it.fetches, p);
                 if (i == n - 1) { Stub st{a.label(), StubKind::Exit, p}; a.b(st.label); stubs.push_back(st); }
-                if (d.op == Op::StMove || d.op == Op::Rmw || d.op == Op::ClrM) {
-                    // A store into the run's own words: the instruction
-                    // completes, then the run returns (its next entry
-                    // compares its words again)
-                    const int after = a.label();
-                    if (i < n - 1) a.b(after);
-                    a.bind(smcL);
-                    charge(a, stubs, d.cycles, it.fetches, p);
-                    Stub st{a.label(), StubKind::Exit, p}; a.b(st.label); stubs.push_back(st);
-                    a.bind(after);
-                }
                 continue;
+            }
+            if (callOp(d.op)) {
+                // BSR (runStack): the push proved, the target near, then
+                // sp -= 4, the return address stored, fullPrefetch at the
+                // target. RTS: the return address read and proved even and
+                // near, then the data cycle, sp += 4, fullPrefetch there.
+                // Both end the run.
+                const int refuseL = refuse(i);
+                Post p;
+                p.pc0Done = it.pc0; p.prevIdx = i - 1; p.f = 2; p.cumF = it.cumF - it.fetches + 2;
+                p.count = unsigned(i) + 1;
+                auto nearReg = [&](unsigned w) {
+                    ldrFar(a, 14, L_.fwBase, 4); ldrFar(a, 16, L_.fwLimit, 4);
+                    a.subW(17, w, 14); a.cmpW(17, 16); a.bCond(Asm::CS, refuseL);
+                    a.addImmW(17, 17, 2); a.cmpW(17, 16); a.bCond(Asm::CS, refuseL);
+                };
+                if (d.op == Op::Rts) {
+                    ldA(a, 1, 7);
+                    probeInto(a, 4, false, 0, reinterpret_cast<uint64_t>(&spanProbe), refuseL);
+                    loadBE(a, 9, 0, 0, 4);
+                    a.ubfxW(3, 9, 0, 1); a.cbnzW(3, refuseL);
+                    nearReg(9);
+                    a.strW(9, 31, kTarget);
+                    dataCycles(a, 1);
+                    ldA(a, 10, 7); a.addImmW(10, 10, 4); stA(a, 10, 7);
+                    p.dynamic = true;
+                } else {
+                    const uint32_t target = it.pc0 + 2 + (d.op == Op::BsrB ? uint32_t(int32_t(int8_t(it.op & 0xFF)))
+                                                                           : uint32_t(int32_t(int16_t(word(s, it.firstExt)))));
+                    const uint32_t ret = it.pc0 + (d.op == Op::BsrW ? 4u : 2u);
+                    ldA(a, 1, 7); a.subImmW(1, 1, 4);
+                    probeInto(a, 4, true, 0, reinterpret_cast<uint64_t>(&spanProbe), refuseL);
+                    smcCheck(a, s, 4, refuseL);
+                    const bool inSnap = target >= s.pc0 && target + 4 <= s.pc0 + 2u * s.words;
+                    if (!inSnap) { a.movW(9, target); nearReg(9); }
+                    dataCycles(a, 1);
+                    ldA(a, 10, 7); a.subImmW(10, 10, 4); stA(a, 10, 7);
+                    a.movW(9, ret); storeBE(a, 9, 0, 0, 4);
+                    p.pc = target + 2; p.target = target; p.runtime = !inSnap;
+                    if (inSnap) { const unsigned k = (target - s.pc0) / 2; p.ird = word(s, k); p.irc = word(s, k + 1); }
+                }
+                charge(a, stubs, d.cycles, 2, p);
+                Stub st{a.label(), StubKind::Exit, p}; a.b(st.label); stubs.push_back(st);
+                continue;
+            }
+            if (d.op == Op::MoveSrD) {
+                // MOVE SR,Dn is privileged: in user mode, Moira's (the trap)
+                ldrHot(a, L_, 9, L_.srS, 1);
+                a.cbzW(9, refuse(i));
             }
             if (!terminator(d.op)) {
                 if (!body(a, s, it)) return false;
@@ -960,7 +1331,7 @@ private:
             a.movRegW(0, countReg);
             a.ldpX(19, 20, 31, 16); a.ldpX(21, 22, 31, 32); a.ldpX(23, 24, 31, 48);
             a.ldpX(25, 26, 31, 64); a.ldpX(27, 28, 31, 80);
-            a.ldpPostX(29, 30, 31, 96);
+            a.ldpPostX(29, 30, 31, 112);
             a.ret();
         };
         a.bind(tail);
@@ -1006,8 +1377,17 @@ private:
             a.movW(9, loopF);
             a.emit(0x1B000000u | (9u << 16) | (16u << 10) | (21u << 5) | 16u);   // MADD w16, w21, w9, w16
         }
-        a.movW(9, p.pc);
-        if (p.runtime) {
+        if (p.dynamic) {
+            a.ldrW(9, 31, kTarget);
+            a.movW(11, s.pc0); a.subW(10, 9, 11);
+            a.addXsxtw(10, 27, 10);
+            a.ldrH(11, 10, 2);
+            a.ldrH(10, 10, 0);
+            a.rev16W(10, 10);
+            a.rev16W(11, 11);
+            a.addImmW(9, 9, 2);
+        } else if (p.runtime) {
+            a.movW(9, p.pc);
             a.movW(10, p.target - s.pc0);
             a.addXsxtw(10, 27, 10);
             a.ldrH(11, 10, 2);
@@ -1015,6 +1395,7 @@ private:
             a.rev16W(10, 10);
             a.rev16W(11, 11);
         } else {
+            a.movW(9, p.pc);
             a.movW(10, p.ird);
             a.movW(11, p.irc);
         }
