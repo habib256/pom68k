@@ -635,6 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-17 (evening) — Queue patch 24 granted and merged: a data-translation epoch in `MMU040` lets `direct040`'s probe memo hold on three compares (−3.0 % on the Quadra 605 bench)](#2026-12-17-data-epoch)
 - [2026-12-17 (later) — Why no Quadra lockstep met `runMoveMM`'s evicted destination: the registered ones stop at 394 M cycles, before the case; with jittered checkpoints the Quadra 700 fails on the code before the fix too, and gets its own gate](#2026-12-17-q700-lockstep)
 - [2026-12-17 — The Nightly's asan-ubsan leg was red since 2026-12-11: `Moira040Cpu`'s constructor downcast `this` to the board's wrapper before it existed](#2026-12-17-ubsan-downcast)
 - [2026-12-16 (night) — The Duo 280 never opened the 68040 fetch window, so `direct040` ran none of its instructions and the default JIT booted it slower than the interpreter; armed, its boot to the Finder takes 15.7 s instead of 40 s; its first lockstep finds a `direct040` defect: a MOVE memory-to-memory whose source misses the data ATC wrote through a destination the miss had evicted](#2026-12-16-duo280-window)
@@ -1511,6 +1512,29 @@ Newest first.
 - **2026-07-14** — [M4.5: SingleStepTests/680x0 — 1 000 058 / 1 000 060](#2026-07-14--m45-singlesteptests680x0--1-000-058--1-000-060)
 - **2026-07-14** — [M4 complete: cycle-accurate boot hardware](#2026-07-14--m4-complete-cycle-accurate-boot-hardware)
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
+
+---
+
+<a id="2026-12-17-data-epoch"></a>
+## 2026-12-17 (evening) — Queue patch 24 granted and merged: a data-translation epoch in `MMU040` lets `direct040`'s probe memo hold on three compares (−3.0 % on the Quadra 605 bench)
+
+The owner granted queue patch 24 (branch `proto/data-epoch`, squashed
+onto `main`). `MMU040::depoch` moves wherever a data translation can
+change — DTT0/DTT1, every data-ATC insert, the flushes (TC flushes the
+ATCs), reset and a restored state (`serialize()`, which `copyState` also
+goes through) — as `epoch` already did for instruction fetches. The only
+host code that touches the ATC, `pomFlushAtcs`, goes through
+`atcFlush()`. `CpuSeam::pomDirectProbe`'s memo is then valid while page,
+supervisor bit and `depoch` hold: three compares and no dereference of
+the ATC entry, instead of re-checking the entry, TC and DTTx (the probe
+was 11 % of the release profile). Measured on the prototype: `jit_bench`
+(Quadra 605, release configuration, M4, ABBA ×2 against `main`,
+fingerprints identical) 3.540 → 3.435 s median, −3.0 %. The gates that
+would catch a stale memo: `jit_program_fuzz_040_atcset_test` (ATC set
+pressure, asset-free) and the two jittered board locksteps
+(`jit_lockstep_board_q700_direct040_test`,
+`jit_lockstep_board_duo280_direct040_test`). Not for upstream: a host
+interface, no CPU behaviour.
 
 ---
 

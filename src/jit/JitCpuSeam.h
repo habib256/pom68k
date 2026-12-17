@@ -259,7 +259,7 @@ public:
     // recomputed otherwise. A cache of a deduction, not state.
     struct PomDirectMemo {
         const moira::Atc040Entry* e = nullptr;
-        u32 page = 1, phys = 0, status = 0, dtt0 = 0, dtt1 = 0, tc = 0;
+        u32 page = 1, phys = 0, status = 0, dtt0 = 0, dtt1 = 0, tc = 0, depoch = 0;
         bool super = false;
     };
     PomDirectMemo pomDirectMemo[2][16];
@@ -267,7 +267,7 @@ public:
     // per direction: a TT match depends on A31-A24, the TT registers, TC's
     // enable and the supervisor bit only (MC68040UM 3.1.3), so the refusal
     // holds while they do. Device registers live under a TT on the Quadras.
-    struct PomDirectTtMemo { u32 hi = 1, dtt0 = 0, dtt1 = 0, tc = 0; bool super = false, valid = false; };
+    struct PomDirectTtMemo { u32 hi = 1, dtt0 = 0, dtt1 = 0, tc = 0, depoch = 0; bool super = false, valid = false; };
     PomDirectTtMemo pomDirectTtMemo[2];
     // The last physical page the board's dataSpan() refused, per direction
     // (a device page): its answer holds while the map generation does
@@ -307,17 +307,13 @@ public:
             const u32 page = logical & ~pm;
             const bool s = reg.sr.s;
             const PomDirectTtMemo& tt = pomDirectTtMemo[write];
-            if (tt.valid && tt.hi == (logical >> 24) && tt.super == s && tt.tc == m.tc &&
-                tt.dtt0 == m.dtt0 && tt.dtt1 == m.dtt1) return nullptr;
+            if (tt.valid && tt.hi == (logical >> 24) && tt.super == s && tt.depoch == m.depoch) return nullptr;
             PomDirectMemo& memo = pomDirectMemo[write][(logical >> 12) & 15];
-            const moira::Atc040Entry* e = memo.e;
-            if (!(e && memo.page == page && memo.super == s && memo.tc == m.tc &&
-                  memo.dtt0 == m.dtt0 && memo.dtt1 == m.dtt1 && e->valid &&
-                  e->logical == page && e->super == s && e->physical == memo.phys &&
-                  e->status == memo.status)) {
+            if (!(memo.e && memo.page == page && memo.super == s && memo.depoch == m.depoch)) {
+                const moira::Atc040Entry* e;
                 const u8 fc = s ? moira::FC::SUPERVISOR_DATA : moira::FC::USER_DATA;
                 if (m.testTT(logical, fc, write)) {
-                    pomDirectTtMemo[write] = {logical >> 24, m.dtt0, m.dtt1, m.tc, s, true};
+                    pomDirectTtMemo[write] = {logical >> 24, m.dtt0, m.dtt1, m.tc, m.depoch, s, true};
                     return nullptr;
                 }
                 e = m.atcFind(logical, fc);
@@ -327,7 +323,7 @@ public:
                     (write && (st & moira::MMUSR040_WRITE_PROTECTED)) ||
                     (!s && (st & moira::MMUSR040_SUPERVISOR_ONLY)) ||
                     (write && !(st & moira::MMUSR040_MODIFIED))) return nullptr;
-                memo = {e, page, e->physical, st, m.dtt0, m.dtt1, m.tc, s};
+                memo = {e, page, e->physical, st, m.dtt0, m.dtt1, m.tc, m.depoch, s};
             }
             phys = memo.phys | (logical & pm);
         }

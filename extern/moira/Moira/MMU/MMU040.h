@@ -117,6 +117,13 @@ public:
     /// the CPU whether a translation it has kept is still the one the MMU
     /// would return (see FetchWindow).
     u32 epoch = 0;
+    /// Changes whenever the translation of a data access may change: a write
+    /// to TC (which flushes), DTT0 or DTT1, a new entry in the data ATC, a
+    /// flush of the ATCs, a reset, or a state passed to or from an archive.
+    /// Like epoch, it has no meaning of its own and is not part of a snapshot.
+    /// It tells the host whether a data translation it has kept, and the ATC
+    /// entry it came from, are still what the MMU holds.
+    u32 depoch = 0;
 
 
     //
@@ -133,6 +140,7 @@ public:
     /// Passes the state to an archive (see MoiraSerialization.h)
     template <class A> void serialize(A &ar)
     {
+        depoch++;   // a restored state replaces the ATCs
         ar << urp << srp << tc << itt0 << itt1 << dtt0 << dtt1 << mmusr << icounter << dcounter;
         for (auto *atc : { iatc, datc }) {
             for (int i = 0; i < ATC040_ENTRIES; i++) {

@@ -1,0 +1,106 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VERHILLE Arnaud <gist974@gmail.com>
+Date: Thu, 17 Dec 2026 04:00:00 +0400
+Subject: [PATCH 24/24] 68040: a data-translation epoch
+
+MMU040::epoch tells a host whether an instruction translation it kept is
+still the MMU's: it moves on TC, ITT0, ITT1, every instruction-ATC insert,
+the flushes and reset. MMU040::depoch is the same for data accesses: it
+moves on DTT0, DTT1, every data-ATC insert (which may replace the entry a
+kept translation came from), the flushes (TC flushes), reset, and a state
+passed to or from an archive (Moira::copyState and a restored snapshot
+replace the ATCs). No behaviour of the CPU changes; nothing reads it here.
+---
+ Moira/MMU/MMU040.cpp | 9 ++++++++-
+ Moira/MMU/MMU040.h   | 8 ++++++++
+ 2 files changed
+
+diff --git a/Moira/MMU/MMU040.cpp b/Moira/MMU/MMU040.cpp
+index 5e0cfa29..1d4453cf 100644
+--- a/Moira/MMU/MMU040.cpp
++++ b/Moira/MMU/MMU040.cpp
+@@ -22,6 +22,7 @@ MMU040::reset()
+     for (auto &e : datc) e = { };
+     icounter = dcounter = 0;
+     epoch++;
++    depoch++;
+ }
+ 
+ void
+@@ -58,12 +59,14 @@ void
+ MMU040::setDTT0(u32 value)
+ {
+     dtt0 = value & 0xFFFFE364;
++    depoch++;
+ }
+ 
+ void
+ MMU040::setDTT1(u32 value)
+ {
+     dtt1 = value & 0xFFFFE364;
++    depoch++;
+ }
+ 
+ //
+@@ -257,7 +260,7 @@ MMU040::atcInsert(u32 addr, u8 fc, u32 physical, u32 status, Atc040Entry *line)
+     auto &e = *line;
+ 
+     // A new instruction translation may replace the one of a fetch window
+-    if ((fc & 3) == 2) epoch++;
++    if ((fc & 3) == 2) epoch++; else depoch++;
+ 
+     e.logical  = addr & ~pageMask();
+     e.physical = physical & ~pageMask();
+@@ -274,6 +277,7 @@ MMU040::atcFlush()
+     for (auto &e : iatc) e.valid = false;
+     for (auto &e : datc) e.valid = false;
+     epoch++;
++    depoch++;
+ }
+ 
+ void
+@@ -282,6 +286,7 @@ MMU040::atcFlush(bool global)
+     for (auto &e : iatc) if (global || !(e.status & MMUSR040_GLOBAL)) e.valid = false;
+     for (auto &e : datc) if (global || !(e.status & MMUSR040_GLOBAL)) e.valid = false;
+     epoch++;
++    depoch++;
+ }
+ 
+ void
+@@ -302,6 +307,7 @@ MMU040::atcFlushPage(u32 addr, bool super, bool global)
+         }
+     }
+     epoch++;
++    depoch++;
+ }
+ 
+ //
+diff --git a/Moira/MMU/MMU040.h b/Moira/MMU/MMU040.h
+index 9e825b16..ba1659d4 100644
+--- a/Moira/MMU/MMU040.h
++++ b/Moira/MMU/MMU040.h
+@@ -117,6 +117,13 @@ public:
+     /// the CPU whether a translation it has kept is still the one the MMU
+     /// would return (see FetchWindow).
+     u32 epoch = 0;
++    /// Changes whenever the translation of a data access may change: a write
++    /// to TC (which flushes), DTT0 or DTT1, a new entry in the data ATC, a
++    /// flush of the ATCs, a reset, or a state passed to or from an archive.
++    /// Like epoch, it has no meaning of its own and is not part of a snapshot.
++    /// It tells the host whether a data translation it has kept, and the ATC
++    /// entry it came from, are still what the MMU holds.
++    u32 depoch = 0;
+ 
+ 
+     //
+@@ -133,6 +140,7 @@ public:
+     /// Passes the state to an archive (see MoiraSerialization.h)
+     template <class A> void serialize(A &ar)
+     {
++        depoch++;   // a restored state replaces the ATCs
+         ar << urp << srp << tc << itt0 << itt1 << dtt0 << dtt1 << mmusr << icounter << dcounter;
+         for (auto *atc : { iatc, datc }) {
+             for (int i = 0; i < ATC040_ENTRIES; i++) {
+-- 
+2.53.0
+

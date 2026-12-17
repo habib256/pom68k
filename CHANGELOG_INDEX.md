@@ -1,6 +1,6 @@
 # CHANGELOG — index by subsystem
 
-**Generated** by `tools/changelog_index.py` from the 946 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
+**Generated** by `tools/changelog_index.py` from the 947 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
 
 `CHANGELOG.md` carries two indexes of its own — [by date](CHANGELOG.md#index-by-date), newest first, and [by topic](CHANGELOG.md#index-by-topic), phrased as the question a reader arrives with. This third one answers a different question: *everything that ever happened to one subsystem*.
 
@@ -16,7 +16,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 | [Sound](#sound) | 15 |
 | [Serial, LocalTalk and AppleTalk](#serial-localtalk-and-appletalk) | 27 |
 | [Save states](#save-states) | 11 |
-| [Machine bring-ups](#machine-bring-ups) | 110 |
+| [Machine bring-ups](#machine-bring-ups) | 111 |
 | [Build, packaging and release](#build-packaging-and-release) | 30 |
 | [Tests, gates and measurement](#tests-gates-and-measurement) | 47 |
 | [Documentation, audits and reviews](#documentation-audits-and-reviews) | 10 |
@@ -715,6 +715,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 - **2026-12-04 (second)** — [Stability verdict on Dirk 5011f37 + 22 patches, AArch64: STABLE over two full machine tiers, 375 verdicts equal, 374 gates executed](CHANGELOG.md#2026-12-04-stable)
 - **2026-12-11 (third)** — [A direct instruction charges its own cycles between two device deadlines: 5.9 % off the Quadra 605 bench, exactly](CHANGELOG.md#2026-12-11-direct-charge)
 - **2026-12-16** — [`iifx_persist_etalon`: the Finder's New Folder item is disabled for a few ticks after the desktop is drawn, and a Cmd-N taken then creates nothing; the gate waits for the item, the blind second gesture is removed; the core before the rebase fails the same way 5 frames later](CHANGELOG.md#2026-12-16-iifx-new-folder)
+- **2026-12-17 (evening)** — [Queue patch 24 granted and merged: a data-translation epoch in `MMU040` lets `direct040`'s probe memo hold on three compares (−3.0 % on the Quadra 605 bench)](CHANGELOG.md#2026-12-17-data-epoch)
 
 ## Build, packaging and release
 

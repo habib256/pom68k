@@ -22,6 +22,7 @@ MMU040::reset()
     for (auto &e : datc) e = { };
     icounter = dcounter = 0;
     epoch++;
+    depoch++;
 }
 
 void
@@ -58,12 +59,14 @@ void
 MMU040::setDTT0(u32 value)
 {
     dtt0 = value & 0xFFFFE364;
+    depoch++;
 }
 
 void
 MMU040::setDTT1(u32 value)
 {
     dtt1 = value & 0xFFFFE364;
+    depoch++;
 }
 
 //
@@ -257,7 +260,7 @@ MMU040::atcInsert(u32 addr, u8 fc, u32 physical, u32 status, Atc040Entry *line)
     auto &e = *line;
 
     // A new instruction translation may replace the one of a fetch window
-    if ((fc & 3) == 2) epoch++;
+    if ((fc & 3) == 2) epoch++; else depoch++;
 
     e.logical  = addr & ~pageMask();
     e.physical = physical & ~pageMask();
@@ -274,6 +277,7 @@ MMU040::atcFlush()
     for (auto &e : iatc) e.valid = false;
     for (auto &e : datc) e.valid = false;
     epoch++;
+    depoch++;
 }
 
 void
@@ -282,6 +286,7 @@ MMU040::atcFlush(bool global)
     for (auto &e : iatc) if (global || !(e.status & MMUSR040_GLOBAL)) e.valid = false;
     for (auto &e : datc) if (global || !(e.status & MMUSR040_GLOBAL)) e.valid = false;
     epoch++;
+    depoch++;
 }
 
 void
@@ -302,6 +307,7 @@ MMU040::atcFlushPage(u32 addr, bool super, bool global)
         }
     }
     epoch++;
+    depoch++;
 }
 
 //

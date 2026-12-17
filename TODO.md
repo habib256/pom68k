@@ -218,18 +218,12 @@ son palier complet et se compare au précédent par `run_tier.py diff`
      `threaded`) passés sous la même gigue le 2026-12-17 sur le M4 :
      tous identiques (2,4 G cycles, 0,6 G pour la SE/30 et la IIfx) ; non
      enregistrés ;
-   - **à décider par le propriétaire** : un correctif de file 24,
-     « époque de données » de `MMU040` (`depoch`, bougée par TC, DTT0/1,
-     chaque insertion dans l'ATC de données, les vidages, le reset et un
-     état restauré), qui réduit la validation du mémo de `pomDirectProbe`
-     (11 % du temps au profil de release) à trois comparaisons. Prototype
-     sur la branche `proto/data-epoch` (`Moira/` modifié directement, pas
-     en correctif de file) : −3,0 % sur `jit_bench` (Quadra 605, release,
-     M4, ABBA ×2 contre `main`, empreintes égales), 37 gates 68040 vertes.
-     La branche porte le correctif 24 complet (fichier, `queue.tsv`,
-     inventaire ; `moira_queue.py check` vert) ; `Moira::copyState` passe
-     par `serialize()`, qui bouge `depoch`, et le seul code hôte qui touche
-     l'ATC (`pomFlushAtcs`) passe par `atcFlush()` ;
+   - fait le 2026-12-17 (accord du propriétaire, `CHANGELOG.md`
+     2026-12-17 (evening)) : le correctif de file 24, « époque de données »
+     de `MMU040` (`depoch`, bougée par TC, DTT0/1, chaque insertion dans
+     l'ATC de données, les vidages, le reset et un état restauré), réduit la
+     validation du mémo de `pomDirectProbe` à trois comparaisons : −3,0 %
+     sur `jit_bench` (Quadra 605, release, M4) ;
    - la couverture n'est plus le levier : sur `jit_bench` (Quadra 605,
      3 000 trames, M4, 2026-12-17) `direct040` décline 1,65 M
      instructions sur 305,7 M (0,5 %), mesuré par un histogramme local des
