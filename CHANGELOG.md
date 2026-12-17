@@ -1569,7 +1569,12 @@ ABBA ×3, 3 000 frames): `direct040` 3.58 s, `native040` 2.56 s, −28.4 %,
 fingerprints equal (`ab22180f604bf087`), but with a 1-minute load of 4
 against the bar of 2.5: provisional. On that bench the Mac OS idle loop
 (`btst #n,(An)` / `beq.s`) is 200 M of 305 M instructions, so the figure
-is mostly that loop; `native040` runs 89 % of the instructions. Before BTST
+is mostly that loop; `native040` runs 89 % of the instructions. Again on
+the committed code (`a198ea53`), load 3.2 against the bar of 2.5, still
+provisional: `direct040` 3.56 s, `native040` 2.44 s (−31.5 %); against the
+interpreter 5.29 s → 2.47 s (−53.3 %), fingerprints equal. The release
+`-L m040` tier with `POM68K_JIT_BACKEND=native040` for every gate: 114 of
+114 green, no fallback. Before BTST
 and CMPI to memory it was 3.6 % slower than `direct040`: runs too short to
 pay their entry. Gates (`cmake/Pom68kJitNativeGates.cmake`, AArch64 only,
 recorded absent elsewhere): `jit_program_fuzz_040_native040_test`,

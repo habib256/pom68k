@@ -241,9 +241,11 @@ son palier complet et se compare au précédent par `run_tier.py diff`
      le contrat de frontière de `direct040` instruction par instruction.
      −28,4 % contre `direct040` sur `jit_bench` (Quadra 605, 3 000 trames,
      release, M4, ABBA ×3, empreintes égales) mais hôte chargé : chiffre
-     provisoire, à reprendre au calme avant toute décision. Pas encore le
-     choix d'`auto` (`autoFamilies` vide) : il faut la mesure au calme et le
-     palier 68040 sous lui. Reste : MOVE mémoire-mémoire, MOVEM, la pile
+     provisoire, à reprendre au calme avant toute décision (seconde mesure
+     sur `a198ea53`, charge 3,2 : −31,5 %, et −53,3 % contre
+     l'interpréteur). Palier `m040` de release sous lui : 114/114 vert.
+     Pas encore le choix d'`auto` (`autoFamilies` vide) : il manque la
+     mesure au calme et la décision du propriétaire. Reste : MOVE mémoire-mémoire, MOVEM, la pile
      (RTS, BSR, JSR, LINK/UNLK, PEA), LEA généraux, modes indexés et
      relatifs au PC, le chaînage d'une suite à la suivante sans repasser par
      le moteur, la sonde des données en ligne (un appel par accès
