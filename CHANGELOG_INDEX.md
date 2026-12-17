@@ -1,6 +1,6 @@
 # CHANGELOG — index by subsystem
 
-**Generated** by `tools/changelog_index.py` from the 948 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
+**Generated** by `tools/changelog_index.py` from the 949 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
 
 `CHANGELOG.md` carries two indexes of its own — [by date](CHANGELOG.md#index-by-date), newest first, and [by topic](CHANGELOG.md#index-by-topic), phrased as the question a reader arrives with. This third one answers a different question: *everything that ever happened to one subsystem*.
 
@@ -20,7 +20,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 | [Build, packaging and release](#build-packaging-and-release) | 30 |
 | [Tests, gates and measurement](#tests-gates-and-measurement) | 47 |
 | [Documentation, audits and reviews](#documentation-audits-and-reviews) | 10 |
-| [Cross-cutting](#cross-cutting) | 194 |
+| [Cross-cutting](#cross-cutting) | 195 |
 
 ---
 
@@ -1010,4 +1010,5 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 - **2026-11-28** — [Dirk merges #50-#52; #53 rebased at his request; the queue rebased onto c6fbb4ea, 20 patches to 18](CHANGELOG.md#2026-11-28-rebase-c6fbb4ea)
 - **2026-11-28 (second)** — [Dirk merges #53: the whole first wave is upstream; the queue rebased onto 35d79ce1, 18 patches to 17](CHANGELOG.md#2026-11-28-rebase-35d79ce1)
 - **2026-12-17** — [The Nightly's asan-ubsan leg was red since 2026-12-11: `Moira040Cpu`'s constructor downcast `this` to the board's wrapper before it existed](CHANGELOG.md#2026-12-17-ubsan-downcast)
+- **2026-12-18** — [`native040` from −31 % to −61 % against `direct040`: compiled runs kept, a data TLB checked inline, MOVE between memory operands, MOVEM, LEA, BSR and RTS compiled, steps chained; two refusals that came after an effect, found by the fuzzer](CHANGELOG.md#2026-12-18-native040-tlb)
 

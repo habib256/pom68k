@@ -635,6 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-18 — `native040` from −31 % to −61 % against `direct040`: compiled runs kept, a data TLB checked inline, MOVE between memory operands, MOVEM, LEA, BSR and RTS compiled, steps chained; two refusals that came after an effect, found by the fuzzer](#2026-12-18-native040-tlb)
 - [2026-12-17 (night) — Stage S5 begins: `native040` compiles `direct040`'s runs to AArch64, each instruction at `direct040`'s boundary contract; −28.4 % against `direct040` on the Quadra 605 bench (provisional: host busy), not yet `auto`'s choice](#2026-12-17-native040)
 - [2026-12-17 (evening) — Queue patch 24 granted and merged: a data-translation epoch in `MMU040` lets `direct040`'s probe memo hold on three compares (−3.0 % on the Quadra 605 bench)](#2026-12-17-data-epoch)
 - [2026-12-17 (later) — Why no Quadra lockstep met `runMoveMM`'s evicted destination: the registered ones stop at 394 M cycles, before the case; with jittered checkpoints the Quadra 700 fails on the code before the fix too, and gets its own gate](#2026-12-17-q700-lockstep)
@@ -1513,6 +1514,108 @@ Newest first.
 - **2026-07-14** — [M4.5: SingleStepTests/680x0 — 1 000 058 / 1 000 060](#2026-07-14--m45-singlesteptests680x0--1-000-058--1-000-060)
 - **2026-07-14** — [M4 complete: cycle-accurate boot hardware](#2026-07-14--m4-complete-cycle-accurate-boot-hardware)
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
+
+---
+
+<a id="2026-12-18-native040-tlb"></a>
+## 2026-12-18 — `native040` from −31 % to −61 % against `direct040`: compiled runs kept, a data TLB checked inline, MOVE between memory operands, MOVEM, LEA, BSR and RTS compiled, steps chained; two refusals that came after an effect, found by the fuzzer
+
+A quiet-host check of [the night's measurement](#2026-12-17-native040) gave
+−31.0 % again. The profile of that build (`sample`, Quadra 605 bench) then
+put three costs ahead of the generated code itself, about 16 % of the samples:
+
+- **Recompilation.** The run index was direct-mapped on 8 192 slots and a
+  collision dropped the compiled run with the slot: 7 812 of 10 834
+  compilations were runs compiled again, 26.8 MB of code emitted, and the
+  16 MB buffer emptied once. Compiled runs, and refusals, now live in a table
+  kept for the code buffer's life; the index (32 768 slots) only caches it.
+  The result is 4 833 compilations and 12.3 MB of code, with no drop
+  (−40.2 %).
+- **The probe out of line**, with the guard's note (about 15 %). Each run
+  now reads a data TLB inline: 64 logical 4 KB pages per direction, each
+  holding the host address of byte 0 and the data ATC counter's step. The
+  out-of-line probe fills it after a hit, and only when the board's
+  `dataSpan()` covers the whole page. A write entry is filled only for a
+  page with no translated code: a page that gains some flushes the dtlb
+  epoch (`CpuSeam::pomJitDtlbFlush()`), so the inline store owes the guard
+  no note. The TLB is valid under a key checked at every entry
+  (`CpuSeam::pomNativeDataKey()`). The key is queue patch 24's `depoch`
+  (any ATC, TT or TC change, a restored state), the supervisor bit, the
+  map generation, the dtlb epoch and the probe's own preconditions. That
+  is what makes it exact without the ATC-eviction hook the fork's TLB
+  needed. Result: −52.8 %.
+- **The entry**: the dispatch's `compilable()` was a `switch` called at every
+  step; it is now a `constexpr` table.
+
+A back-off for runs whose first instruction keeps refusing was tried and
+dropped: a ROM loop polls a device register at `$408BD3B2` (3.67 M refused
+entries out of 4.3 M), but skipping the run for 256 visits after four
+refusals measured −51.0 % against −51.6 % without it.
+
+**Coverage.**
+- MOVE `<mem>,<mem>` and MOVEM, the whole span proved at once inside one
+  page (−56.2 %).
+- LEA in every mode, the brief indexed format `(d8,An,Xn)` for every
+  memory operand, BSR (static target) and RTS (dynamic target, the return
+  address kept in the frame, the queue's words read from the window at the
+  exit), both ending a run (−59.2 %).
+- MOVE SR,Dn, refused in user mode.
+- `nativeStep` no longer returns to `Engine::runDirectWindow` between steps
+  while that loop would go on: the clock below the slice's end and the CPU
+  flags idle (−60.9 %).
+
+**Two bugs the gates caught, both a refusal made after an effect.**
+- **MOVE `<mem>,<mem>`.** It stepped the data ATC counter at the source's
+  probe, then refused at the destination's (an ATC miss under `--mmu`), so
+  the counter had moved for an instruction `direct040` then ran again:
+  7 failures in 300 seeds, core checksum. Both probes are now made without
+  effect, and the two data cycles follow.
+- **Stores into the run's own words.** These ended the run after the store,
+  with the queue's words taken from the snapshot. But MOVEM to -(A2) into
+  the program, like MOVE Ry,(An), fetches IRC after its write: smc gate,
+  seed 909, shrunk to three instructions. Such a store is now refused
+  before any effect, and `direct040` makes it and the fetches after it.
+  `jit_program_fuzz --shrink` now prints the live instructions it kept.
+
+**Mutations.** Each of these failed the fuzzer:
+- the data ATC counter step dropped (`--mmu`);
+- the TLB key left unsynchronised at entry (`--mmu`, `--atcset`);
+- MOVEM -(An)'s stored An value;
+- the S bit of MOVE SR,Dn moved;
+- the index scale dropped.
+
+RTS's stack step and BSR's return address passed every registered gate:
+the locksteps compile too few runs (49 in 500 000 Duo 280 steps) to reach
+either, and only `--ext` generates a subroutine. With `--ext`, both
+failed, so the plain native040 gate now carries `--ext`. The code buffer
+went to 32 MB: the wider coverage emitted 20.8 MB once.
+
+**Measured.** Release configuration, M4, ABBA ×3, 3 000 frames,
+fingerprints equal (`ab22180f604bf087`) at every step. Each run had a
+1-minute load of about 4 against the bar of 2.5, so every figure is
+provisional.
+- `direct040` 3.66 s against `native040` 1.42 s: −61.3 %.
+
+`native040` now runs about 96 % of the bench's instructions (293 M of 306 M). The fuzz
+battery passed, 24 settings: plain, smc, irq-timed, savestate, the five
+MMU sets, vmrte, tracebit, overlay, overlaynow, pagecross, devport, ext
+(alone, with mmu and with smc), ext2, sys, fpu and the combined modes.
+The six native040 gates passed in debug. The release `-L m040` tier with `POM68K_JIT_BACKEND=native040` for every gate: 114 of 114 green, no fallback, no skip. `auto` still keeps
+`direct040` on the 68040: the owner's decision.
+
+What still leaves the runs:
+- the polled device register above;
+- RTS at the head of a step (2.05 M);
+- `BRA.S` back after a subroutine's return (`$408A9ADC`, 1.7 M): a run of
+  one instruction, refused;
+- MOVE SR,Dn;
+- the instructions `direct040` does not decode (1.35 M, led by
+  MOVE16, the shifts and rotates, JSR and JMP through `(An)` or an index,
+  ORI to SR, MOVE SR,-(SP), CINV/CPUSH and DIVU);
+- a `DBF` that closes a 32-instruction unrolled loop and so falls just
+  past `kMaxInstrs` (`$408479BC`, 0.73 M).
+
+The last two are next.
 
 ---
 
