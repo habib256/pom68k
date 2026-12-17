@@ -48,7 +48,7 @@ jit_lockstep_board_q700_test	unit,jit,m040,asset-required,host-any,scope-engine,
 jit_lockstep_board_se30_test	unit,jit,m030,asset-required,host-any,scope-engine,tier-full
 jit_lockstep_noaccess_test	unit,jit,smoke,asset-required,host-any,scope-engine,tier-full
 jit_lockstep_direct040_test	unit,jit,m040,asset-required,host-any,scope-engine,tier-full
-jit_lockstep_native040_test	unit,jit,m040,asset-required,host-a64,scope-engine,tier-full
+jit_lockstep_native040_test	unit,jit,asset-required,host-a64,scope-engine,tier-full
 jit_lockstep_test	unit,jit,smoke,asset-required,host-any,scope-engine,tier-full
 jit_lockstep_x64_fine_test	unit,jit,smoke
 jit_lockstep_x64_test	unit,jit,smoke

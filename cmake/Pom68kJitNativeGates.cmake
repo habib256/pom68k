@@ -34,7 +34,7 @@ else()
         "jit_program_fuzz_040_native040_test\tunit,jit,asset-none,host-a64,scope-engine,tier-daily\n"
         "jit_program_fuzz_040_native040_smc_test\tunit,jit,asset-none,host-a64,scope-engine,tier-daily\n"
         "jit_program_fuzz_040_native040_modes_test\tunit,jit,asset-none,host-a64,scope-engine,tier-daily\n"
-        "jit_lockstep_native040_test\tunit,jit,m040,asset-required,host-a64,scope-engine,tier-full\n"
+        "jit_lockstep_native040_test\tunit,jit,asset-required,host-a64,scope-engine,tier-full\n"
         "jit_lockstep_board_duo280_native040_test\tunit,jit,m040,asset-required,host-a64,scope-engine,tier-full\n"
         "jit_lockstep_board_q700_native040_test\tunit,jit,m040,asset-required,host-a64,scope-engine,tier-full\n")
 endif()
