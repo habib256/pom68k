@@ -68,7 +68,9 @@ enum class Op : uint8_t {
     // ASL/ASR/LSL/LSR/ROXL/ROXR/ROL/ROR on Dn, by an immediate count or Dx's
     ShiftD,
     // RTD #d; BSR with a 32-bit displacement
-    Rtd, BsrL
+    Rtd, BsrL,
+    // BFTST/BFEXTU/BFCHG/BFEXTS/BFCLR/BFFFO/BFSET/BFINS on Dn; MOVE16 (Ax)+,(Ay)+
+    BitFieldD, Move16
 };
 
 struct DirectInstr;
@@ -287,9 +289,20 @@ DirectInstr decode(uint16_t op) {
         if ((op & 0xFF) == 0xFF) { d.op = Op::BsrL; d.words = 3; d.cycles = 7; return d; }
         d.op = (op & 0xFF) ? Op::BsrB : Op::BsrW; d.words = (op & 0xFF) ? 1 : 2; d.cycles = 7; return d;
     }
+    // BFxxx Dy{offset:width} — execBitFieldDn: readI (the extension word),
+    // the operation, prefetch<POLL>; bitfieldD() has the cycles
+    if ((op & 0xF8F8) == 0xE8C0) { d.op = Op::BitFieldD; d.words = 2; return d; }
+    // MOVE16 (Ax)+,(Ay)+ — execMove16PiPi: readExt, the line read then
+    // written (four longs each), Ax and Ay += 16 (once when the same),
+    // prefetch<POLL>; CYCLES_68020 18. Not claimed: the shared IR has no
+    // MOVE16 (as RTD below); runMove16 and native040's stay ready for it.
+    if (false && (op & 0xFFF8) == 0xF620) { d.op = Op::Move16; d.ry = uint8_t(op & 7); d.words = 2; d.cycles = 18; return d; }
     // RTD #d — execRtd: readM<IP, Long>(sp), sp += 4 + d (irc, no read),
-    // fullPrefetch<POLL> at the address read; CYCLES_IP .l 20: 10
-    if (op == 0x4E74) { d.op = Op::Rtd; d.words = 2; d.cycles = 10; return d; }
+    // fullPrefetch<POLL> at the address read; CYCLES_IP .l 20: 10. Not
+    // claimed: the shared IR (describeInstruction) has no RTD, and a
+    // claimed opcode must have its semantics there (jit_backend_test); the
+    // handler below and native040's stay ready for it.
+    if (false && op == 0x4E74) { d.op = Op::Rtd; d.words = 2; d.cycles = 10; return d; }
     // LINK.W An,#d — execLink, CYCLES_IP .w 20: 5; UNLK An — execUnlk, 6
     if ((op & 0xFFF8) == 0x4E50) { d.op = Op::LinkW; d.ry = uint8_t(op & 7); d.words = 2; d.cycles = 5; return d; }
     if ((op & 0xFFF8) == 0x4E58) { d.op = Op::Unlk; d.ry = uint8_t(op & 7); d.cycles = 6; return d; }
@@ -538,6 +551,56 @@ int shiftD(moira::Registers& r, uint16_t op) {
     const bool rol = (type == 3) || (type == 0 && left);
     if (!byReg) return type == 1 ? 4 : rol ? 8 : type == 2 ? 12 : 6;
     return (rol ? 8 : type == 2 ? 12 : 6) + cnt;
+}
+// execBitFieldDn on the 68020 core with bitfield<I>() bit for bit, the
+// extension word given: offset and width from it or from Dn (the raw
+// offset, uncropped, is BFFFO's base), the mask rotated, the operation,
+// the flags; returns the cycles of the 68020 path (BFTST 6, BFEXTU and
+// BFEXTS 8, BFINS 10, BFCHG/BFCLR/BFSET 12, BFFFO 18).
+int bitfieldD(moira::Registers& r, uint16_t op, uint16_t ext) {
+    const unsigned kind = (op >> 8) & 7;   // 0 TST 1 EXTU 2 CHG 3 EXTS 4 CLR 5 FFO 6 SET 7 INS
+    const unsigned dy = op & 7, dn = (ext >> 12) & 7, of = (ext >> 6) & 31, wi = ext & 31;
+    const uint32_t rawOffset = (ext & 0x800) ? r.d[of & 7] : of;
+    const uint32_t rawWidth = (ext & 0x20) ? r.d[wi & 7] : wi;
+    const unsigned offset = rawOffset & 31;
+    const unsigned width = ((rawWidth - 1) & 31) + 1;
+    const uint32_t mask = std::rotr(uint32_t(0xFFFFFFFF00000000ull >> width), int(offset));
+    uint32_t data = r.d[dy];
+    r.sr.v = false; r.sr.c = false;
+    switch (kind) {
+        case 0:   // BFTST
+            r.sr.n = ((data << offset) & 0x80000000u) != 0; r.sr.z = (data & mask) == 0;
+            return 6;
+        case 2: case 4: case 6: {   // BFCHG, BFCLR, BFSET
+            r.sr.n = ((data << offset) & 0x80000000u) != 0; r.sr.z = (data & mask) == 0;
+            r.d[dy] = kind == 2 ? data ^ mask : kind == 4 ? data & ~mask : data | mask;
+            return 12;
+        }
+        case 1: case 3: {   // BFEXTU, BFEXTS
+            data = std::rotl(data, int(offset));
+            const uint32_t res = kind == 3 ? uint32_t(int32_t(data) >> (32 - width)) : data >> (32 - width);
+            r.sr.n = (data & 0x80000000u) != 0; r.sr.z = res == 0;
+            r.d[dn] = res;
+            return 8;
+        }
+        case 5: {   // BFFFO
+            data = std::rotl(data, int(offset));
+            r.sr.n = (data & 0x80000000u) != 0;
+            data >>= 32 - width;
+            r.sr.z = data == 0;
+            uint32_t res = rawOffset;
+            for (uint32_t bit = 1u << (width - 1); bit && !(data & bit); bit >>= 1) res++;
+            r.d[dn] = res;
+            return 18;
+        }
+        default: {  // BFINS
+            uint32_t ins = uint32_t(r.d[dn] << (32 - width));
+            r.sr.n = (ins & 0x80000000u) != 0; r.sr.z = ins == 0;
+            ins = std::rotr(ins, int(offset));
+            r.d[dy] = (data & ~mask) | ins;
+            return 10;
+        }
+    }
 }
 // addsub<C, ADDQ|SUBQ, S>(src, dst): Moira's u64 arithmetic on the clipped
 // operands, the carry at bit 8 * size.
@@ -1347,6 +1410,8 @@ private:
             case Op::MoveSrD: return &runReg<Op::MoveSrD>;
             case Op::MoveImm: return &runReg<Op::MoveImm>;
             case Op::ShiftD: return &runShift;
+            case Op::BitFieldD: return &runBitField;
+            case Op::Move16: return &runMove16;
         }
         return &refuse;
     }
@@ -1408,6 +1473,48 @@ private:
         cpu.pomDirectReadExt();
         cpu.pomDirectSetReadBuffer();
         return imm;
+    }
+    // BFxxx on Dn: readI<Word> (the extension word), bitfieldD(), then, as
+    // execBitFieldDn does, the charge inside its switch and prefetch<POLL>
+    // after it: the deadline handler runs before the IPL is sampled, and the
+    // prefetch's narrow-port penalty is not charged (the next instruction
+    // clears budget.penalty)
+    static bool runBitField(CpuSeam& cpu, const DirectInstr& d) {
+        if (!wordsCovered(cpu, d)) return false;
+        cpu.pomDirectBegin();
+        const uint16_t ext = uint16_t(readImm(cpu, 2));
+        const int cycles = bitfieldD(cpu.pomReg(), cpu.getIRD(), ext);
+        cpu.pomDirectChargeOnly(cycles);
+        cpu.pomDirectPrefetchPoll();
+        cpu.pomDirectEndCharged();
+        return true;
+    }
+    // MOVE16 (Ax)+,(Ay)+ (execMove16PiPi): both lines proved first (16
+    // aligned bytes, one page each), readExt, four data reads then four
+    // data writes (the guard noted per word), the registers, prefetch<POLL>
+    static bool runMove16(CpuSeam& cpu, const DirectInstr& d) {
+        moira::Registers& r = cpu.pomReg();
+        if (!wordsCovered(cpu, d)) return false;
+        const unsigned ax = d.ry, ay = (cpu.getIRC() >> 12) & 7;
+        const uint32_t src = r.a[ax] & ~15u, dst = r.a[ay] & ~15u;
+        const uint8_t* ps = cpu.pomDirectProbe(src, 16, false);
+        if (!ps) return false;
+        uint32_t phys;
+        uint8_t* pd = cpu.pomDirectProbe(dst, 16, true, phys);
+        if (!pd) return false;
+        cpu.pomDirectBegin();
+        cpu.pomDirectReadExt();
+        uint8_t line[16];
+        for (int i = 0; i < 4; i++) cpu.pomDirectDataCycle();
+        std::memcpy(line, ps, 16);
+        for (int i = 0; i < 4; i++) cpu.pomDirectDataCycle();
+        std::memcpy(pd, line, 16);
+        for (uint32_t o = 0; o < 16; o += 2) cpu.pomDirectNote(phys + o, 2);
+        if (ax != ay) r.a[ax] += 16;
+        r.a[ay] += 16;
+        cpu.pomDirectPrefetchPoll();
+        cpu.pomDirectEnd(d.cycles);
+        return true;
     }
     // A shift or rotate on Dn: readD, prefetchLate<POLL> (prefetch on the
     // 68020 core), writeD of shift<C, I, S>(), CYCLES of the 68020 path

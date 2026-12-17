@@ -1273,7 +1273,15 @@ int main() {
             check(b->canEmit(0x4E71), "direct040: NOP");
             check(b->canEmit(0x40C0), "direct040: MOVE SR,D0 (supervisor; user mode is refused at run time)");
             check(b->canEmit(0x4EF9), "direct040: JMP abs.l");
-            check(!b->canEmit(0x4ED0), "direct040: JMP (A0) stays with Moira (no gate executes it)");
+            check(b->canEmit(0x4ED0), "direct040: JMP (A0) (the fuzzer's --ext templates jump through it)");
+            check(!b->canEmit(0x4EF8), "direct040: JMP abs.W stays with Moira (no gate jumps through it)");
+            check(b->canEmit(0xE048), "direct040: LSR.W #8,D0");
+            check(b->canEmit(0xE3A9), "direct040: LSL.L D1,D1");
+            check(b->canEmit(0x9EFC), "direct040: SUBA.W #imm,A7");
+            check(b->canEmit(0x61FF), "direct040: BSR.L");
+            check(!b->canEmit(0x4E74), "direct040: RTD stays with Moira (the shared IR has no RTD)");
+            check(!b->canEmit(0xF620), "direct040: MOVE16 stays with Moira (the shared IR has no MOVE16)");
+            check(b->canEmit(0xE9C5), "direct040: BFEXTU D5{...},Dn");
             check(b->canEmit(0x203A), "direct040: MOVE.L d16(PC),D0, read in program space");
             check(!b->canEmit(0x4EB0), "direct040: JSR indexed stays with Moira");
             check(b->canEmit(0x41F0), "direct040: LEA (d8,A0,Xn),A0, brief format");
@@ -1283,6 +1291,7 @@ int main() {
         for (unsigned opcode = 0; opcode <= 0xFFFF; opcode++) {
             if (b->canEmit(uint16_t(opcode)) &&
                 !jit::describeInstruction(uint16_t(opcode)).valid()) {
+                std::printf("  first claimed opcode without IR semantics: $%04X\n", opcode);
                 allNativeDescribed = false;
                 break;
             }

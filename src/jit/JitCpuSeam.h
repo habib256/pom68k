@@ -182,6 +182,19 @@ public:
         readBuffer = queue.irc;
     }
     void pomDirectBegin() { budget.penalty = 0; }
+    // pomDirectEnd() in two halves, for an instruction whose handler
+    // charges its cycles before its last prefetch (execBitFieldDn): the
+    // charge (the deadline handler may run in it, before the prefetch
+    // samples the IPL; that fetch's narrow-port penalty is not in it), then,
+    // after the prefetch, the program counters
+    void pomDirectChargeOnly(int cycles) {
+        if (pomBatchDeadline) pomDirectCharge(cycles + budget.penalty);
+        else syncCyclePenalty(cycles + budget.penalty);
+    }
+    void pomDirectEndCharged() {
+        reg.prev_pc0 = reg.pc0;
+        reg.pc0 = reg.pc - 2;
+    }
     // execute() at an idle boundary (pomJitIdle(): flags hold at most MMU
     // and SAVE_REGS): the handler, the register snapshot a fault restores,
     // the completed data cycle of a resumed instruction, advancePC0().
@@ -287,7 +300,7 @@ public:
     // pomDirectEnd()'s program counters, or, at the deadline, the handler
     // between them as pomDirectCharge() runs it.
     void pomNativeExit(u32 pc, u16 ird, u16 irc, u32 pc0Done, u32 prevPc0, u32 f, u32 cumF,
-                       bool fclData, bool due) {
+                       bool fclData, bool due, bool iplAfterCharge = false) {
         if constexpr (MOIRA_EMULATE_FC) fcl = fclData ? moira::FC::USER_DATA : moira::FC::USER_PROG;
         reg.pc = pc;
         queue.ird = ird;
@@ -304,6 +317,8 @@ public:
         reg.pc0 = pc0Done;
         reg.prev_pc0 = prevPc0;
         pomBatchDue(this);
+        // An instruction charged before its last prefetch samples the IPL after the handler
+        if (iplAfterCharge) reg.ipl = ipl;
         reg.prev_pc0 = reg.pc0;
         reg.pc0 = reg.pc - 2;
     }

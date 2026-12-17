@@ -77,7 +77,7 @@ constexpr bool nativeCompilable(Op o) {
         case Op::ClrD: case Op::NegD: case Op::NotD: case Op::ExgDD: case Op::ExgAA:
         case Op::ExgDA: case Op::LeaAi: case Op::LeaDi: case Op::Nop: case Op::ImmD:
         case Op::SccD: case Op::BitImD: case Op::BitDD: case Op::MoveImm: case Op::LeaG: case Op::MoveSrD:
-        case Op::Pea: case Op::LinkW: case Op::Unlk: case Op::ShiftD:
+        case Op::Pea: case Op::LinkW: case Op::Unlk: case Op::ShiftD: case Op::BitFieldD: case Op::Move16:
         // a data operand at (An), (An)+, -(An), (d16,An), abs.W, abs.L
         case Op::LdMove: case Op::LdMovea: case Op::LdTst: case Op::LdCmp: case Op::LdAdd:
         case Op::LdSub: case Op::LdAnd: case Op::LdOr: case Op::CmpaM: case Op::StMove:
@@ -94,7 +94,7 @@ constexpr bool nativeCall(Op o) {
     return o == Op::BsrB || o == Op::BsrW || o == Op::BsrL || o == Op::Rts || o == Op::Rtd ||
            o == Op::Jsr || o == Op::Jmp;
 }
-constexpr size_t kNativeOps = size_t(Op::BsrL) + 1;
+constexpr size_t kNativeOps = size_t(Op::Move16) + 1;
 constexpr std::array<bool, kNativeOps> nativeStartableTable() {
     std::array<bool, kNativeOps> t{};
     for (size_t i = 0; i < kNativeOps; i++) t[i] = nativeCompilable(Op(i)) || nativeTerminator(Op(i));
@@ -169,6 +169,7 @@ private:
         uint8_t words = 0;           // 0 the static ird/irc, 1 read at target, 2 read at the RTS/JSR target
         uint8_t prev = 0;            // 0 prevPc0, 1 the CPU's, 2 lastPc0 after a back edge else the CPU's
         bool fclData = false;
+        bool iplAfterCharge = false; // the instruction samples the IPL after its charge (BFxxx Dn)
     };
     struct RunRec {
         int (*code)(CpuSeam*) = nullptr;
@@ -353,6 +354,7 @@ private:
         unsigned cumF = 0;         // fetches since the iteration began
         unsigned count = 0;        // instructions since the iteration began
         bool fclData = false;      // FC pins left at user data, not user program
+        bool iplAfterCharge = false; // BFxxx Dn: its charge precedes its last prefetch
     };
     enum class StubKind : uint8_t { Exit, Due, Slow, Refuse0 };
     struct Stub { int label; StubKind kind; Post post; int cont = -1; uint32_t idx = 0; };
@@ -754,6 +756,16 @@ private:
                 a.blr(9);
                 a.addW(26, 26, 0);
                 return true;
+            case Op::BitFieldD:
+                // bitfieldD(), direct040's own, out of line (the extension
+                // word from the snapshot); its cycles into budget.accumulated
+                a.movRegX(0, 19);
+                a.movW(1, uint32_t(it.op) << 16 | word(s, it.firstExt));
+                a.ldrLiteralX(9, reinterpret_cast<uint64_t>(&bitfieldHelper));
+                a.blr(9);
+                a.addW(26, 26, 0);
+                a.subW(26, 26, 22);   // its last prefetch's narrow-port penalty is not charged (runBitField)
+                return true;
             case Op::LeaG:
                 formEa(a, s, d.mode, d.an, it.firstExt, 4, 11);
                 stA(a, 11, d.rx);
@@ -1024,6 +1036,26 @@ private:
         return true;
     }
 
+    // MOVE16 (Ax)+,(Ay)+ (runMove16): both lines proved without effect (the
+    // source's host byte in the frame's scratch slot), a store into the
+    // run's words refused, then the eight data cycles, the line, the
+    // registers
+    bool move16Body(Asm& a, const Run& s, const Item& it, int refuseL) const {
+        const unsigned ax = it.d.ry, ay = (word(s, it.firstExt) >> 12) & 7;
+        ldA(a, 1, ax); a.movW(9, ~15u); a.andW(1, 1, 9);
+        probeInto(a, 16, false, 0, reinterpret_cast<uint64_t>(&spanProbe), refuseL);
+        a.strX(0, 31, kScratch);
+        ldA(a, 1, ay); a.movW(9, ~15u); a.andW(1, 1, 9);
+        probeInto(a, 16, true, 0, reinterpret_cast<uint64_t>(&spanProbe), refuseL);
+        smcCheck(a, s, 16, refuseL);
+        dataCycles(a, 8);
+        a.ldrX(2, 31, kScratch);
+        a.ldpX(9, 10, 2, 0);
+        a.stpX(9, 10, 0, 0);
+        if (ax != ay) { ldA(a, 9, ax); a.addImmW(9, 9, 16); stA(a, 9, ax); }
+        ldA(a, 9, ay); a.addImmW(9, 9, 16); stA(a, 9, ay);
+        return true;
+    }
     // PEA, LINK.W, UNLK (runControl's PEA, runStack's LINK and UNLK): the
     // one long word on the stack, proved before any change
     bool stackBody(Asm& a, const Run& s, const Item& it, int refuseL) const {
@@ -1203,6 +1235,9 @@ private:
     // deadline (its handler is the stub's to call).
     static int chargeSlow(CpuSeam* cpu) { return cpu->pomDirectChargeStalled(); }
     static int shiftHelper(CpuSeam* cpu, uint32_t op) { return shiftD(cpu->pomReg(), uint16_t(op)); }
+    static int bitfieldHelper(CpuSeam* cpu, uint32_t opExt) {
+        return bitfieldD(cpu->pomReg(), uint16_t(opExt >> 16), uint16_t(opExt));
+    }
 
     // The common exit (x0 the CpuSeam, w1 the post's index, w2 the loop's
     // completed iterations, w3 the RTS/JSR target kept in the frame, x4 the
@@ -1219,7 +1254,8 @@ private:
         }
         const uint32_t prev = p.prev == 0 ? p.prevPc0
                             : (p.prev == 2 && iters) ? p.lastPc0 : c->pomReg().prev_pc0;
-        c->pomNativeExit(pc, ird, irc, p.pc0Done, prev, p.f, p.cumF + iters * p.loopF, p.fclData, due);
+        c->pomNativeExit(pc, ird, irc, p.pc0Done, prev, p.f, p.cumF + iters * p.loopF, p.fclData, due,
+                         p.iplAfterCharge);
         return int(p.count + iters * p.loopLen);
     }
     static int exitPlain(CpuSeam* c, uint32_t idx, uint32_t iters, uint32_t dyn, const PostRec* posts) {
@@ -1270,6 +1306,7 @@ private:
             p.pc = it.next + 2; p.ird = word(s, k); p.irc = word(s, k + 1);
             p.pc0Done = it.pc0; p.prevIdx = i - 1; p.f = it.fetches; p.cumF = it.cumF; p.count = unsigned(i) + 1;
             p.fclData = it.fclData;
+            p.iplAfterCharge = it.d.op == Op::BitFieldD;
             return p;
         };
         // A refusal before item i: the state after item i - 1
@@ -1288,8 +1325,8 @@ private:
             const Item& it = items[size_t(i)];
             const DirectInstr& d = it.d;
             a.bind(bodyL[size_t(i)]);
-            if (d.op == Op::Pea || d.op == Op::LinkW || d.op == Op::Unlk) {
-                if (!stackBody(a, s, it, refuse(i))) return false;
+            if (d.op == Op::Pea || d.op == Op::LinkW || d.op == Op::Unlk || d.op == Op::Move16) {
+                if (!(d.op == Op::Move16 ? move16Body(a, s, it, refuse(i)) : stackBody(a, s, it, refuse(i)))) return false;
                 Post p = linearPost(i);
                 charge(a, stubs, d.cycles, it.fetches, p);
                 if (i == n - 1) { Stub st{a.label(), StubKind::Exit, p}; a.b(st.label); stubs.push_back(st); }
@@ -1484,6 +1521,7 @@ private:
             if (p.prevIdx >= 0) { r.prev = 0; r.prevPc0 = items[size_t(p.prevIdx)].pc0; }
             else { r.prev = loop ? 2 : 1; r.lastPc0 = items.back().pc0; }
             r.f = p.f; r.cumF = p.cumF; r.count = p.count; r.fclData = p.fclData;
+            r.iplAfterCharge = p.iplAfterCharge;
             if (loop) { r.loopLen = loopLen; r.loopF = loopF; }
             posts.push_back(r);
             return uint32_t(posts.size() - 1);
