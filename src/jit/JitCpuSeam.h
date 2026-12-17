@@ -277,6 +277,36 @@ public:
         return {mmu.mmu040.depoch, pomJitMmuGen, pomJitDtlbEpoch, bool(reg.sr.s),
                 fcSource == 0 && !dataCycle.completed, mmu.isEnabled()};
     }
+    // A native run's exit (JitBackendNative040A64.inl): the state
+    // direct040 leaves after the instruction completed at pc0Done, of which
+    // the run kept only the clock and budget.accumulated (stored before):
+    // the function code pins of its last bus cycle, the queue (readBuffer
+    // its irc), the narrow-port penalty of its `f` fetches, the instruction
+    // ATC counter's step for the `cumF` words fetched since the run's entry
+    // when the window's translation is an ATC hit, the IPL sampled; then
+    // pomDirectEnd()'s program counters, or, at the deadline, the handler
+    // between them as pomDirectCharge() runs it.
+    void pomNativeExit(u32 pc, u16 ird, u16 irc, u32 pc0Done, u32 prevPc0, u32 f, u32 cumF,
+                       bool fclData, bool due) {
+        if constexpr (MOIRA_EMULATE_FC) fcl = fclData ? moira::FC::USER_DATA : moira::FC::USER_PROG;
+        reg.pc = pc;
+        queue.ird = ird;
+        queue.irc = irc;
+        readBuffer = irc;
+        budget.penalty = (fetchWindow.narrow ? 4 : 0) * int(f);
+        mmu.mmu040.icounter = u8((mmu.mmu040.icounter + (fetchWindow.atc ? cumF : 0)) & 3);
+        reg.ipl = ipl;
+        if (!due) {
+            reg.prev_pc0 = pc0Done;
+            reg.pc0 = pc - 2;
+            return;
+        }
+        reg.pc0 = pc0Done;
+        reg.prev_pc0 = prevPc0;
+        pomBatchDue(this);
+        reg.prev_pc0 = reg.pc0;
+        reg.pc0 = reg.pc - 2;
+    }
     // The host byte of a window address (the caller has established
     // pomDirectCoversSpan for the bytes it reads)
     const u8* pomDirectHostAt(u32 addr) const { return fetchWindow.host + (addr - fetchWindow.base); }

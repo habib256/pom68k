@@ -767,22 +767,41 @@ public:
         std::vector<uint16_t> e;
         const uint16_t dn = uint16_t(r_.below(8));
         switch (r_.below(11)) {
-        case 0: {   // BSR.S sub / BRA.S over / sub: MOVEQ; RTS|RTD
+        case 0: {   // BSR.S|.W|.L sub / BRA.S over / sub: MOVEQ; RTS|RTD
             const bool rtd = r_.chance(300);
             const uint16_t ret = rtd ? 0x4E74 : 0x4E75;
             const uint16_t skip = rtd ? 6 : 4;
-            emit(0x6102);                                   // BSR.S +2
+            switch (r_.below(3)) {
+            case 0: emit(0x6102); break;                    // BSR.S +2
+            case 1: emit(0x6100, {0x0004}); break;          // BSR.W +4
+            default: emit(0x61FF, {0x0000, 0x0006}); break; // BSR.L +6
+            }
             emit(uint16_t(0x6000 | skip));                  // BRA.S past sub
             emit(uint16_t(0x7000 | dn << 9 | (r_.w() & 0xFF)));
             if (rtd) emit(ret, {uint16_t(r_.below(3) * 2)});
             else emit(ret);
             break;
         }
-        case 1: {   // JSR (d16,PC) sub / BRA.S over / sub: ADDQ; RTS
-            emit(0x4EBA, {0x0004});                         // JSR (4,PC) -> +6
-            emit(0x6004);                                   // BRA.S +4
-            emit(uint16_t(0x5080 | r_.below(8) << 9 | dn)); // ADDQ.L #q,Dn
-            emit(0x4E75);
+        case 1: {   // JSR (d16,PC) sub / BRA.S over / sub: ADDQ; RTS — or a JMP over an ILLEGAL
+            const unsigned jk = r_.below(4);
+            const uint16_t an = uint16_t(r_.below(7));
+            if (jk == 0) {
+                emit(0x4EBA, {0x0004});                     // JSR (4,PC) -> +6
+                emit(0x6004);                               // BRA.S +4
+                emit(uint16_t(0x5080 | r_.below(8) << 9 | dn)); // ADDQ.L #q,Dn
+                emit(0x4E75);
+            } else if (jk == 1) {
+                emit(0x4EFA, {0x0004});                     // JMP (4,PC) -> +6
+                emit(0x4AFC);                               // ILLEGAL (jumped over)
+            } else {
+                // An saved, pointed past the ILLEGAL, jumped through, restored
+                emit(uint16_t(0x2F08 | an));                // MOVE.L An,-(A7)
+                emit(uint16_t(0x41FA | an << 9), {0x0006}); // LEA (6,PC),An -> +8
+                if (jk == 2) emit(uint16_t(0x4ED0 | an));   // JMP (An)
+                else emit(uint16_t(0x4EE8 | an), {0x0002}); // JMP (2,An)
+                emit(0x4AFC);                               // ILLEGAL (jumped over)
+                emit(uint16_t(0x205F | an << 9));           // MOVEA.L (A7)+,An
+            }
             break;
         }
         case 2: {   // TRAPcc / TRAPcc.W / TRAPV / TRAP #n

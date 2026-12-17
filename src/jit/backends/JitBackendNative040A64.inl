@@ -77,6 +77,7 @@ constexpr bool nativeCompilable(Op o) {
         case Op::ClrD: case Op::NegD: case Op::NotD: case Op::ExgDD: case Op::ExgAA:
         case Op::ExgDA: case Op::LeaAi: case Op::LeaDi: case Op::Nop: case Op::ImmD:
         case Op::SccD: case Op::BitImD: case Op::BitDD: case Op::MoveImm: case Op::LeaG: case Op::MoveSrD:
+        case Op::Pea: case Op::LinkW: case Op::Unlk: case Op::ShiftD:
         // a data operand at (An), (An)+, -(An), (d16,An), abs.W, abs.L
         case Op::LdMove: case Op::LdMovea: case Op::LdTst: case Op::LdCmp: case Op::LdAdd:
         case Op::LdSub: case Op::LdAnd: case Op::LdOr: case Op::CmpaM: case Op::StMove:
@@ -88,9 +89,12 @@ constexpr bool nativeCompilable(Op o) {
     }
 }
 constexpr bool nativeTerminator(Op o) { return o == Op::BccB || o == Op::BccW || o == Op::Dbcc; }
-// BSR and RTS end a run (they never start one: a run is two items at least)
-constexpr bool nativeCall(Op o) { return o == Op::BsrB || o == Op::BsrW || o == Op::Rts; }
-constexpr size_t kNativeOps = size_t(Op::MoveImm) + 1;
+// BSR, JSR, JMP and RTS end a run (they never start one: a run is two items at least)
+constexpr bool nativeCall(Op o) {
+    return o == Op::BsrB || o == Op::BsrW || o == Op::BsrL || o == Op::Rts || o == Op::Rtd ||
+           o == Op::Jsr || o == Op::Jmp;
+}
+constexpr size_t kNativeOps = size_t(Op::BsrL) + 1;
 constexpr std::array<bool, kNativeOps> nativeStartableTable() {
     std::array<bool, kNativeOps> t{};
     for (size_t i = 0; i < kNativeOps; i++) t[i] = nativeCompilable(Op(i)) || nativeTerminator(Op(i));
@@ -121,8 +125,8 @@ public:
     void flushAll() override { dropAll(); }
 
 private:
-    static constexpr int kMaxInstrs = 32;
-    static constexpr int kMaxWords = 128;
+    static constexpr int kMaxInstrs = 64;
+    static constexpr int kMaxWords = 256;
     static constexpr int kSlots = 32768;
     static constexpr uint16_t kHot = 16;
     static constexpr size_t kMinItems = 2;
@@ -152,13 +156,25 @@ private:
     // life of the code buffer, so that a run the hot index evicts is found
     // again without compiling it again
     struct Snap {
+        uint32_t base = 0;           // the snapshot's lowest address (a followed BRA may go below pc0)
         uint16_t words = 0;          // snapshot length
         uint8_t bytes[2 * kMaxWords];
+    };
+    // What an exit stub hands the common exit: the state after the
+    // instruction just completed, as compiled (emit's Post)
+    struct PostRec {
+        uint32_t pc = 0, target = 0, pc0Done = 0, prevPc0 = 0, lastPc0 = 0;
+        uint32_t f = 0, cumF = 0, count = 0, loopLen = 0, loopF = 0;
+        uint16_t ird = 0, irc = 0;
+        uint8_t words = 0;           // 0 the static ird/irc, 1 read at target, 2 read at the RTS/JSR target
+        uint8_t prev = 0;            // 0 prevPc0, 1 the CPU's, 2 lastPc0 after a back edge else the CPU's
+        bool fclData = false;
     };
     struct RunRec {
         int (*code)(CpuSeam*) = nullptr;
         bool refused = false;        // nothing worth a run starts here
         Snap snap;
+        std::vector<PostRec> posts;  // the exits of its code
     };
     // The hot index, looked up at every step: direct-mapped, backed by runs_
     struct Slot {
@@ -297,16 +313,19 @@ private:
         return k;
     }
 
+    static uint16_t snapWord(const Snap& s, uint32_t addr) {
+        const uint32_t o = addr - s.base;
+        return uint16_t(s.bytes[o] << 8 | s.bytes[o + 1]);
+    }
     static bool sameWords(CpuSeam& cpu, uint32_t pc0, const Snap& s) {
-        if (!cpu.pomDirectCoversSpan(pc0, s.words)) return true;   // not provable here: keep
-        if (cpu.getIRD() != uint16_t(s.bytes[0] << 8 | s.bytes[1])) return true;
-        return std::memcmp(cpu.pomDirectHostAt(pc0), s.bytes, 2u * s.words) == 0;
+        if (!cpu.pomDirectCoversSpan(s.base, s.words)) return true;   // not provable here: keep
+        if (cpu.getIRD() != snapWord(s, pc0)) return true;
+        return std::memcmp(cpu.pomDirectHostAt(s.base), s.bytes, 2u * s.words) == 0;
     }
     static bool enterable(CpuSeam& cpu, uint32_t pc0, const Snap& s) {
-        if (!cpu.pomDirectCoversSpan(pc0, s.words)) return false;
-        if (cpu.getIRD() != uint16_t(s.bytes[0] << 8 | s.bytes[1]) ||
-            cpu.getIRC() != uint16_t(s.bytes[2] << 8 | s.bytes[3])) return false;
-        return std::memcmp(cpu.pomDirectHostAt(pc0), s.bytes, 2u * s.words) == 0;
+        if (!cpu.pomDirectCoversSpan(s.base, s.words)) return false;
+        if (cpu.getIRD() != snapWord(s, pc0) || cpu.getIRC() != snapWord(s, pc0 + 2)) return false;
+        return std::memcmp(cpu.pomDirectHostAt(s.base), s.bytes, 2u * s.words) == 0;
     }
 
     // ── Compilation ─────────────────────────────────────────────────────
@@ -317,7 +336,8 @@ private:
         uint32_t next = 0;     // address of the next opcode
         unsigned fetches = 0;  // words fetched when it falls through
         unsigned cumF = 0;     // fetches of items 0..this (falling through)
-        unsigned firstExt = 0; // word index of its first extension word
+        unsigned firstExt = 0; // word index of its first extension word (from the snapshot's base)
+        bool follow = false;   // a BRA the run follows to its target, the next item
         bool fclData = false;  // its last bus cycle is a data write (-(An) store)
     };
     // What the CPU holds after an instruction: the exit stubs store it
@@ -335,7 +355,7 @@ private:
         bool fclData = false;      // FC pins left at user data, not user program
     };
     enum class StubKind : uint8_t { Exit, Due, Slow, Refuse0 };
-    struct Stub { int label; StubKind kind; Post post; int cont = -1, exitL = -1, dueL = -1; };
+    struct Stub { int label; StubKind kind; Post post; int cont = -1; uint32_t idx = 0; };
 
     static bool compilable(Op o) { return nativeCompilable(o); }
     static bool terminator(Op o) { return nativeTerminator(o); }
@@ -353,7 +373,9 @@ private:
     }
     // The frame's scratch slot (sp + kScratch)
     static constexpr uint32_t kScratch = 96;
-    static constexpr uint32_t kTarget = 104;   // RTS: its return address
+    static constexpr uint32_t kTarget = 104;   // RTS, JSR (An): the target
+    static constexpr uint32_t kSlowIdx = 112;  // the stalled charge: its post's index
+    static constexpr uint32_t kSlowRet = 120;  // and its continuation
     // The modes a run addresses itself; indexed and PC-relative stay with direct040
     static bool nativeMode(uint8_t m) { return m == 2 || m == 3 || m == 4 || m == 5 || m == 6 || m == 7 || m == 8; }
 
@@ -388,7 +410,7 @@ private:
     }
 
     // What the emitter reads of a run: its address and its words
-    struct Run { uint32_t pc0; uint16_t words; const uint8_t* bytes; };
+    struct Run { uint32_t pc0; uint32_t base; uint16_t words; const uint8_t* bytes; };
 
     // An indexed operand in the 68020's full format stays with direct040
     // (and Moira), and so does a MOVE whose destination is indexed by the
@@ -408,8 +430,18 @@ private:
         return true;
     }
     static uint32_t callTarget(CpuSeam& cpu, uint32_t pc, Op o, uint16_t op) {
+        auto ext = [&](unsigned k) { return cpu.pomDirectPeek(pc + 2 + 2 * k); };
         if (o == Op::BsrB) return pc + 2 + uint32_t(int32_t(int8_t(op & 0xFF)));
-        if (o == Op::BsrW) return pc + 2 + uint32_t(int32_t(int16_t(cpu.pomDirectPeek(pc + 2))));
+        if (o == Op::BsrW) return pc + 2 + uint32_t(int32_t(int16_t(ext(0))));
+        if (o == Op::BsrL) return pc + 2 + (uint32_t(ext(0)) << 16 | ext(1));
+        if (o == Op::Jsr || o == Op::Jmp) {
+            switch (decode(op).mode) {
+                case 7: return uint32_t(int32_t(int16_t(ext(0))));
+                case 8: return uint32_t(ext(0)) << 16 | ext(1);
+                case 9: return pc + 2 + uint32_t(int32_t(int16_t(ext(0))));
+                default: return 0;   // (An), (d16,An): at run time
+            }
+        }
         return 0;
     }
 
@@ -421,43 +453,68 @@ private:
         uint32_t pc = pc0;
         unsigned cum = 0;
         bool loop = false;
+        // The snapshot's span [lo, hi): every item's words and the two after
+        uint32_t lo = pc0, hi = pc0;
         for (int i = 0; i < kMaxInstrs; i++) {
             if (!cpu.pomDirectCoversSpan(pc, 1)) break;
             const uint16_t op = cpu.pomDirectPeek(pc);
             DirectInstr d = decode(op);
             if (!compilable(d.op) && !terminator(d.op) && !(callOp(d.op) && i > 0)) break;
             if (!cpu.pomDirectCoversSpan(pc, d.words + 2u)) break;   // its words and the two after
-            if ((pc + 2u * d.words + 4 - pc0) / 2 > kMaxWords) break;
+            const uint32_t nlo = pc < lo ? pc : lo;
+            const uint32_t nhi = pc + 2u * d.words + 4 > hi ? pc + 2u * d.words + 4 : hi;
+            if ((nhi - nlo) / 2 > kMaxWords || !cpu.pomDirectCoversSpan(nlo, (nhi - nlo) / 2)) break;
             if (memoryOp(d.op) && !nativeMode(d.mode)) break;
             if (d.op == Op::MoveMM && !nativeMode(d.dm)) break;
             if (!extOk(cpu, pc, d)) break;
-            if ((d.op == Op::BsrB || d.op == Op::BsrW) && (callTarget(cpu, pc, d.op, op) & 1)) break;
+            if ((d.op == Op::BsrB || d.op == Op::BsrW || d.op == Op::BsrL || d.op == Op::Jsr || d.op == Op::Jmp) &&
+                (callTarget(cpu, pc, d.op, op) & 1)) break;
+            lo = nlo; hi = nhi;
             Item it;
             it.d = d; it.op = op; it.pc0 = pc; it.next = pc + 2u * d.words;
-            it.fetches = d.words; cum += d.words; it.cumF = cum;
-            it.firstExt = (pc + 2 - pc0) / 2;
+            it.fetches = d.words;
             it.fclData = (d.op == Op::StMove && d.mode == 4) || d.op == Op::Rmw || d.op == Op::ClrM ||
-                         (d.op == Op::MoveMM && d.dm == 4);
-            items.push_back(it);
+                         (d.op == Op::MoveMM && d.dm == 4) || (d.op == Op::Pea && d.mode != 7 && d.mode != 8);
             pc = it.next;
-            if (callOp(d.op)) break;
+            bool stop = callOp(d.op);
             if (terminator(d.op)) {
                 // A branch back to the run's start is its loop; past a Bcc
-                // not taken the run goes on; nothing follows BRA or DBcc
-                if (branchTarget(cpu, it) == pc0) { loop = true; break; }
-                if (d.op == Op::Dbcc || (it.op & 0x0F00) == 0) break;
+                // not taken the run goes on; after DBcc it ends; BRA to an
+                // even address no item of the run holds yet is followed
+                // (its words joining the snapshot), else it ends the run
+                const uint32_t t = branchTarget(cpu, it);
+                if (t == pc0) loop = true;
+                else if (d.op != Op::Dbcc && (it.op & 0x0F00) == 0) {
+                    bool seen = (t & 1) != 0;
+                    for (const Item& o : items) seen |= o.pc0 == t;
+                    if (!seen && i + 1 < kMaxInstrs) { it.follow = true; it.fetches = 2; pc = t; }
+                }
+                stop = loop || d.op == Op::Dbcc || ((it.op & 0x0F00) == 0 && !it.follow);
             }
+            cum += it.fetches; it.cumF = cum;
+            items.push_back(it);
+            if (stop) break;
+        }
+        // A BRA whose target the run could not take in ends it instead
+        if (!items.empty() && items.back().follow) {
+            Item& b = items.back();
+            b.follow = false; b.fetches = b.d.words; b.cumF = b.cumF - 2 + b.d.words;
         }
         if (items.empty()) return false;
         if (items.size() < kMinItems && !loop) return false;   // a short run costs more to enter than it saves
         if (items[0].pc0 != pc0) return false;
-        // The snapshot: every word from the first opcode to the two after the last
-        sn.words = uint16_t((items.back().next + 4 - pc0) / 2);
-        std::memcpy(sn.bytes, cpu.pomDirectHostAt(pc0), 2u * sn.words);
+        // The snapshot: from the lowest item to the two words after the highest
+        lo = pc0; hi = pc0;
+        for (const Item& o : items) { lo = o.pc0 < lo ? o.pc0 : lo; hi = o.next + 4 > hi ? o.next + 4 : hi; }
+        sn.base = lo;
+        sn.words = uint16_t((hi - lo) / 2);
+        std::memcpy(sn.bytes, cpu.pomDirectHostAt(lo), 2u * sn.words);
+        for (Item& o : items) o.firstExt = (o.pc0 + 2 - lo) / 2;
         if (cpu.getIRD() != items[0].op) return false;
 
         Asm a;
-        if (!emit(a, Run{pc0, sn.words, sn.bytes}, items, loop)) return false;
+        rec.posts.clear();
+        if (!emit(a, Run{pc0, lo, sn.words, sn.bytes}, items, loop, rec.posts)) return false;
         if (!a.finish()) return false;
         if (buf_.used() + a.byteSize() + 64 > buf_.capacity()) { if constexpr (kStats) st_.drops++; dropAll(); return false; }
         if (!buf_.makeWritable()) return false;
@@ -581,6 +638,11 @@ private:
         }
     }
 
+    // ADDA/SUBA/CMPA #imm: the immediate, sign-extended from a word
+    static uint32_t immA(const Run& s, const Item& it) {
+        const uint16_t w = word(s, it.firstExt);
+        return it.d.size == 4 ? uint32_t(w) << 16 | word(s, it.firstExt + 1) : uint32_t(int32_t(int16_t(w)));
+    }
     // The operation of a register instruction (runReg's switch)
     bool body(Asm& a, const Run& s, const Item& it) const {
         const DirectInstr& d = it.d;
@@ -625,12 +687,14 @@ private:
                 moveFlags(a, sz, 9); writeD(a, d.ry, sz, 9);
                 return true;
             case Op::AddaR: case Op::SubaR:
-                ldR(a, 9, d.ry); if (sz == 2) a.sxtH(9, 9); ldA(a, 10, d.rx);
+                if (d.sub) a.movW(9, immA(s, it)); else { ldR(a, 9, d.ry); if (sz == 2) a.sxtH(9, 9); }
+                ldA(a, 10, d.rx);
                 if (d.op == Op::AddaR) a.addW(10, 10, 9); else a.subW(10, 10, 9);
                 stA(a, 10, d.rx);
                 return true;
             case Op::CmpaR:
-                ldR(a, 9, d.ry); if (sz == 2) a.sxtH(9, 9); ldA(a, 10, d.rx);
+                if (d.sub) a.movW(9, immA(s, it)); else { ldR(a, 9, d.ry); if (sz == 2) a.sxtH(9, 9); }
+                ldA(a, 10, d.rx);
                 arith(a, 4, true, false, false);
                 return true;
             case Op::ExtW:
@@ -681,6 +745,15 @@ private:
                 writeD(a, d.ry, 2, 9);
                 return true;
             }
+            case Op::ShiftD:
+                // shiftD(), direct040's own, out of line; its cycles (a count
+                // in Dx makes them dynamic) into budget.accumulated
+                a.movRegX(0, 19);
+                a.movW(1, it.op);
+                a.ldrLiteralX(9, reinterpret_cast<uint64_t>(&shiftHelper));
+                a.blr(9);
+                a.addW(26, 26, 0);
+                return true;
             case Op::LeaG:
                 formEa(a, s, d.mode, d.an, it.firstExt, 4, 11);
                 stA(a, 11, d.rx);
@@ -752,7 +825,7 @@ private:
     // extension word's address. Indexed: the brief format (compileRun
     // proved it), base + d8 + Xn.size << scale. Temporaries w9, w10.
     void formEa(Asm& a, const Run& s, uint8_t mode, uint8_t an, unsigned e, uint32_t step, unsigned rd) const {
-        const uint32_t extAt = s.pc0 + 2u * e;
+        const uint32_t extAt = s.base + 2u * e;
         switch (mode) {
             case 2: case 3: ldA(a, rd, an); break;
             case 4: ldA(a, rd, an); a.subImmW(rd, rd, step); break;
@@ -951,6 +1024,44 @@ private:
         return true;
     }
 
+    // PEA, LINK.W, UNLK (runControl's PEA, runStack's LINK and UNLK): the
+    // one long word on the stack, proved before any change
+    bool stackBody(Asm& a, const Run& s, const Item& it, int refuseL) const {
+        const DirectInstr& d = it.d;
+        if (d.op == Op::Unlk) {
+            // sp = An, the read at it, An = the long word, sp += 4 unless An is A7
+            ldA(a, 1, d.ry);
+            probeInto(a, 4, false, 1, reinterpret_cast<uint64_t>(&spanProbe), refuseL);
+            loadBE(a, 9, 0, 0, 4);
+            ldA(a, 10, d.ry);
+            if (d.ry != 7) a.addImmW(10, 10, 4);
+            stA(a, 10, 7);
+            stA(a, 9, d.ry);
+            return true;
+        }
+        ldA(a, 1, 7); a.subImmW(1, 1, 4);
+        probeInto(a, 4, true, 0, reinterpret_cast<uint64_t>(&spanProbe), refuseL);
+        smcCheck(a, s, 4, refuseL);
+        dataCycles(a, 1);
+        if (d.op == Op::Pea) {
+            formEa(a, s, d.mode, d.an, it.firstExt, 4, 11);
+            ldA(a, 10, 7); a.subImmW(10, 10, 4); stA(a, 10, 7);
+            storeBE(a, 11, 0, 0, 4);
+            return true;
+        }
+        // LINK.W An,#d: push An (A7 - 4 for A7 on the 68040), An = the new
+        // sp, sp += d
+        ldA(a, 11, d.ry);
+        if (d.ry == 7) a.subImmW(11, 11, 4);
+        storeBE(a, 11, 0, 0, 4);
+        ldA(a, 9, 7); a.subImmW(9, 9, 4);
+        stA(a, 9, d.ry);
+        a.movW(10, uint32_t(int32_t(int16_t(word(s, it.firstExt)))));
+        a.addW(9, 9, 10);
+        stA(a, 9, 7);
+        return true;
+    }
+
     // runLoad and runStore on their window path (Plain), the probe a call.
     // Every refusal is decided before the first change.
     bool memBody(Asm& a, const Run& s, const Item& it, int refuseL) const {
@@ -1070,7 +1181,7 @@ private:
         Stub dueS{a.label(), StubKind::Due, post};
         Stub slowS{a.label(), StubKind::Slow, post};
         const int cont = a.label();
-        slowS.cont = cont; slowS.exitL = exitS.label; slowS.dueL = dueS.label;
+        slowS.cont = cont;
         a.cmpImmW(26, 2);
         a.bCond(Asm::LT, slowS.label);
         // step = accumulated & ~1, accumulated -= step, stalled = 0, clock += step
@@ -1091,19 +1202,43 @@ private:
     // the cycles added and is below 2. 0: go on, 1: the slice's end, 2: the
     // deadline (its handler is the stub's to call).
     static int chargeSlow(CpuSeam* cpu) { return cpu->pomDirectChargeStalled(); }
+    static int shiftHelper(CpuSeam* cpu, uint32_t op) { return shiftD(cpu->pomReg(), uint16_t(op)); }
 
-    bool emit(Asm& a, const Run& s, const std::vector<Item>& items, bool loop) const {
+    // The common exit (x0 the CpuSeam, w1 the post's index, w2 the loop's
+    // completed iterations, w3 the RTS/JSR target kept in the frame, x4 the
+    // run's posts): the state after the instruction, then pomDirectEnd()'s
+    // program counters or the deadline handler between them. The clock and
+    // budget.accumulated are stored. Returns the instructions retired.
+    static int exitAt(CpuSeam* c, uint32_t idx, uint32_t iters, uint32_t dyn, const PostRec* posts, bool due) {
+        const PostRec& p = posts[idx];
+        uint32_t pc = p.pc;
+        uint16_t ird = p.ird, irc = p.irc;
+        if (p.words) {
+            const uint32_t t = p.words == 2 ? dyn : p.target;
+            pc = t + 2; ird = c->pomDirectPeek(t); irc = c->pomDirectPeek(t + 2);
+        }
+        const uint32_t prev = p.prev == 0 ? p.prevPc0
+                            : (p.prev == 2 && iters) ? p.lastPc0 : c->pomReg().prev_pc0;
+        c->pomNativeExit(pc, ird, irc, p.pc0Done, prev, p.f, p.cumF + iters * p.loopF, p.fclData, due);
+        return int(p.count + iters * p.loopLen);
+    }
+    static int exitPlain(CpuSeam* c, uint32_t idx, uint32_t iters, uint32_t dyn, const PostRec* posts) {
+        return exitAt(c, idx, iters, dyn, posts, false);
+    }
+    static int exitDue(CpuSeam* c, uint32_t idx, uint32_t iters, uint32_t dyn, const PostRec* posts) {
+        return exitAt(c, idx, iters, dyn, posts, true);
+    }
+
+    bool emit(Asm& a, const Run& s, const std::vector<Item>& items, bool loop, std::vector<PostRec>& posts) const {
         const int n = int(items.size());
         unsigned loopF = 0;
         std::vector<Stub> stubs;
         std::vector<int> bodyL(static_cast<size_t>(n));
         for (int i = 0; i < n; i++) bodyL[size_t(i)] = a.label();
         const int ret0 = a.label();
-        const int tail = a.label();
-        const int tailDue = a.label();
 
         // Prologue
-        a.stpPreX(29, 30, 31, -112);   // [sp, #96]: the scratch slot
+        a.stpPreX(29, 30, 31, -128);   // [sp, #96..127]: the scratch, target, slow index and slow return slots
         a.stpX(19, 20, 31, 16); a.stpX(21, 22, 31, 32); a.stpX(23, 24, 31, 48);
         a.stpX(25, 26, 31, 64); a.stpX(27, 28, 31, 80);
         a.movRegX(19, 0);
@@ -1117,12 +1252,21 @@ private:
         ldrHot(a, L_, 28, L_.clock, 8);
         // x27 = the host byte of the run's first word
         ldrFar(a, 9, L_.fwHost, 8); ldrFar(a, 10, L_.fwBase, 4);
-        a.movW(11, s.pc0); a.subW(11, 11, 10); a.addXuxtw(27, 9, 11);
+        a.movW(11, s.base); a.subW(11, 11, 10); a.addXuxtw(27, 9, 11);
 
         auto linearPost = [&](int i) {
             const Item& it = items[size_t(i)];
             Post p;
-            const unsigned k = (it.next - s.pc0) / 2;
+            if (it.follow) {
+                // a followed BRA: the state after it is the taken branch's
+                const uint32_t t = it.pc0 + 2 + (it.d.op == Op::BccB ? uint32_t(int32_t(int8_t(it.op & 0xFF)))
+                                                                    : uint32_t(int32_t(int16_t(word(s, it.firstExt)))));
+                const unsigned k = (t - s.base) / 2;
+                p.pc = t + 2; p.ird = word(s, k); p.irc = word(s, k + 1);
+                p.pc0Done = it.pc0; p.prevIdx = i - 1; p.f = 2; p.cumF = it.cumF; p.count = unsigned(i) + 1;
+                return p;
+            }
+            const unsigned k = (it.next - s.base) / 2;
             p.pc = it.next + 2; p.ird = word(s, k); p.irc = word(s, k + 1);
             p.pc0Done = it.pc0; p.prevIdx = i - 1; p.f = it.fetches; p.cumF = it.cumF; p.count = unsigned(i) + 1;
             p.fclData = it.fclData;
@@ -1144,6 +1288,13 @@ private:
             const Item& it = items[size_t(i)];
             const DirectInstr& d = it.d;
             a.bind(bodyL[size_t(i)]);
+            if (d.op == Op::Pea || d.op == Op::LinkW || d.op == Op::Unlk) {
+                if (!stackBody(a, s, it, refuse(i))) return false;
+                Post p = linearPost(i);
+                charge(a, stubs, d.cycles, it.fetches, p);
+                if (i == n - 1) { Stub st{a.label(), StubKind::Exit, p}; a.b(st.label); stubs.push_back(st); }
+                continue;
+            }
             if (memoryOp(d.op)) {
                 const int refuseL = refuse(i);
                 const bool ok = d.op == Op::MoveMM ? moveMMBody(a, s, it, refuseL)
@@ -1170,7 +1321,44 @@ private:
                     a.subW(17, w, 14); a.cmpW(17, 16); a.bCond(Asm::CS, refuseL);
                     a.addImmW(17, 17, 2); a.cmpW(17, 16); a.bCond(Asm::CS, refuseL);
                 };
-                if (d.op == Op::Rts) {
+                if (d.op == Op::Jsr || d.op == Op::Jmp) {
+                    // execJsr / execJmp: computeEA<SKIP_LAST_RD> (abs.L reads
+                    // one word), JSR's push of the next instruction's
+                    // address, fullPrefetch at the target
+                    p.f = d.mode == 8 ? 3u : 2u;
+                    p.cumF = it.cumF - it.fetches + p.f;
+                    const bool dyn = d.mode == 2 || d.mode == 5;
+                    uint32_t target = 0;
+                    bool inSnap = false;
+                    if (d.op == Op::Jsr) {
+                        ldA(a, 1, 7); a.subImmW(1, 1, 4);
+                        probeInto(a, 4, true, 0, reinterpret_cast<uint64_t>(&spanProbe), refuseL);
+                        smcCheck(a, s, 4, refuseL);
+                        a.strX(0, 31, kScratch);
+                    }
+                    if (dyn) {
+                        formEa(a, s, d.mode, d.an, it.firstExt, 4, 12);
+                        a.ubfxW(3, 12, 0, 1); a.cbnzW(3, refuseL);
+                        nearReg(12);
+                        a.strW(12, 31, kTarget);
+                        p.dynamic = true;
+                    } else {
+                        const uint16_t e0 = word(s, it.firstExt);
+                        target = d.mode == 7 ? uint32_t(int32_t(int16_t(e0)))
+                               : d.mode == 8 ? uint32_t(e0) << 16 | word(s, it.firstExt + 1)
+                               : it.pc0 + 2 + uint32_t(int32_t(int16_t(e0)));
+                        inSnap = target >= s.base && target + 4 <= s.base + 2u * s.words;
+                        if (!inSnap) { a.movW(9, target); nearReg(9); }
+                        p.pc = target + 2; p.target = target; p.runtime = !inSnap;
+                        if (inSnap) { const unsigned k = (target - s.base) / 2; p.ird = word(s, k); p.irc = word(s, k + 1); }
+                    }
+                    if (d.op == Op::Jsr) {
+                        dataCycles(a, 1);
+                        ldA(a, 10, 7); a.subImmW(10, 10, 4); stA(a, 10, 7);
+                        a.ldrX(0, 31, kScratch);
+                        a.movW(9, it.next); storeBE(a, 9, 0, 0, 4);
+                    }
+                } else if (d.op == Op::Rts || d.op == Op::Rtd) {
                     ldA(a, 1, 7);
                     probeInto(a, 4, false, 0, reinterpret_cast<uint64_t>(&spanProbe), refuseL);
                     loadBE(a, 9, 0, 0, 4);
@@ -1178,24 +1366,34 @@ private:
                     nearReg(9);
                     a.strW(9, 31, kTarget);
                     dataCycles(a, 1);
-                    ldA(a, 10, 7); a.addImmW(10, 10, 4); stA(a, 10, 7);
+                    if (d.op == Op::Rtd) {
+                        // sp += 4 + d, d the queue's irc (no read)
+                        ldA(a, 10, 7);
+                        a.movW(11, 4u + uint32_t(int32_t(int16_t(word(s, it.firstExt)))));
+                        a.addW(10, 10, 11);
+                        stA(a, 10, 7);
+                    } else {
+                        ldA(a, 10, 7); a.addImmW(10, 10, 4); stA(a, 10, 7);
+                    }
                     p.dynamic = true;
                 } else {
                     const uint32_t target = it.pc0 + 2 + (d.op == Op::BsrB ? uint32_t(int32_t(int8_t(it.op & 0xFF)))
-                                                                           : uint32_t(int32_t(int16_t(word(s, it.firstExt)))));
-                    const uint32_t ret = it.pc0 + (d.op == Op::BsrW ? 4u : 2u);
+                                                        : d.op == Op::BsrW ? uint32_t(int32_t(int16_t(word(s, it.firstExt))))
+                                                        : uint32_t(word(s, it.firstExt)) << 16 | word(s, it.firstExt + 1));
+                    const uint32_t ret = it.pc0 + (d.op == Op::BsrW ? 4u : d.op == Op::BsrL ? 6u : 2u);
+                    if (d.op == Op::BsrL) { p.f = 3; p.cumF = it.cumF - it.fetches + 3; }   // its readExt
                     ldA(a, 1, 7); a.subImmW(1, 1, 4);
                     probeInto(a, 4, true, 0, reinterpret_cast<uint64_t>(&spanProbe), refuseL);
                     smcCheck(a, s, 4, refuseL);
-                    const bool inSnap = target >= s.pc0 && target + 4 <= s.pc0 + 2u * s.words;
+                    const bool inSnap = target >= s.base && target + 4 <= s.base + 2u * s.words;
                     if (!inSnap) { a.movW(9, target); nearReg(9); }
                     dataCycles(a, 1);
                     ldA(a, 10, 7); a.subImmW(10, 10, 4); stA(a, 10, 7);
                     a.movW(9, ret); storeBE(a, 9, 0, 0, 4);
                     p.pc = target + 2; p.target = target; p.runtime = !inSnap;
-                    if (inSnap) { const unsigned k = (target - s.pc0) / 2; p.ird = word(s, k); p.irc = word(s, k + 1); }
+                    if (inSnap) { const unsigned k = (target - s.base) / 2; p.ird = word(s, k); p.irc = word(s, k + 1); }
                 }
-                charge(a, stubs, d.cycles, 2, p);
+                charge(a, stubs, d.cycles, p.f, p);
                 Stub st{a.label(), StubKind::Exit, p}; a.b(st.label); stubs.push_back(st);
                 continue;
             }
@@ -1211,17 +1409,23 @@ private:
                 if (i == n - 1) { Stub st{a.label(), StubKind::Exit, p}; a.b(st.label); stubs.push_back(st); }
                 continue;
             }
+            if (it.follow) {
+                // A BRA the run follows: taken (10 cycles, two fetches at
+                // the target, which the snapshot holds), then the next item
+                charge(a, stubs, 10, 2, linearPost(i));
+                continue;
+            }
             // Bcc, BRA, DBcc: taken, the run's loop when it is the last item
             // and goes back to the start, else an exit; Bcc not taken goes on
             const bool last = i == n - 1, back = last && loop;
             const uint32_t target = d.op == Op::BccB ? it.pc0 + 2 + uint32_t(int32_t(int8_t(it.op & 0xFF)))
                                                      : it.pc0 + 2 + uint32_t(int32_t(int16_t(word(s, it.firstExt))));
             const unsigned cumBefore = it.cumF - it.fetches;
-            const bool inSnap = target >= s.pc0 && target + 4 <= s.pc0 + 2u * s.words;
+            const bool inSnap = target >= s.base && target + 4 <= s.base + 2u * s.words;
             Post taken;
             taken.pc = target + 2; taken.target = target;
             taken.runtime = !inSnap;
-            if (inSnap) { const unsigned k = (target - s.pc0) / 2; taken.ird = word(s, k); taken.irc = word(s, k + 1); }
+            if (inSnap) { const unsigned k = (target - s.base) / 2; taken.ird = word(s, k); taken.irc = word(s, k + 1); }
             taken.pc0Done = it.pc0; taken.prevIdx = i - 1; taken.f = 2; taken.cumF = cumBefore + 2;
             taken.count = unsigned(i) + 1;
             const int refuseL = refuse(i);
@@ -1270,151 +1474,103 @@ private:
             takenEnd(d.imm == 0 ? 10 : 6);
         }
 
-        // Stubs: set the exit registers, then the common tail
-        //   w9 pc, w10 ird, w11 irc, w12 pc0 of the completed instruction,
-        //   w13 its predecessor's (Due), w14 its fetches, w16 fetches since
-        //   entry, w17 instructions since entry
+        // Stubs: the index of their post, then a common tail
         const unsigned loopLen = unsigned(n);
+        auto record = [&](const Post& p) {
+            PostRec r;
+            r.pc = p.pc; r.ird = p.ird; r.irc = p.irc; r.target = p.target;
+            r.words = p.dynamic ? 2 : p.runtime ? 1 : 0;
+            r.pc0Done = p.pc0Done;
+            if (p.prevIdx >= 0) { r.prev = 0; r.prevPc0 = items[size_t(p.prevIdx)].pc0; }
+            else { r.prev = loop ? 2 : 1; r.lastPc0 = items.back().pc0; }
+            r.f = p.f; r.cumF = p.cumF; r.count = p.count; r.fclData = p.fclData;
+            if (loop) { r.loopLen = loopLen; r.loopF = loopF; }
+            posts.push_back(r);
+            return uint32_t(posts.size() - 1);
+        };
+        const int exitTail = a.label(), dueTail = a.label(), slowTail = a.label();
         for (size_t k = 0; k < stubs.size(); k++) {
             const Stub st = stubs[k];
             a.bind(st.label);
-            if (st.kind == StubKind::Slow) {
-                strHot(a, L_, 26, L_.accumulated, 4);
-                strHot(a, L_, 28, L_.clock, 8);
-                a.movRegX(0, 19);
-                a.ldrLiteralX(9, reinterpret_cast<uint64_t>(&chargeSlow));
-                a.blr(9);
-                ldrHot(a, L_, 26, L_.accumulated, 4);
-                ldrHot(a, L_, 28, L_.clock, 8);
-                a.cbzW(0, st.cont);
-                a.cmpImmW(0, 2);
-                a.bCond(Asm::EQ, st.dueL);
-                a.b(st.exitL);
-                continue;
-            }
             if (st.kind == StubKind::Refuse0) {
                 if (loop) {
                     // after a back edge: the state after the loop's branch
                     a.cbzW(21, ret0);
                     Post p;
-                    p.pc = s.pc0 + 2; p.ird = word(s, 0); p.irc = word(s, 1);
+                    p.pc = s.pc0 + 2; p.ird = word(s, (s.pc0 - s.base) / 2); p.irc = word(s, (s.pc0 - s.base) / 2 + 1);
                     p.pc0Done = items.back().pc0; p.prevIdx = n - 2; p.f = 2; p.cumF = 0; p.count = 0;
-                    emitPost(a, s, items, p, loop, loopLen, loopF);
-                    a.b(tail);
+                    a.movW(1, record(p));
+                    a.b(exitTail);
                 } else {
                     a.b(ret0);
                 }
                 continue;
             }
-            emitPost(a, s, items, st.post, loop, loopLen, loopF);
-            a.b(st.kind == StubKind::Due ? tailDue : tail);
+            // one post for the three stubs of a charge (Exit, Due, Slow in that order)
+            if (st.kind == StubKind::Exit && k + 2 < stubs.size() && stubs[k + 1].kind == StubKind::Due &&
+                stubs[k + 2].kind == StubKind::Slow) {
+                const uint32_t idx = record(st.post);
+                stubs[k + 1].idx = idx; stubs[k + 2].idx = idx;
+                a.movW(1, idx); a.b(exitTail);
+                continue;
+            }
+            if (st.kind == StubKind::Due) { a.movW(1, st.idx); a.b(dueTail); continue; }
+            if (st.kind == StubKind::Slow) { a.movW(1, st.idx); a.bl(slowTail); a.b(st.cont); continue; }
+            a.movW(1, record(st.post)); a.b(exitTail);
         }
 
-        // The common tail
-        auto storeCommon = [&] {
-            strHot(a, L_, 28, L_.clock, 8);
-            strHot(a, L_, 26, L_.accumulated, 4);
-            strHot(a, L_, 9, L_.pc, 4);
-            strHot(a, L_, 10, L_.ird, 2);
-            strHot(a, L_, 11, L_.irc, 2);
-            strHot(a, L_, 11, L_.readBuffer, 2);
-            a.mulW(9, 22, 14);
-            strHot(a, L_, 9, L_.penalty, 4);
-            ldrFar(a, 9, L_.icounter, 1);
-            a.emit(0x1B000000u | (16u << 16) | (9u << 10) | (23u << 5) | 9u);   // MADD w9, w23, w16, w9
-            a.movW(10, 3); a.andW(9, 9, 10);
-            strFar(a, 9, L_.icounter, 1);
-            ldrHot(a, L_, 9, L_.ipl, 1);
-            strHot(a, L_, 9, L_.regIpl, 1);
-        };
         auto epilogue = [&](unsigned countReg) {
             a.movRegW(0, countReg);
             a.ldpX(19, 20, 31, 16); a.ldpX(21, 22, 31, 32); a.ldpX(23, 24, 31, 48);
             a.ldpX(25, 26, 31, 64); a.ldpX(27, 28, 31, 80);
-            a.ldpPostX(29, 30, 31, 112);
+            a.ldpPostX(29, 30, 31, 128);
             a.ret();
         };
-        a.bind(tail);
-        storeCommon();
-        // pomDirectEnd: prev_pc0 = pc0 (the completed instruction), pc0 = pc - 2
-        strHot(a, L_, 12, L_.prevPc0, 4);
-        ldrHot(a, L_, 9, L_.pc, 4); a.subImmW(9, 9, 2); strHot(a, L_, 9, L_.pc0, 4);
-        epilogue(17);
-
-        a.bind(tailDue);
-        storeCommon();
-        // the handler runs inside pomDirectEnd's charge, before pc0 moves
-        strHot(a, L_, 12, L_.pc0, 4);
-        strHot(a, L_, 13, L_.prevPc0, 4);
-        a.movRegW(21, 17);
-        a.movRegX(0, 19);
-        ldrFar(a, 9, L_.batchDue, 8);
-        a.blr(9);
-        ldrHot(a, L_, 12, L_.pc0, 4);
-        strHot(a, L_, 12, L_.prevPc0, 4);
-        ldrHot(a, L_, 9, L_.pc, 4); a.subImmW(9, 9, 2); strHot(a, L_, 9, L_.pc0, 4);
-        epilogue(21);
+        // The posts' address is final once every stub has recorded its own
+        auto callExit = [&](uint64_t fn) {
+            strHot(a, L_, 28, L_.clock, 8);
+            strHot(a, L_, 26, L_.accumulated, 4);
+            a.movRegX(0, 19);
+            a.movRegW(2, 21);
+            a.ldrW(3, 31, kTarget);
+            a.ldrLiteralX(4, reinterpret_cast<uint64_t>(posts.data()));
+            a.ldrLiteralX(9, fn);
+            a.blr(9);
+            epilogue(0);
+        };
+        a.bind(exitTail);
+        callExit(reinterpret_cast<uint64_t>(&exitPlain));
+        a.bind(dueTail);
+        callExit(reinterpret_cast<uint64_t>(&exitDue));
+        // The stalled charge: pomDirectChargeStalled(); 0 returns to the
+        // charge's continuation, 1 is the slice's end, 2 the deadline
+        {
+            const int stalled = a.label();
+            a.bind(slowTail);
+            a.strW(1, 31, kSlowIdx);
+            a.strX(30, 31, kSlowRet);
+            strHot(a, L_, 26, L_.accumulated, 4);
+            strHot(a, L_, 28, L_.clock, 8);
+            a.movRegX(0, 19);
+            a.ldrLiteralX(9, reinterpret_cast<uint64_t>(&chargeSlow));
+            a.blr(9);
+            ldrHot(a, L_, 26, L_.accumulated, 4);
+            ldrHot(a, L_, 28, L_.clock, 8);
+            a.ldrX(30, 31, kSlowRet);
+            a.cbnzW(0, stalled);
+            a.ret();
+            a.bind(stalled);
+            a.ldrW(1, 31, kSlowIdx);
+            a.cmpImmW(0, 2);
+            a.bCond(Asm::EQ, dueTail);
+            a.b(exitTail);
+        }
 
         a.bind(ret0);
-        a.movW(17, 0);
-        epilogue(17);
+        epilogue(31);
         return true;
     }
 
-    // Exit registers for a Post (see emit)
-    void emitPost(Asm& a, const Run& s, const std::vector<Item>& items, const Post& p, bool loop,
-                  unsigned loopLen, unsigned loopF) const {
-        // The function code pins of the last bus cycle
-        if constexpr (MOIRA_EMULATE_FC) {
-            a.movW(9, p.fclData ? moira::FC::USER_DATA : moira::FC::USER_PROG);
-            strHot(a, L_, 9, L_.fcl, 1);
-        }
-        a.movW(17, p.count);
-        a.movW(16, p.cumF);
-        if (loop) {
-            a.movW(9, loopLen);
-            a.emit(0x1B000000u | (9u << 16) | (17u << 10) | (21u << 5) | 17u);   // MADD w17, w21, w9, w17
-            a.movW(9, loopF);
-            a.emit(0x1B000000u | (9u << 16) | (16u << 10) | (21u << 5) | 16u);   // MADD w16, w21, w9, w16
-        }
-        if (p.dynamic) {
-            a.ldrW(9, 31, kTarget);
-            a.movW(11, s.pc0); a.subW(10, 9, 11);
-            a.addXsxtw(10, 27, 10);
-            a.ldrH(11, 10, 2);
-            a.ldrH(10, 10, 0);
-            a.rev16W(10, 10);
-            a.rev16W(11, 11);
-            a.addImmW(9, 9, 2);
-        } else if (p.runtime) {
-            a.movW(9, p.pc);
-            a.movW(10, p.target - s.pc0);
-            a.addXsxtw(10, 27, 10);
-            a.ldrH(11, 10, 2);
-            a.ldrH(10, 10, 0);
-            a.rev16W(10, 10);
-            a.rev16W(11, 11);
-        } else {
-            a.movW(9, p.pc);
-            a.movW(10, p.ird);
-            a.movW(11, p.irc);
-        }
-        a.movW(12, p.pc0Done);
-        if (p.prevIdx >= 0) a.movW(13, items[size_t(p.prevIdx)].pc0);
-        else if (loop) {
-            // the first item: after a back edge its predecessor is the branch
-            const int keep = a.label(), done = a.label();
-            a.cbzW(21, keep);
-            a.movW(13, items.back().pc0);
-            a.b(done);
-            a.bind(keep);
-            ldrHot(a, L_, 13, L_.prevPc0, 4);
-            a.bind(done);
-        } else {
-            ldrHot(a, L_, 13, L_.prevPc0, 4);
-        }
-        a.movW(14, p.f);
-    }
 };
 
 #endif  // POM68K_NATIVE040

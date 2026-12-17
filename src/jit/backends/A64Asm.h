@@ -66,6 +66,11 @@ public:
         fixes_.push_back({code_.size(), l, false, 0});
         emit(0x14000000u);
     }
+    // BL to a label (cond 1 marks the link form)
+    void bl(int l) {
+        fixes_.push_back({code_.size(), l, false, 1});
+        emit(0x94000000u);
+    }
 
     void movW(unsigned rd, uint32_t v) {
         emit(0x52800000u | ((v & 0xFFFFu) << 5) | rd);
@@ -372,21 +377,28 @@ public:
                 else code_[f.at] = 0x54000000u | (imm << 5) | f.cond;
             } else {
                 if (d < -(1 << 25) || d >= (1 << 25)) return false;
-                code_[f.at] = 0x14000000u | (uint32_t(d) & 0x03FFFFFFu);
+                code_[f.at] = (f.cond == 1 ? 0x94000000u : 0x14000000u) | (uint32_t(d) & 0x03FFFFFFu);
             }
         }
         // Literal pool is unreachable after the generated RET. Loading a
         // stable edge-cell address this way is one instruction instead of
         // a 3-4 instruction MOVZ/MOVK sequence at every constant transfer.
+        // One pool slot per distinct value
+        std::vector<std::pair<uint64_t, size_t>> pool;
         for (const LiteralFix& l : literals_) {
-            if (code_.size() & 1u) emit(0xD503201Fu); // 8-byte alignment
-            const size_t literalAt = code_.size();
+            size_t literalAt = size_t(-1);
+            for (const auto& [v, at] : pool) if (v == l.value) { literalAt = at; break; }
+            if (literalAt == size_t(-1)) {
+                if (code_.size() & 1u) emit(0xD503201Fu); // 8-byte alignment
+                literalAt = code_.size();
+                code_.push_back(uint32_t(l.value));
+                code_.push_back(uint32_t(l.value >> 32));
+                pool.push_back({l.value, literalAt});
+            }
             const int64_t d = int64_t(literalAt) - int64_t(l.at);
             if (d < -(1 << 18) || d >= (1 << 18)) return false;
             code_[l.at] = 0x58000000u |
                 ((uint32_t(d) & 0x7FFFFu) << 5) | l.rt;
-            code_.push_back(uint32_t(l.value));
-            code_.push_back(uint32_t(l.value >> 32));
         }
         return true;
     }
