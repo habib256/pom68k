@@ -323,7 +323,7 @@ foreach(t IN LISTS pom68k_tests)
         set(gate_assets none)
     endif()
 
-    if(t MATCHES "(^|_)a64(_|$)" OR t MATCHES "^lle_a64_")
+    if(t MATCHES "(^|_)a64(_|$)" OR t MATCHES "^lle_a64_" OR t MATCHES "_native040_")
         set(gate_host a64)
     elseif(t MATCHES "(^|_)x64(_|$)")
         set(gate_host x64)

@@ -306,9 +306,12 @@ public:
     // Stage S4a: one instruction at the head of the CPU's prefetch queue,
     // executed by the backend itself when it can, outside any block. The
     // engine's window path calls it at every idle boundary and hands the
-    // instruction to Moira when it answers false (nothing changed then).
+    // instruction to Moira when it answers 0 (nothing changed then). The
+    // answer is the number of instructions retired: a native run (stage S5)
+    // retires several, each at its own boundary contract, and stops at
+    // CpuSeam::pomDirectTarget, a device deadline or any flag.
     // Null: the backend has no such path.
-    using DirectStep = bool (*)(CpuSeam&);
+    using DirectStep = int (*)(CpuSeam&);
     virtual DirectStep directStep() const { return nullptr; }
 };
 

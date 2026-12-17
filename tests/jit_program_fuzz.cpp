@@ -925,6 +925,11 @@ std::vector<std::pair<uint32_t, uint16_t>> gPatches;
 bool gSmc = false;        // --smc: A0..A3 point into the program
 bool gIrq = false;        // --irq: IPL changes at slice boundaries
 bool gIrqTimed = false;   // --irq-timed: IPL edges at clock deadlines (implies --irq vectors/SR)
+// --batch: the engine charges direct instructions itself between device
+// deadlines (Engine::setSyncTapsIdle), as the 68040 boards let it; FuzzCpu's
+// sync() is exactly the clock advance and the deadline test that charge
+// inlines. Without it a direct040/native040 instruction pays through sync().
+bool gBatch = false;
 bool gSave = false;       // --savestate: continue the translated side on a reloaded core
 
 Program build(uint64_t seed, uint32_t len, uint32_t rawPermille) {
@@ -1343,6 +1348,7 @@ int main(int argc, char** argv) {
         else if (a == "--smc") gSmc = true;
         else if (a == "--irq") gIrq = true;
         else if (a == "--irq-timed") gIrq = gIrqTimed = true;
+        else if (a == "--batch") gBatch = true;
         else if (a == "--fpu") gFpu = true;
         else if (a == "--ext") gExt = true;
         else if (a == "--ext2") gExt2 = true;
@@ -1430,10 +1436,11 @@ int main(int argc, char** argv) {
     auto makeEngine = [&](FuzzCpu& cpu) {
         auto e = std::make_unique<jit::Engine>(cpu, hooks(&cpu), family, config);
         e->setEnabled(true);
-        if (gIrqTimed)
+        if (gIrqTimed || gBatch)
             e->setPeriphDeadline(&cpu.deadline, [](moira::Moira* c) {
                 static_cast<FuzzCpu*>(c)->serviceEvents();
             });
+        if (gBatch) e->setSyncTapsIdle([](void*) { return true; }, &cpu);
         return e;
     };
     auto engine = makeEngine(*nat);

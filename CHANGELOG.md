@@ -635,6 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-17 (night) — Stage S5 begins: `native040` compiles `direct040`'s runs to AArch64, each instruction at `direct040`'s boundary contract; −28.4 % against `direct040` on the Quadra 605 bench (provisional: host busy), not yet `auto`'s choice](#2026-12-17-native040)
 - [2026-12-17 (evening) — Queue patch 24 granted and merged: a data-translation epoch in `MMU040` lets `direct040`'s probe memo hold on three compares (−3.0 % on the Quadra 605 bench)](#2026-12-17-data-epoch)
 - [2026-12-17 (later) — Why no Quadra lockstep met `runMoveMM`'s evicted destination: the registered ones stop at 394 M cycles, before the case; with jittered checkpoints the Quadra 700 fails on the code before the fix too, and gets its own gate](#2026-12-17-q700-lockstep)
 - [2026-12-17 — The Nightly's asan-ubsan leg was red since 2026-12-11: `Moira040Cpu`'s constructor downcast `this` to the board's wrapper before it existed](#2026-12-17-ubsan-downcast)
@@ -1512,6 +1513,69 @@ Newest first.
 - **2026-07-14** — [M4.5: SingleStepTests/680x0 — 1 000 058 / 1 000 060](#2026-07-14--m45-singlesteptests680x0--1-000-058--1-000-060)
 - **2026-07-14** — [M4 complete: cycle-accurate boot hardware](#2026-07-14--m4-complete-cycle-accurate-boot-hardware)
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
+
+---
+
+<a id="2026-12-17-native040"></a>
+## 2026-12-17 (night) — Stage S5 begins: `native040` compiles `direct040`'s runs to AArch64, each instruction at `direct040`'s boundary contract; −28.4 % against `direct040` on the Quadra 605 bench (provisional: host busy), not yet `auto`'s choice
+
+The profile of 2026-12-17 put `direct040`'s remaining time in the fixed
+cost of a step (a decode-table load and two indirect calls an
+instruction), not in the instructions it declines (0.5 %). `native040`
+(`src/jit/backends/JitBackendNative040A64.inl`, included by
+`JitBackendDirect040.cpp` so that it shares its decoder, compiled on
+AArch64 hosts other than Windows) keeps `direct040`'s step for everything
+and compiles, for a logical address entered 16 times, the straight line of
+instructions that starts there: register instructions, data operands at
+(An), (An)+, -(An), (d16,An), abs.W and abs.L (MOVE to and from a
+register, TST, CMP, CMPA, CMPI, BTST, ADD/SUB/AND/OR, and ADD/SUB/AND/OR/
+EOR/CLR to memory), Bcc (which goes on when not taken) and, at its end,
+BRA, DBcc or a branch back to its own start, which it runs again in place.
+
+Each instruction leaves the state `direct040` leaves after it: registers
+and flags; its fetches through the core's window (the instruction ATC's
+counter step and the narrow-port penalty, a word each, the IPL sampled);
+its data accesses through `CpuSeam::pomDirectProbe()` (called out of line;
+a refusal returns before the instruction, which `direct040` or Moira then
+runs); then `pomDirectCharge()`'s arithmetic, inline, so the clock,
+`budget.accumulated` and `budget.stalled` move as `syncCyclePenalty()`
+moves them and the deadline handler runs where it runs under `direct040`.
+What is constant over a run (program counters, the prefetch queue's words,
+`readBuffer`, the function code, the penalty, the ATC counter) is stored at
+its exit only. A run is entered while the window covers every word it was
+compiled from and they equal its snapshot; a store onto them ends it after
+its instruction. The 68040 instruction cache latch that `fetchFirstAt()`
+flushes is never set on a 68040 (`readInstr()` tracks fetches below it
+only), so a taken branch leaves it as it was. `CpuSeam` gives the
+generator its fields as displacements taken from the live object (S5's
+table, `POM68K_VENDOR.md` § The A64 generator's layout); the encoder moved
+out of the fork's generator into `A64Asm.h`; a direct step now returns the
+number of instructions it retired.
+
+Found on the way: the first runs keyed on `getPC() - 2`, one word early
+(`getPC()` is already the opcode's address), and ran from the wrong
+instruction whenever the words matched (NOP slides of the fuzzer); a DBcc
+whose target was outside the snapshot tested the window with the register
+holding Dn; a byte store left the whole register in `writeBuffer`; and the
+read-modify-write forms never compiled (their self-modification exit had no
+label) while the fuzzer still passed, so the gates now compile every run at
+its first visit (`POM68K_JIT_HOT=1` reaches the run threshold) and the plain
+set compares 200 times a program: flipped BTST bit numbers, a cycle more on
+one instruction, the dropped self-modification exit and the dropped
+`writeBuffer` of the read-modify-write forms all fail it.
+
+Measured (release configuration, M4, `POM68K_BENCH_BACKENDS=direct040,native040`,
+ABBA ×3, 3 000 frames): `direct040` 3.58 s, `native040` 2.56 s, −28.4 %,
+fingerprints equal (`ab22180f604bf087`), but with a 1-minute load of 4
+against the bar of 2.5: provisional. On that bench the Mac OS idle loop
+(`btst #n,(An)` / `beq.s`) is 200 M of 305 M instructions, so the figure
+is mostly that loop; `native040` runs 89 % of the instructions. Before BTST
+and CMPI to memory it was 3.6 % slower than `direct040`: runs too short to
+pay their entry. Gates (`cmake/Pom68kJitNativeGates.cmake`, AArch64 only,
+recorded absent elsewhere): `jit_program_fuzz_040_native040_test`,
+`_smc_test`, `_modes_test`, `jit_lockstep_native040_test` and the jittered
+Duo 280 and Quadra 700 board locksteps. `auto` keeps `direct040` on the
+68040 until a quiet measurement and the 68040 tier under `native040`.
 
 ---
 

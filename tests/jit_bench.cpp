@@ -16,6 +16,8 @@
 //   POM68K_BENCH_FETCH_WINDOW=1 — the two arms become the 68040 fetch window
 //                        off (A) and on (B), queue patch 19, both on the
 //                        engine POM68K_CPU_ENGINE names (interp if unset)
+//   POM68K_BENCH_BACKENDS=<a>,<b> — the two arms become two JIT backends
+//                        (e.g. direct040,native040), the jit engine on both
 //   POM68K_BENCH_PPM     dump the final screen here (diagnosing a boot)
 //
 // The timed loop, the fingerprint and the report live in `BenchHarness.h`,
@@ -129,15 +131,25 @@ int main() {
         const bool windowArms = winEnv && *winEnv == '1';
         const int windowEngine =
             jitConfig.engineExplicit && jitConfig.engine == jit::EngineKind::Jit ? 1 : 0;
+        // POM68K_BENCH_BACKENDS=<a>,<b>: two backends, the jit engine on both
+        std::string backA, backB;
+        if (const char* bk = std::getenv("POM68K_BENCH_BACKENDS")) {
+            const std::string v = bk;
+            const size_t comma = v.find(',');
+            if (comma != std::string::npos) { backA = v.substr(0, comma); backB = v.substr(comma + 1); }
+        }
+        const bool backendArms = !backA.empty() && !backB.empty();
         char armBName[32] = "jit";
         if (slotsB > 0) std::snprintf(armBName, sizeof armBName, "%d-slot", slotsB);
         if (windowArms) std::snprintf(armBName, sizeof armBName, "window");
+        if (backendArms) std::snprintf(armBName, sizeof armBName, "%s", backB.c_str());
         std::printf("q605 %s, %d repeats x 2 arms ABBA, %d frames per run, "
                     "built %s\n",
                     bench::nullExperiment() ? "NULL experiment (A vs A)"
                                             : "interleaved A/B",
                     bench::compareRepeats(), cmpFrames, bench::buildStamp());
-        return bench::compare("q605", windowArms ? "nowindow" : slotsB > 0 ? "default" : "interp",
+        return bench::compare("q605", backendArms ? backA.c_str() : windowArms ? "nowindow"
+                                       : slotsB > 0 ? "default" : "interp",
                               armBName, [&](int arm) {
             Q605Memory m(q605Core(), 32u << 20);
             m.loadRom(rom);
@@ -145,11 +157,12 @@ int main() {
             jit::ResolvedConfig armConfig = jitConfig;
             if (slotsB > 0 && arm == 1) armConfig.dispatchCacheSlots = slotsB;
             if (windowArms) armConfig.fetchWindow = arm == 1;
+            if (backendArms) armConfig.backend = arm == 1 ? backB : backA;
             Cpu040 c(m, armConfig, q605Core().cpu,
                      q605Core().diagnostics);
             m.setCpu(&c);
             c.setEngine(windowArms ? windowEngine
-                        : slotsB > 0 ? 1 : arm);        // size arms: both jit
+                        : slotsB > 0 || backendArms ? 1 : arm);   // size, backend arms: both jit
             c.hardReset();
             while (m.cpuHeld()) m.tick(1000);
             const bench::Result r = bench::run(c, cmpFrames, kCmpFrameCycles);

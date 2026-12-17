@@ -24,6 +24,17 @@
 #include "../JitCpuSeam.h"
 #include "../JitGuard.h"
 
+// Stage S5: native runs of direct040's instructions (AArch64 targets,
+// cmake/Pom68kJitStage.cmake)
+#if defined(POM68K_JIT_NATIVE040) && defined(__aarch64__)
+#define POM68K_NATIVE040 1
+#include "../JitCodeBuffer.h"
+#include "A64Asm.h"
+#include <cstring>
+#else
+#define POM68K_NATIVE040 0
+#endif
+
 #include <bit>
 #include <cstdint>
 #include <type_traits>
@@ -495,7 +506,7 @@ public:
 
     DirectStep directStep() const override { return &step; }
 
-private:
+protected:
     // The opcode at the head of the queue, decoded once for all 65 536 with
     // its handler when the backend is built: one indirect call per
     // instruction, no switch on the operation, no guard of a local static.
@@ -510,9 +521,9 @@ private:
         d.run = handler(d.op);
         return d;
     }
-    static bool step(CpuSeam& cpu) {
+    static int step(CpuSeam& cpu) {
         const DirectInstr& d = decoded_[cpu.getIRD()];
-        return d.run(cpu, d);
+        return d.run(cpu, d) ? 1 : 0;
     }
 
 public:
@@ -1421,6 +1432,8 @@ private:
     }
 };
 
+#include "JitBackendNative040A64.inl"
+
 }  // namespace
 
 // The board's write16/write8 note every store into RAM to the engine's guard
@@ -1430,5 +1443,12 @@ Backend* direct040Backend() {
     static Direct040Backend backend;
     return &backend;
 }
+
+#if POM68K_NATIVE040
+Backend* native040Backend() {
+    static Native040Backend backend;
+    return &backend;
+}
+#endif
 
 }  // namespace jit

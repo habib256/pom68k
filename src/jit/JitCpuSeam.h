@@ -237,6 +237,57 @@ public:
         if (clock >= *pomBatchDeadline) pomBatchDue(this);
     }
 
+    // ── Stage S5: his state as a code generator addresses it ─────────
+    // Displacements from the object's address, taken from a live object
+    // (no offsetof on a class that is not standard layout): every field a
+    // native run of src/jit/backends/JitBackendNative040A64.inl reads or
+    // writes. The types the generated loads and stores assume are asserted
+    // there, beside the code that assumes them.
+    struct PomNativeLayout {
+        u32 clock, r, pc, pc0, prevPc0, srT1, srT0, srS, srX, srN, srZ, srV, srC,
+            regIpl, irc, ird, penalty, accumulated, stalled, ipl, fcl, readBuffer,
+            writeBuffer, flags, fwHost, fwBase, fwLimit, fwNarrow, fwAtc, icounter, batchDeadline,
+            batchDue, target;
+    };
+    PomNativeLayout pomNativeLayout() const {
+        const char* self = reinterpret_cast<const char*>(this);
+        auto at = [self](const void* p) { return u32(static_cast<const char*>(p) - self); };
+        return {at(&clock), at(&reg.r[0]), at(&reg.pc), at(&reg.pc0), at(&reg.prev_pc0),
+                at(&reg.sr.t1), at(&reg.sr.t0), at(&reg.sr.s), at(&reg.sr.x), at(&reg.sr.n),
+                at(&reg.sr.z), at(&reg.sr.v), at(&reg.sr.c), at(&reg.ipl), at(&queue.irc),
+                at(&queue.ird), at(&budget.penalty), at(&budget.accumulated),
+                at(&budget.stalled), at(&ipl), at(&fcl), at(&readBuffer), at(&writeBuffer), at(&flags),
+                at(&fetchWindow.host), at(&fetchWindow.base), at(&fetchWindow.limit),
+                at(&fetchWindow.narrow), at(&fetchWindow.atc), at(&mmu.mmu040.icounter),
+                at(&pomBatchDeadline), at(&pomBatchDue), at(&pomDirectTarget)};
+    }
+    // The host byte of a window address (the caller has established
+    // pomDirectCoversSpan for the bytes it reads)
+    const u8* pomDirectHostAt(u32 addr) const { return fetchWindow.host + (addr - fetchWindow.base); }
+    // pomDirectCharge()'s stalled branch, for a native run that has added
+    // the cycles to budget.accumulated and found it below 2: 2 when the
+    // deadline is reached (the caller runs the handler), 1 at the slice's
+    // end, else 0.
+    int pomDirectChargeStalled() {
+        constexpr int maxStalled = 4, minAccum = -454;
+        if (++budget.stalled >= maxStalled) {
+            budget.stalled = 0;
+            budget.accumulated -= 2;
+            if (budget.accumulated < minAccum) budget.accumulated = minAccum;
+            clock += 2;
+            if (clock >= *pomBatchDeadline) return 2;
+        }
+        return clock >= pomDirectTarget ? 1 : 0;
+    }
+    // The end of the engine's current slice (Engine::runDirectWindow): a
+    // run of several instructions stops where the window loop would have.
+    i64 pomDirectTarget = 0;
+    // The backend instance whose direct step runs on this CPU (set by
+    // Engine::adoptBackend): a direct step is a plain function.
+    void* pomDirectBackend = nullptr;
+    // POM68K_JIT_HOT when it was given (0: the backend's own threshold)
+    int pomDirectHot = 0;
+
     // ── Stage S4b: direct data accesses (68040) ──────────────────────
     // The board's dataSpan() and the engine's write guard, set by the
     // engine (jit::Engine's constructor).

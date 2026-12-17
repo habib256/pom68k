@@ -70,7 +70,9 @@ function(pom68k_perf_budget target workload cpu_family metric macro)
 endfunction()
 
 if(POM68K_JIT)   # JIT gates: not registered while the engine is compiled out (POM68K_JIT=OFF)
-include(${CMAKE_CURRENT_LIST_DIR}/Pom68kJitFuzzGates.cmake)
+foreach(f IN ITEMS Fuzz Native)   # Pom68kJitFuzzGates.cmake, Pom68kJitNativeGates.cmake (stage S5)
+    include(${CMAKE_CURRENT_LIST_DIR}/Pom68kJit${f}Gates.cmake)
+endforeach()
 
 # Daily native lockstep with no Apple assets: a deterministic flat-RAM
 # 68040 program compares complete architectural boundaries and RAM, then
@@ -287,11 +289,8 @@ set_tests_properties(jit_lockstep_board_iici_threaded_blocks_test PROPERTIES
 # the Quadra 630 one runs its block path, every block compiled at its first
 # visit, reaches Mac OS with the MMU on and ends on 100 000 checkpoints one
 # instruction apart.
-add_test(NAME jit_lockstep_direct040_test COMMAND jit_lockstep_test
-         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
-set_tests_properties(jit_lockstep_direct040_test PROPERTIES
-                     ENVIRONMENT "POM68K_JIT_BACKEND=direct040"
-                     TIMEOUT 1800)
+add_test(NAME jit_lockstep_direct040_test COMMAND jit_lockstep_test WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+set_tests_properties(jit_lockstep_direct040_test PROPERTIES ENVIRONMENT "POM68K_JIT_BACKEND=direct040" TIMEOUT 1800)
 add_test(NAME jit_lockstep_board_q630_direct040_test
          COMMAND jit_lockstep_board_test q630 1500000
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
@@ -427,7 +426,7 @@ else()
     # `jit_store_guard_a64_test` joined them on 2026-09-02: it is declared
     # far above, next to the emitter seam it belongs to, but its absence is
     # recorded HERE because this is the one branch that owns the roster.
-    set(pom68k_absent_gates
+    string(APPEND pom68k_absent_gates
         "jit_lockstep_a64_coarse_test\tunit,jit,smoke\njit_lockstep_030_a64_experimental_test\tunit,jit\njit_lockstep_030_a64_alignment_test\tunit,jit\njit_store_guard_a64_test\tunit,jit\n")
 endif()
 

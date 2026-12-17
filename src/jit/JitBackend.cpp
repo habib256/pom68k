@@ -54,6 +54,10 @@ const Entry kEntries[] = {
     // can. Valid for the 68040 only, and `auto`'s choice there (its caps():
     // autoFamilies, earned by a same-process measurement).
     { "direct040", direct040Backend, true },
+#if defined(POM68K_HAS_NATIVE040)
+    // Stage S5: never `auto`'s choice until measured (its caps())
+    { "native040", native040Backend, true },
+#endif
     { "threaded", threadedBackend, true },   // always present, always usable
 };
 

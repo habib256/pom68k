@@ -229,9 +229,11 @@ interpreter and the family's tier is green under it (owner's ruling
 2026-12-10): the 68040, on the portable `direct040`; every other family runs
 the interpreter (the 68000 with its fetch window, `POM68K_JIT.md` § 2.2) until
 a measurement admits it. Only the gates in `cmake/pom68k_jit_admitted.tsv`
-register. `threaded` is always compiled and correct for every family; the
-native generators (`a64`, `x64`) return with stage S4.
-`POM68K_CPU_ENGINE=interp|jit` and `POM68K_JIT_BACKEND=auto|threaded|x64|a64`
+register. `threaded` is always compiled and correct for every family; since
+stage S5 (2026-12-17) `native040`, on AArch64 hosts, compiles `direct040`'s
+runs to host code and is not yet `auto`'s choice; the fork's generators
+(`a64`, `x64`) stay out of every build.
+`POM68K_CPU_ENGINE=interp|jit` and `POM68K_JIT_BACKEND=auto|threaded|direct040|native040`
 remain diagnostic/user overrides. Backend `guestFamilies` declares correctness, `autoFamilies` measured
 automatic policy; never infer one from the other (each backend's `caps()` is
 the source of truth). Opcode coverage alone never makes a native backend the

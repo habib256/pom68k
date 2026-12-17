@@ -233,7 +233,22 @@ son palier complet et se compare au précédent par `run_tier.py diff`
      binaire de release AArch64 (`94945bcf`, `nm` : aucun symbole) ; seuls
      `pomDirectPrefetch()` et `pomDirectPrefetchPoll()` restent hors ligne,
      un site d'appel chacun. Non vérifié sur x86-64.
-   La suite reste le générateur natif (S5). Reste aussi la divergence de `MMU040::setTC`, qui
+   - S5 commencée le 2026-12-17 (`CHANGELOG.md` 2026-12-17 (night)) :
+     `native040` (AArch64 seulement) compile en code hôte les suites
+     d'instructions que `direct040` exécute (registres, opérandes en
+     mémoire aux modes (An), (An)+, -(An), (d16,An), abs.W/L, lecture-
+     modification-écriture, Bcc qui continue, boucle sur son début), avec
+     le contrat de frontière de `direct040` instruction par instruction.
+     −28,4 % contre `direct040` sur `jit_bench` (Quadra 605, 3 000 trames,
+     release, M4, ABBA ×3, empreintes égales) mais hôte chargé : chiffre
+     provisoire, à reprendre au calme avant toute décision. Pas encore le
+     choix d'`auto` (`autoFamilies` vide) : il faut la mesure au calme et le
+     palier 68040 sous lui. Reste : MOVE mémoire-mémoire, MOVEM, la pile
+     (RTS, BSR, JSR, LINK/UNLK, PEA), LEA généraux, modes indexés et
+     relatifs au PC, le chaînage d'une suite à la suivante sans repasser par
+     le moteur, la sonde des données en ligne (un appel par accès
+     aujourd'hui), puis le même générateur sur x86-64 (`X64Asm.h`).
+   Reste aussi la divergence de `MMU040::setTC`, qui
    vide l'ATC alors que MC68040UM § 3.7.4 dit le contraire (consignée, rien
    envoyé à Dirk pour l'instant). Historique de l'étape
    (S0, S1, S2a et S2b sont faites ; S0,

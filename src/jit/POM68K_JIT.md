@@ -91,6 +91,19 @@
 > The Duo 280's 68LC040 runs it since 2026-12-16 (night): before, that board
 > never opened the fetch window and `direct040` declined its every
 > instruction.
+>
+> **Stage S5 (2026-12-17), AArch64.** `native040`
+> (`src/jit/backends/JitBackendNative040A64.inl`) is `direct040` with the
+> straight lines of instructions it runs compiled to host code, each
+> instruction at `direct040`'s boundary contract (registers, flags, its
+> fetches through the window, its data accesses through the probe, its
+> cycles through `pomDirectCharge()`'s arithmetic), loops run in place, the
+> rest through `direct040`'s step. It reads the core's fields through
+> displacements `CpuSeam::pomNativeLayout()` takes from the live object.
+> −28.4 % against `direct040` on the Quadra 605 bench in the release
+> configuration (provisional, host busy), fingerprints equal; not `auto`'s
+> choice yet (`CHANGELOG.md` 2026-12-17 (night)). Gates:
+> `cmake/Pom68kJitNativeGates.cmake`.
 
 A **second execution engine**, living beside the Moira interpreter and never
 in front of it. It is the default on the fully proved 68040 family **and,
@@ -254,7 +267,7 @@ what it does and does not drive today:
 The per-opcode question is **not** a block boundary: `Backend::canEmit()` is
 an encoding-only answer — consulted by the opcode census
 (`POM68K_JIT_HISTO`), by `jit_backend_test`, and by `A64Backend::compile()`
-as the dispatch test in front of `emitRegInstr` (`JitBackendA64.cpp:4886-4888`;
+as the dispatch test in front of `emitRegInstr` (`JitBackendA64.cpp:4833-4835`;
 the x64 emitters carry their own switch and never call it). The coverage
 floor is a separate thing and is not built on it: `compile()` counts what
 the emitter actually produced and refuses a block below
@@ -1500,7 +1513,7 @@ do not affect an injected session.
 | Variable | Default | Meaning |
 |---|---|---|
 | `POM68K_CPU_ENGINE` | 68040+68030 `jit`, others `interp` | explicit `interp` or `jit` overrides the per-family default (the GUI menu still switches live) |
-| `POM68K_JIT_BACKEND` | `auto` | `auto` \| `threaded` \| `x64` \| `a64` |
+| `POM68K_JIT_BACKEND` | `auto` | `auto` \| `threaded` \| `direct040` \| `native040` (AArch64) \| `x64` \| `a64` (the fork's, out of every build) |
 | `POM68K_JIT_PROFILE` | `production` | coherent bundle: `production` = current fast conformant defaults; `conservative` = whole-instruction replay, no links/native 040-line shortcuts, paranoid revalidation; `instrumented` = production access paths plus paranoid validation, histograms and 040 native-hit counters, with links off. A leaf variable below always overrides the profile |
 | `POM68K_PERF_HOST_PROFILE` | host architecture | stable performance-policy identity written to metrics; use a named measured host such as `reference_x86_64` or `apple_m4` for wall-clock baselines, never one architecture-wide threshold |
 | `POM68K_JIT_METRICS_FILE` | unset | write the flat `pom68k.jit.metrics.v1` JSON artifact used by CI and fixed-cycle benches |

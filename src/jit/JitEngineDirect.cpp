@@ -23,6 +23,8 @@ void Engine::adoptBackend() {
         backend_ = instance;
     }
     directStep_ = backend_->directStep();
+    cpu_.pomDirectBackend = backend_;
+    cpu_.pomDirectHot = config_.hotExplicit ? config_.hot : 0;
     cpu_.pomDataSpanFn = mem_.dataSpan;
     cpu_.pomDataSpanSelf = mem_.self;
     cpu_.pomGuard = &guard_;
@@ -45,10 +47,11 @@ void Engine::refreshDirectCharge() {
 
 void Engine::runDirectWindow(int64_t clockTarget) {
     uint32_t n = 0, direct = 0;
+    cpu_.pomDirectTarget = clockTarget;
     while (cpu_.getClock() < clockTarget) {
         if (!cpu_.pomJitIdle()) { stats_.bump(Exit::CpuFlags); break; }
         if (!histo_.empty()) [[unlikely]] histo_[cpu_.getIRD()]++;
-        if (directStep_(cpu_)) { direct++; continue; }
+        if (const int k = directStep_(cpu_)) { direct += uint32_t(k); continue; }
         cpu_.pomDirectExecute();
         n++;
     }

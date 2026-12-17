@@ -1,0 +1,40 @@
+# POM68K — Macintosh 68k emulator
+# VERHILLE Arnaud — Copyright (C) 2026 — GPLv3 (see LICENSE)
+#
+# Stage S5: native040, direct040 with its runs compiled to AArch64
+# (src/jit/backends/JitBackendNative040A64.inl). Compiled only where
+# Pom68kJitStage.cmake sets POM68K_JIT_NATIVE040 (an AArch64 target, not
+# Windows), so its gates register there and are recorded absent elsewhere. The fuzz sets run with --batch, the engine charging
+# direct instructions itself as the 68040 boards let it (a run needs it),
+# and POM68K_JIT_HOT=1, a run compiled at its first visit; the plain set
+# compares at 200 points a program, where a flag a run got wrong is still
+# visible. The locksteps are direct040's, on the same boards and settings.
+if(POM68K_JIT_NATIVE040)
+    add_test(NAME jit_program_fuzz_040_native040_test COMMAND jit_program_fuzz --model 40 --batch --slices 200 --seeds 1000)
+    # --smc: stores into the program, a run's own words among them
+    add_test(NAME jit_program_fuzz_040_native040_smc_test COMMAND jit_program_fuzz --model 40 --batch --smc --seeds 1000)
+    # timed interrupts (the deadline handler inside a run), save states, the MMU, trace
+    add_test(NAME jit_program_fuzz_040_native040_modes_test COMMAND jit_program_fuzz --model 40 --batch
+             --irq-timed --savestate --mmu --tracebit --slices 20 --seeds 300)
+    set_tests_properties(jit_program_fuzz_040_native040_test jit_program_fuzz_040_native040_smc_test
+                         jit_program_fuzz_040_native040_modes_test PROPERTIES
+                         LABELS "jit;unit" TIMEOUT 300 ENVIRONMENT "POM68K_JIT_BACKEND=native040;POM68K_JIT_HOT=1")
+    add_test(NAME jit_lockstep_native040_test COMMAND jit_lockstep_test WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    set_tests_properties(jit_lockstep_native040_test PROPERTIES ENVIRONMENT "POM68K_JIT_BACKEND=native040" TIMEOUT 1800)
+    foreach(board IN ITEMS duo280 q700)
+        add_test(NAME jit_lockstep_board_${board}_native040_test COMMAND jit_lockstep_board_test ${board} 2000000
+                 WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+        set_tests_properties(jit_lockstep_board_${board}_native040_test PROPERTIES
+                             ENVIRONMENT "POM68K_JIT_BACKEND=native040;POM68K_JIT_LOCKSTEP_JITTER=600"
+                             LABELS "jit;m040" TIMEOUT 1800)
+    endforeach()
+else()
+    # (the rows of cmake/pom68k_jit_gates.tsv)
+    string(APPEND pom68k_absent_gates
+        "jit_program_fuzz_040_native040_test\tunit,jit,asset-none,host-a64,scope-engine,tier-daily\n"
+        "jit_program_fuzz_040_native040_smc_test\tunit,jit,asset-none,host-a64,scope-engine,tier-daily\n"
+        "jit_program_fuzz_040_native040_modes_test\tunit,jit,asset-none,host-a64,scope-engine,tier-daily\n"
+        "jit_lockstep_native040_test\tunit,jit,m040,asset-required,host-a64,scope-engine,tier-full\n"
+        "jit_lockstep_board_duo280_native040_test\tunit,jit,m040,asset-required,host-a64,scope-engine,tier-full\n"
+        "jit_lockstep_board_q700_native040_test\tunit,jit,m040,asset-required,host-a64,scope-engine,tier-full\n")
+endif()
