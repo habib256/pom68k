@@ -96,7 +96,10 @@ seul `docs_test` rouge pour le registre (`STATUS.md`, `CHANGELOG.md`
 473 gates finies, seul `docs_test` rouge pour le registre, 485
 verdicts égaux à ceux de `be3518c5` (`run_tier.py diff`), le boot du Duo 280
 de 40 s à 17 s dans le palier même ; la tête `1e6d97fb` rejouée sur
-les 62 gates qu'elle touche, vertes. Dû : la jambe x86-64 du même palier sur la tête de `main`.
+les 62 gates qu'elle touche, vertes. Jambe x86-64 sous Rosetta le 2026-12-17
+(`build-x64-proof`, sans LTO) : `unit|jit` 282 verts, `m040` 112 verts
+(`STATUS.md`). Dû : le même palier en configuration de release sur le vrai
+hôte x86-64, sur la tête de `main`.
 Avant cela la base était `8668f3d` (2026-12-09, `CHANGELOG.md` 2026-12-09
 (second)) avec 22 correctifs locaux (le 22, indice ATC du 68030, accordé et
 ajouté le 2026-12-10 : `CHANGELOG.md` 2026-12-10 ; palier `m030` vert). Dirk y a fusionné les PR #62 (accès
