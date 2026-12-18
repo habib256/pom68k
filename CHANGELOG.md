@@ -635,6 +635,8 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-18 (third) — BFxxx on Dn joins `direct040` and the runs; RTD and MOVE16 stay with Moira (the shared IR describes neither). `execBitFieldDn` charges its cycles before its last prefetch: on the Quadra 605, the deadline handler then runs before the IPL is sampled. Three native040 gates rearranged after mutations they missed](#2026-12-18-bitfield-move16)
+- [2026-12-18 (later) — Past frame 3 000, `native040` measured only −31.9 % on the bench: short runs, and `direct040` leaving 8.4 % to Moira. Shifts, ADDA/CMPA #imm, BSR.L and JMP through a register join `direct040`; BRA is followed in a run; exits shrink to a record and a common C++ exit (code 3.6× smaller), −36.5 % on 8 000 frames](#2026-12-18-native040-late)
 - [2026-12-18 — `native040` from −31 % to −61 % against `direct040`: compiled runs kept, a data TLB checked inline, MOVE between memory operands, MOVEM, LEA, BSR and RTS compiled, steps chained; two refusals that came after an effect, found by the fuzzer](#2026-12-18-native040-tlb)
 - [2026-12-17 (night) — Stage S5 begins: `native040` compiles `direct040`'s runs to AArch64, each instruction at `direct040`'s boundary contract; −28.4 % against `direct040` on the Quadra 605 bench (provisional: host busy), not yet `auto`'s choice](#2026-12-17-native040)
 - [2026-12-17 (evening) — Queue patch 24 granted and merged: a data-translation epoch in `MMU040` lets `direct040`'s probe memo hold on three compares (−3.0 % on the Quadra 605 bench)](#2026-12-17-data-epoch)
@@ -1514,6 +1516,212 @@ Newest first.
 - **2026-07-14** — [M4.5: SingleStepTests/680x0 — 1 000 058 / 1 000 060](#2026-07-14--m45-singlesteptests680x0--1-000-058--1-000-060)
 - **2026-07-14** — [M4 complete: cycle-accurate boot hardware](#2026-07-14--m4-complete-cycle-accurate-boot-hardware)
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
+
+---
+
+<a id="2026-12-18-bitfield-move16"></a>
+## 2026-12-18 (third) — BFxxx on Dn joins `direct040` and the runs; RTD and MOVE16 stay with Moira (the shared IR describes neither). `execBitFieldDn` charges its cycles before its last prefetch: on the Quadra 605, the deadline handler then runs before the IPL is sampled. Three native040 gates rearranged after mutations they missed
+
+**BFTST/BFEXTU/BFCHG/BFEXTS/BFCLR/BFFFO/BFSET/BFINS on Dn** (7.5 M on
+the 8 000-frame bench) move from Moira's `execute()` to `direct040`, and
+so into runs. MOVE16 (Ax)+,(Ay)+ (2.3 M) was written too, but stays
+with Moira (below).
+
+**The bitfields.** `bitfieldD()` is `execBitFieldDn` and
+`bitfield<I>()` bit for bit:
+- the offset and width come from the extension word or from Dn;
+- BFFFO counts from the raw offset;
+- the mask is rotated by the offset;
+- the 68020 cycles: TST 6, EXTU/EXTS 8, INS 10, CHG/CLR/SET 12, FFO 18.
+
+`direct040` and the runs share it.
+
+**MOVE16** was written for both backends. Its two lines are 16 aligned
+bytes, each inside a page, and both are proved first. Then come the
+readExt, four data reads and four data writes (each a data cycle), Ax
+and Ay + 16 (once when they are the same register), the prefetch and 18
+cycles. The fuzzer passed it.
+
+`jit_backend_test` then refused it: every opcode a backend claims must
+have semantics in the shared IR (`describeInstruction`), and the IR has
+no MOVE16. The same held for RTD (previous entry). Describing RTD as
+`ReturnSubroutine` would let a backend that emits from the IR return
+without the displacement. Both are therefore not claimed: Moira runs
+them, and the handlers (`runMove16`, RTD in `runStack`, and native040's)
+stay ready for the day the IR describes them.
+
+**Where the bitfields charge.** The fuzzer, on its narrow-port memory,
+found every bitfield 4 cycles dear at first. The reason:
+`execBitFieldDn` makes its `CYCLES_DN` inside its `switch`, *before*
+its `prefetch<C, POLL>()`. The prefetch's narrow-port penalty is
+therefore never charged, because the next instruction's `AVAILABILITY`
+clears `budget.penalty`. Taking 4 off would have been wrong on a 32-bit
+port.
+
+The Quadra 605 bench then showed the second half. At 8 000 frames,
+with 3.8 M BFEXTU, the fingerprint differed from the interpreter's
+(`85e7baabe6c486ec` against `cf75650a23d5713e`, 496 core cycles apart).
+With the charge before the prefetch, Moira's deadline handler runs
+*before* the prefetch samples the IPL, so an interrupt raised there is
+seen one instruction earlier. `CpuSeam::pomDirectEnd()` now has two
+halves, `pomDirectChargeOnly()` and `pomDirectEndCharged()`, and
+`runBitField` charges, prefetches, then moves the program counters. A
+run's post carries `iplAfterCharge`, and `pomNativeExit()` samples the
+IPL after the handler for it. Both backends now give the interpreter's
+fingerprint and core cycles at 8 000 frames.
+
+**Gates.** Mutations showed what the registered native040 gates did not
+reach:
+- the IPL flag dropped: missed under `--tracebit` (runs are off while T
+  is set) and at 20 slices;
+- MOVE16's data cycles 8 → 7: missed without `--mmu`;
+- RTS's stack step: missed without `--ext`.
+
+The three gates keep their names and labels but change commands:
+
+| Gate | Command |
+|---|---|
+| `jit_program_fuzz_040_native040_test` | `--ext --mmu --slices 200 --seeds 1000` |
+| `_smc_test` | `--smc --tracebit --savestate --seeds 1000` |
+| `_modes_test` | `--irq-timed --mmu --ext --slices 200 --seeds 600` |
+
+Each of those mutations fails one of them. So do BFFFO's base, BFINS's
+shift, MOVE16's single increment, and `direct040`'s charge after the
+prefetch (the latter caught by `jit_program_fuzz_040_t0_direct040_test`).
+
+A trap of the evening, recorded for the next one: `mutate.sh` restored
+the source after a mutation without rebuilding, so the binary left in
+`build/` was the mutated one, and two checks ran on it. The script now
+rebuilds after restoring. Two scripts snapshotting to the same path also
+overwrote a fix. Every snapshot now has its own name.
+
+**Validation of this commit (`d62655e0`).**
+- Fuzz battery under `native040`, 24 settings: green.
+- The `direct040` sets: green.
+- Release `-L m040` tier: 114 of 114 under `native040`, 114 of 114
+  under the default backend.
+- Release `-L asset-none`: 208 of 208.
+- The twelve `native040`/`direct040` gates in debug: green.
+
+**Measured on a quiet host** (release configuration, M4, ABBA, 1-minute
+load 1.7 to 2.0 against the bar of 2.5, no HOST BUSY), fingerprints equal
+to the interpreter's (`ab22180f604bf087` at 3 000 frames,
+`cf75650a23d5713e` at 8 000):
+
+| Frames | Interpreter | `direct040` | `native040` | Against `direct040` | Against the interpreter |
+|---|---|---|---|---|---|
+| 3 000 | 5.31 s | 3.58 s | 1.34 s | −62.5 % | −74.7 % |
+| 8 000 | 18.47 s | 14.02 s | 8.91 s | −36.5 % | −51.7 % |
+
+`auto` still keeps `direct040` on the 68040: making `native040` its
+choice there is the owner's decision.
+
+---
+
+<a id="2026-12-18-native040-late"></a>
+## 2026-12-18 (later) — Past frame 3 000, `native040` measured only −31.9 % on the bench: short runs, and `direct040` leaving 8.4 % to Moira. Shifts, ADDA/CMPA #imm, BSR.L and JMP through a register join `direct040`; BRA is followed in a run; exits shrink to a record and a common C++ exit (code 3.6× smaller), −36.5 % on 8 000 frames
+
+**The 3 000-frame bench flatters `native040`.** Run for 8 000 frames,
+the same bench gave `direct040` 14.41 s and `native040` 9.81 s: −31.9 %.
+Between frames 3 000 and 8 000 that is about −22 %. Two causes past
+frame 3 000:
+- runs are short: 5.7 instructions per entry;
+- 66.5 M of 792 M instructions are ones `direct040` does not decode, so
+  they go to Moira's `execute()`. The largest groups are BFEXTU/BFINS, JSR
+  through an index, JMP (An), MOVE.L (d16,PC),-(SP), MOVE16, ORI and MOVE
+  to SR, BSR.L, RTD, the shifts and rotates on Dn, SUBA #imm, CMPM, BCLR
+  #n to memory, and the A-line traps.
+
+The heads of steps that runs could not start were RTS (25 M), JSR
+(17 M), LINK and UNLK (21 M).
+
+**Runs.**
+- A run now follows a BRA whose target it does not yet hold (−62.8 % on
+  3 000 frames). Its snapshot then starts at its lowest word, not at its
+  first instruction. That served a `BRA.S` back after a subroutine's
+  return, `$408A9ADC`: refused 1.7 M times as a run of one instruction.
+- `kMaxInstrs` went to 64 (256 words), so the `DBF` closing a
+  32-instruction unrolled loop (`$408479BC`) no longer falls outside its
+  run.
+- JSR (static target or through (An)/(d16,An)), JMP, PEA, LINK.W and
+  UNLK are compiled.
+
+The `--ext` sets caught one bug: JMP abs.L reads an extension word
+before its two fetches at the target, and the charge counted two fetches,
+not three (one narrow-port penalty short, 19 failures in 600 seeds).
+
+**`direct040`'s new instructions**, each with its fuzzer coverage and a
+mutation that fails it:
+- **ASL/ASR/LSL/LSR/ROXL/ROXR/ROL/ROR on Dn**, by an immediate count or
+  by Dx's. `shiftD()` is shared by both backends (a run calls it); it is
+  `shift<C, I, S>()` bit for bit. Its ASR sign-extends once where Moira
+  sign-extends at each step through `SEXT<S>()`'s `i32`. The low bits,
+  and so C, X, N and Z, are the same; V stays clear. It also carries
+  `execShiftIm` and `execShiftRg`'s 68020 cycles: by an immediate count,
+  LSL/LSR 4, ASR 6, ASL/ROL/ROR 8, ROXL/ROXR 12; by Dx, 6, 8 or 12 plus
+  the count.
+- **ADDA/SUBA/CMPA #imm**: `readI` first. ADDA/SUBA .w 4, .l 6; CMPA
+  .w 6, .l 8.
+- **RTD**: RTS with `sp += 4 + d`, d being the queue's IRC, which is
+  not read again. It was withdrawn the same night
+  ([next entry](#2026-12-18-bitfield-move16)): the shared IR has no RTD.
+- **BSR.L**: a readExt, then BSR.W's path.
+- **JMP (An), (d16,An) and (d16,PC)**: 4, 5, 5. abs.W and the indexed
+  forms stay with Moira: no gate could jump through them.
+
+The fuzzer's `--ext` templates now draw BSR.S/.W/.L, and JMP (d16,PC),
+(An) and (d16,An) over an ILLEGAL. For the last two, An is saved on the
+stack and restored.
+
+**A `direct040` fix found while reading `execBsr`.** On the 68020 core
+(the 68040's), `execBsr` samples the IPL at its push (`push<Long,
+POLL>`) and refills without sampling (`fullPrefetch<C>()`). `direct040`
+did the reverse. Inside the window the two are the same. Off it, the
+first fetch at the target may run the board's catch-up and move the IPL
+between the two points. `direct040` now samples where the interpreter
+does. No gate exercised the case: it needs an interrupt edge during that
+fetch.
+
+**Code size.** With the wider runs, 8 000 frames made `native040`
+*slower* than `direct040`: +8.3 %, with a 33 % spread between repeats.
+That run emitted 697 MB of code into a 32 MB buffer, emptied 20 times,
+each time compiling every hot run again. Each instruction carried three
+exit stubs of 15 to 25 instructions each.
+- A stub is now its post's index and a branch to a common tail. The
+  stalled charge's stub is three instructions; the others are two.
+- The tail stores the clock and `budget.accumulated`, then calls one C++
+  exit. That exit reads the post (`PostRec`, kept in the run's record)
+  and sets the state through `CpuSeam::pomNativeExit()`: function code,
+  queue, penalty, instruction ATC counter, IPL, the program counters, or
+  at the deadline the handler between them.
+- The encoder's literal pool now keeps one slot per distinct value, and
+  `bl` reaches a label.
+
+Same run: 195 MB emitted, 84 176 compilations against 169 978, and 5
+drops.
+
+**Measured.** Release configuration, M4, ABBA ×3, fingerprints equal; a
+1-minute load near 3 against the bar of 2.5, so provisional:
+
+| Frames | `direct040` | `native040` | Δ |
+|---|---|---|---|
+| 3 000 | 3.54 s | 1.33 s | −62.6 % |
+| 8 000 | 14.11 s | 8.95 s | −36.5 % |
+
+The 8 000-frame spread was 0.1 % again.
+
+**Validation of this commit (`834d215e`).**
+- Fuzz battery under `native040`, 24 settings: green.
+- The same programs under `direct040` (ext, plain, smc, mmu,
+  irq-timed, savestate): green.
+- Release `-L m040` tier: 114 of 114 under `native040`, 114 of 114
+  under the default backend.
+- Quadra 605 bench at 8 000 frames: both backends give the
+  interpreter's fingerprint (`cf75650a23d5713e`).
+
+`-L asset-none` failed one gate, `jit_backend_test`: RTD was claimed
+by `direct040` without semantics in the shared IR, and the test still
+expected JMP (A0) to stay with Moira. The next entry fixes both.
 
 ---
 

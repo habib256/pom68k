@@ -98,14 +98,16 @@
 > instruction at `direct040`'s boundary contract (registers, flags, its
 > fetches through the window, its data accesses as the probe accepts them,
 > through a data TLB checked inline, its cycles through `pomDirectCharge()`'s
-> arithmetic), loops run in place, BSR and RTS ending a run, the rest
-> through `direct040`'s step; one call of its step goes on from run to run
-> while the engine's loop would. It reads the core's fields through
-> displacements `CpuSeam::pomNativeLayout()` takes from the live object.
-> −61 % against `direct040` on the Quadra 605 bench in the release
-> configuration (provisional, host busy), fingerprints equal; not `auto`'s
-> choice yet (`CHANGELOG.md` 2026-12-17 (night) and 2026-12-18). Gates:
-> `cmake/Pom68kJitNativeGates.cmake`.
+> arithmetic), loops run in place, a BRA followed, BSR, JSR, JMP and RTS
+> ending a run, the rest through `direct040`'s step; one call of its step
+> goes on from run to run while the engine's loop would. An exit is a
+> record and a common C++ exit (`CpuSeam::pomNativeExit()`). It reads the
+> core's fields through displacements `CpuSeam::pomNativeLayout()` takes
+> from the live object. −62.5 % against `direct040` on the Quadra 605
+> bench at 3 000 frames, −36.5 % at 8 000, release configuration on a
+> quiet host, fingerprints equal to the interpreter's; not
+> `auto`'s choice yet (`CHANGELOG.md` 2026-12-17 (night), 2026-12-18 and
+> its (later) and (third)). Gates: `cmake/Pom68kJitNativeGates.cmake`.
 
 A **second execution engine**, living beside the Moira interpreter and never
 in front of it. It is the default on the fully proved 68040 family **and,

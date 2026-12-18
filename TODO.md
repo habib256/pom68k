@@ -239,22 +239,22 @@ son palier complet et se compare au précédent par `run_tier.py diff`
      mémoire aux modes (An), (An)+, -(An), (d16,An), abs.W/L, lecture-
      modification-écriture, Bcc qui continue, boucle sur son début), avec
      le contrat de frontière de `direct040` instruction par instruction.
-     Le 2026-12-18 (`CHANGELOG.md` 2026-12-18) : suites gardées pour la
-     vie du tampon, TLB de données lu en ligne, MOVE mémoire-mémoire,
-     MOVEM, LEA, (d8,An,Xn), BSR, RTS, MOVE SR,Dn, pas enchaînés dans
-     `nativeStep` : −61,3 % contre `direct040` sur `jit_bench` (3 000
-     trames, release, M4, ABBA ×3, empreintes égales, hôte chargé :
-     provisoire). Palier `m040` de release sous lui : 114/114 vert.
-     Pas encore le choix d'`auto` (`autoFamilies` vide) : décision du
-     propriétaire, après une mesure au calme. Sur 8 000 trames le gain
-     tombe à −31,9 % : au-delà de la trame 3 000 les suites sont courtes
-     (5,7 instructions par entrée) et `direct040` lui-même renvoie 8,4 %
-     des instructions à Moira (décalages et rotations sur Dn, BFEXTU/BFINS,
-     JSR/JMP indexés ou par (An), MOVE.L (d16,PC),-(SP), BSR.L, RTD, ORI
-     et MOVE vers SR, MOVE16, CINV/CPUSH, les traps de la ligne A). Reste :
-     élargir `direct040` à ces formes (gabarits du fuzzer à la clé), puis
-     les suites ; le coût d'entrée (validation des mots, recherche) ; le
-     même générateur sur x86-64 (`X64Asm.h`).
+     Le 2026-12-18 (`CHANGELOG.md` 2026-12-18, (later), (third)) : suites
+     gardées pour la vie du tampon, TLB de données lu en ligne, MOVE
+     mémoire-mémoire, MOVEM, LEA, (d8,An,Xn), BSR/JSR/RTS/JMP, PEA,
+     LINK/UNLK, BRA suivi, sorties réduites à un enregistrement (code ÷ 3,6) ;
+     `direct040` gagne décalages et rotations sur Dn, ADDA/SUBA/CMPA #imm,
+     BSR.L, JMP par registre, BFxxx sur Dn. Mesuré au calme (release, M4,
+     ABBA ×3, empreintes égales à celle de l'interpréteur) : −62,5 % contre
+     `direct040` sur 3 000 trames (−74,7 % contre l'interpréteur), −36,5 %
+     sur 8 000 (−51,7 %). Paliers `m040` de release 114/114 sous `native040`
+     et sous le défaut. Pas encore le choix d'`auto` (`autoFamilies` vide) :
+     décision du propriétaire. Reste : RTD et MOVE16 (gestionnaires prêts,
+     non revendiqués tant que l'IR partagée ne les décrit pas) ; JSR/JMP
+     indexés, MOVE.L (d16,PC),-(SP), ORI/MOVE vers SR, MOVE SR,-(SP), CMPM,
+     BCLR #n mémoire (gabarits du fuzzer à la clé) ; le coût d'entrée d'une
+     suite (5,7 instructions par entrée après la trame 3 000) ; le même
+     générateur sur x86-64 (`X64Asm.h`).
    Reste aussi la divergence de `MMU040::setTC`, qui
    vide l'ATC alors que MC68040UM § 3.7.4 dit le contraire (consignée, rien
    envoyé à Dirk pour l'instant). Historique de l'étape
