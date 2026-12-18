@@ -25,6 +25,11 @@ if(POM68K_JIT_NATIVE040)
     set_tests_properties(jit_program_fuzz_040_native040_test jit_program_fuzz_040_native040_smc_test
                          jit_program_fuzz_040_native040_modes_test PROPERTIES
                          LABELS "jit;unit" TIMEOUT 300 ENVIRONMENT "POM68K_JIT_BACKEND=native040;POM68K_JIT_HOT=1")
+    # The plain set took 463 s on the x86-64 host (plain build, host loaded;
+    # direct040 on the same set 462 s: the time is the reference's and the
+    # harness's), past 300 beside other gates (2026-12-18)
+    set_tests_properties(jit_program_fuzz_040_native040_test jit_program_fuzz_040_native040_modes_test
+                         PROPERTIES TIMEOUT 900)
     add_test(NAME jit_lockstep_native040_test COMMAND jit_lockstep_test WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
     set_tests_properties(jit_lockstep_native040_test PROPERTIES ENVIRONMENT "POM68K_JIT_BACKEND=native040" TIMEOUT 1800)
     foreach(board IN ITEMS duo280 q700)
