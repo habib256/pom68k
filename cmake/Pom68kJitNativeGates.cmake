@@ -1,10 +1,11 @@
 # POM68K — Macintosh 68k emulator
 # VERHILLE Arnaud — Copyright (C) 2026 — GPLv3 (see LICENSE)
 #
-# Stage S5: native040, direct040 with its runs compiled to AArch64
-# (src/jit/backends/JitBackendNative040A64.inl). Compiled only where
-# Pom68kJitStage.cmake sets POM68K_JIT_NATIVE040 (an AArch64 target, not
-# Windows), so its gates register there and are recorded absent elsewhere. The fuzz sets run with --batch, the engine charging
+# Stage S5: native040, direct040 with its runs compiled to host code
+# (src/jit/backends/JitBackendNative040.inl, one emitter per host). Compiled
+# only where Pom68kJitStage.cmake sets POM68K_JIT_NATIVE040 (an AArch64 or
+# x86-64 target, not Windows), so its gates register there and are recorded
+# absent elsewhere. The fuzz sets run with --batch, the engine charging
 # direct instructions itself as the 68040 boards let it (a run needs it),
 # and POM68K_JIT_HOT=1, a run compiled at its first visit; the plain set
 # compares at 200 points a program, where a flag a run got wrong is still
@@ -36,10 +37,10 @@ if(POM68K_JIT_NATIVE040)
 else()
     # (the rows of cmake/pom68k_jit_gates.tsv)
     string(APPEND pom68k_absent_gates
-        "jit_program_fuzz_040_native040_test\tunit,jit,asset-none,host-a64,scope-engine,tier-daily\n"
-        "jit_program_fuzz_040_native040_smc_test\tunit,jit,asset-none,host-a64,scope-engine,tier-daily\n"
-        "jit_program_fuzz_040_native040_modes_test\tunit,jit,asset-none,host-a64,scope-engine,tier-daily\n"
-        "jit_lockstep_native040_test\tunit,jit,asset-required,host-a64,scope-engine,tier-full\n"
-        "jit_lockstep_board_duo280_native040_test\tunit,jit,m040,asset-required,host-a64,scope-engine,tier-full\n"
-        "jit_lockstep_board_q700_native040_test\tunit,jit,m040,asset-required,host-a64,scope-engine,tier-full\n")
+        "jit_program_fuzz_040_native040_test\tunit,jit,asset-none,host-native,scope-engine,tier-daily\n"
+        "jit_program_fuzz_040_native040_smc_test\tunit,jit,asset-none,host-native,scope-engine,tier-daily\n"
+        "jit_program_fuzz_040_native040_modes_test\tunit,jit,asset-none,host-native,scope-engine,tier-daily\n"
+        "jit_lockstep_native040_test\tunit,jit,asset-required,host-native,scope-engine,tier-full\n"
+        "jit_lockstep_board_duo280_native040_test\tunit,jit,m040,asset-required,host-native,scope-engine,tier-full\n"
+        "jit_lockstep_board_q700_native040_test\tunit,jit,m040,asset-required,host-native,scope-engine,tier-full\n")
 endif()

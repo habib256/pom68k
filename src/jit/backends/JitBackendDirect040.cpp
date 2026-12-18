@@ -24,12 +24,17 @@
 #include "../JitCpuSeam.h"
 #include "../JitGuard.h"
 
-// Stage S5: native runs of direct040's instructions (AArch64 targets,
-// cmake/Pom68kJitStage.cmake)
-#if defined(POM68K_JIT_NATIVE040) && defined(__aarch64__)
+// Stage S5: native runs of direct040's instructions (AArch64 and x86-64
+// targets, cmake/Pom68kJitStage.cmake)
+#if defined(POM68K_JIT_NATIVE040) && (defined(__aarch64__) || defined(__x86_64__))
 #define POM68K_NATIVE040 1
 #include "../JitCodeBuffer.h"
+#if defined(__aarch64__)
 #include "A64Asm.h"
+#else
+#include "X64Asm.h"
+#endif
+#include <vector>
 #include <array>
 #include <cstddef>
 #include <memory>
@@ -1693,7 +1698,7 @@ private:
     }
 };
 
-#include "JitBackendNative040A64.inl"
+#include "JitBackendNative040.inl"
 
 }  // namespace
 

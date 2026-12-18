@@ -230,7 +230,7 @@ interpreter and the family's tier is green under it (owner's ruling
 the interpreter (the 68000 with its fetch window, `POM68K_JIT.md` § 2.2) until
 a measurement admits it. Only the gates in `cmake/pom68k_jit_admitted.tsv`
 register. `threaded` is always compiled and correct for every family; since
-stage S5 (2026-12-17) `native040`, on AArch64 hosts, compiles `direct040`'s
+stage S5 (2026-12-17) `native040`, on AArch64 and x86-64 hosts, compiles `direct040`'s
 runs to host code and is not yet `auto`'s choice; the fork's generators
 (`a64`, `x64`) stay out of every build.
 `POM68K_CPU_ENGINE=interp|jit` and `POM68K_JIT_BACKEND=auto|threaded|direct040|native040`

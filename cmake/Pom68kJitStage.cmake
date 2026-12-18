@@ -25,18 +25,18 @@ if(POM68K_JIT AND POM68K_JIT_NATIVE_BACKEND)
     set(POM68K_JIT_NATIVE_BACKEND "")
     set(POM68K_JIT_HOST "${CMAKE_SYSTEM_PROCESSOR} (portable only until stage S4)")
 endif()
-# Stage S5: native040, direct040's runs compiled to AArch64
-# (src/jit/backends/JitBackendNative040A64.inl), on an AArch64 TARGET (on
-# macOS, CMAKE_OSX_ARCHITECTURES: an x86_64 tree configured on an Apple
-# Silicon host is an x86-64 build), outside the portable-only
-# configurations. Its gates follow the same switch (Pom68kJitNativeGates.cmake).
+# Stage S5: native040, direct040's runs compiled to host code
+# (src/jit/backends/JitBackendNative040.inl), on an AArch64 or x86-64
+# TARGET (on macOS, CMAKE_OSX_ARCHITECTURES: an x86_64 tree configured on
+# an Apple Silicon host is an x86-64 build), outside the portable-only
+# configurations and Windows (the x86-64 emitter follows System V's calls). Its gates follow the same switch (Pom68kJitNativeGates.cmake).
 set(POM68K_JIT_NATIVE040 OFF)
 set(pom68k_target_arch "${CMAKE_SYSTEM_PROCESSOR}")
 if(APPLE AND CMAKE_OSX_ARCHITECTURES)
     set(pom68k_target_arch "${CMAKE_OSX_ARCHITECTURES}")
 endif()
 if(POM68K_JIT AND NOT WIN32 AND NOT EMSCRIPTEN AND NOT POM68K_JIT_BACKENDS STREQUAL "threaded" AND
-   pom68k_target_arch MATCHES "^(aarch64|arm64|ARM64)$")
+   pom68k_target_arch MATCHES "^(aarch64|arm64|ARM64|x86_64|AMD64|amd64)$")
     set(POM68K_JIT_NATIVE040 ON)
     list(APPEND POM68K_JIT_DEFS POM68K_JIT_NATIVE040)
 endif()

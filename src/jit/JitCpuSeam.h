@@ -253,7 +253,7 @@ public:
     // ── Stage S5: his state as a code generator addresses it ─────────
     // Displacements from the object's address, taken from a live object
     // (no offsetof on a class that is not standard layout): every field a
-    // native run of src/jit/backends/JitBackendNative040A64.inl reads or
+    // native run of src/jit/backends/JitBackendNative040.inl reads or
     // writes. The types the generated loads and stores assume are asserted
     // there, beside the code that assumes them.
     struct PomNativeLayout {
@@ -290,7 +290,7 @@ public:
         return {mmu.mmu040.depoch, pomJitMmuGen, pomJitDtlbEpoch, bool(reg.sr.s),
                 fcSource == 0 && !dataCycle.completed, mmu.isEnabled()};
     }
-    // A native run's exit (JitBackendNative040A64.inl): the state
+    // A native run's exit (JitBackendNative040.inl): the state
     // direct040 leaves after the instruction completed at pc0Done, of which
     // the run kept only the clock and budget.accumulated (stored before):
     // the function code pins of its last bus cycle, the queue (readBuffer

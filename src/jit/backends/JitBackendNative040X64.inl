@@ -1,0 +1,1111 @@
+// POM68K — Macintosh 68k emulator
+// VERHILLE Arnaud — Copyright (C) 2026 — MIT (see LICENSE-MIT)
+//
+// ── native040's x86-64 emitter ──
+// Included by JitBackendNative040.inl inside Native040Backend's body, on
+// x86-64 hosts (System V: not Windows, cmake/Pom68kJitStage.cmake): the
+// members that turn a run's items into host code. The run's contract, its
+// compilation and its tables are that file's; this emitter follows the
+// AArch64 one (JitBackendNative040A64.inl) member for member, so that a
+// change to one is found in the other at the same place.
+//
+// What differs from AArch64 is the flags: x86's ALU writes them as a side
+// effect, so a guest flag is set (SETcc to its byte) right after the one
+// operation that computes it, at the operand's own width (8, 16 or 32 bits,
+// which the 68k's sizes are), with nothing that writes the flags between.
+// MOV, MOVZX, MOVSX, LEA, SETcc and BSWAP write none.
+
+    using Asm = x64::Asm;
+    using XReg = x64::Reg;
+    using Sz = x64::Sz;
+    using Cc = x64::Cc;
+    using Label = x64::Label;
+    using AOp = x64::Asm::Op;
+
+    // The encoder writes into a fixed buffer (a run longer than it fails
+    // to assemble and stays with direct040)
+    static constexpr size_t kAsmBytes = 512u << 10;
+    mutable std::vector<uint8_t> asmBuf_;
+
+    // Assembles a run into `out`
+    bool assemble(const Run& s, const std::vector<Item>& items, bool loop, std::vector<PostRec>& posts,
+                  std::vector<uint8_t>& out) const {
+        if (asmBuf_.size() < kAsmBytes) asmBuf_.resize(kAsmBytes);
+        auto a = std::make_unique<Asm>(asmBuf_.data(), asmBuf_.size());
+        if (!emit(*a, s, items, loop, posts)) return false;
+        if (!a->finish()) return false;
+        out.assign(asmBuf_.data(), asmBuf_.data() + a->size());
+        return true;
+    }
+
+    // ── Emission ────────────────────────────────────────────────────────
+    // rbx the CpuSeam, r12d completed loop iterations, r13d the narrow-port
+    // penalty per word (0 or 4), r14d budget.accumulated, rbp the host byte
+    // of the run's first word, r15 the clock (the six callee-saved
+    // registers of System V). The deadline's address and the slice's end
+    // are read from the CpuSeam where they are compared. The frame: rsp + 0
+    // the scratch slot, + 8 the RTS/JSR target, + 16 the stalled charge's
+    // post index. Temporaries: r8d-r11d (the A64 emitter's w9-w12), eax,
+    // ecx, edx, edi; esi the address a probe takes (w1), rax the host byte
+    // it gives (x0).
+    static constexpr XReg kCpu = XReg::RBX, kIters = XReg::R12, kPen = XReg::R13, kAcc = XReg::R14,
+                          kHost = XReg::RBP, kClock = XReg::R15;
+    static constexpr XReg T9 = XReg::R8, T10 = XReg::R9, T11 = XReg::R10, T12 = XReg::R11;
+    static constexpr XReg kAddr = XReg::RSI, kRes = XReg::RAX;
+    static constexpr int32_t kXScratch = 0, kXTarget = 8, kXSlowIdx = 16, kXFrame = 40;
+
+    static x64::Mem cpuAt(uint32_t off) { return x64::mem(XReg::RBX, int32_t(off)); }
+    static Sz szOf(int bytes) { return bytes == 1 ? Sz::B : bytes == 2 ? Sz::W : bytes == 4 ? Sz::L : Sz::Q; }
+    // A field of the CpuSeam into rt (zero-extended below 32 bits)
+    static void ldF(Asm& a, XReg rt, uint32_t off, int bytes) {
+        if (bytes == 1) a.movzx(Sz::B, rt, cpuAt(off));
+        else if (bytes == 2) a.movzx(Sz::W, rt, cpuAt(off));
+        else a.movRM(szOf(bytes), rt, cpuAt(off));
+    }
+    static void stF(Asm& a, XReg rt, uint32_t off, int bytes) { a.movMR(szOf(bytes), cpuAt(off), rt); }
+    static void stFI(Asm& a, uint32_t off, int bytes, int32_t v) { a.movMI(szOf(bytes), cpuAt(off), v); }
+    static void movImm(Asm& a, XReg r, uint32_t v) {
+        if (v == 0) a.aluRR(AOp::XOR, Sz::L, r, r);   // (writes the flags: never between an op and its SETcc)
+        else a.movRI(r, v);
+    }
+    static void movImmKeepFlags(Asm& a, XReg r, uint32_t v) { a.movRI(r, v); }
+    static void callAbs(Asm& a, uint64_t fn) { a.movRI64(XReg::RAX, fn); a.callR(XReg::RAX); }
+
+    // The register file
+    x64::Mem regAt(unsigned n) const { return cpuAt(L_.r + 4 * n); }
+    void ldR(Asm& a, XReg rt, unsigned n) const { a.movRM(Sz::L, rt, regAt(n)); }
+    void stR(Asm& a, XReg rt, unsigned n) const { a.movMR(Sz::L, regAt(n), rt); }
+    void ldA(Asm& a, XReg rt, unsigned n) const { ldR(a, rt, 8 + n); }
+    void stA(Asm& a, XReg rt, unsigned n) const { stR(a, rt, 8 + n); }
+    // writeD<S>: the operand's bytes, the rest kept (a store of the operand's width)
+    void writeD(Asm& a, unsigned n, int size, XReg v) const { a.movMR(szOf(size), regAt(n), v); }
+    void writeDI(Asm& a, unsigned n, int size, uint32_t v) const { a.movMI(szOf(size), regAt(n), int32_t(v)); }
+    void flagSet(Asm& a, uint32_t off, Cc c) const { a.setccM(c, cpuAt(off)); }
+    void flagConst(Asm& a, uint32_t off, bool v) const { a.movMI(Sz::B, cpuAt(off), v ? 1 : 0); }
+    // setMoveFlags<S>(v), v in a register
+    void moveFlags(Asm& a, int size, XReg v) const {
+        a.testRR(szOf(size), v, v);
+        flagSet(a, L_.srN, Cc::S);
+        flagSet(a, L_.srZ, Cc::E);
+        flagConst(a, L_.srV, false);
+        flagConst(a, L_.srC, false);
+    }
+    void moveFlagsConst(Asm& a, int size, uint32_t v) const {
+        const uint32_t m = size == 1 ? 0xFFu : size == 2 ? 0xFFFFu : 0xFFFFFFFFu;
+        const uint32_t msb = size == 1 ? 0x80u : size == 2 ? 0x8000u : 0x80000000u;
+        flagConst(a, L_.srN, (v & msb) != 0);
+        flagConst(a, L_.srZ, (v & m) == 0);
+        flagConst(a, L_.srV, false);
+        flagConst(a, L_.srC, false);
+    }
+    // addsub<S> (x: also X) or cmp<S>: src T9, dst T10; the result in T11
+    // (its operand bytes; the bytes above are dst's)
+    void arith(Asm& a, int size, bool sub, bool x, bool keep) const {
+        const Sz z = szOf(size);
+        if (keep || x) {
+            a.movRR(Sz::L, T11, T10);
+            a.aluRR(sub ? AOp::SUB : AOp::ADD, z, T11, T9);
+        } else {
+            a.aluRR(AOp::CMP, z, T10, T9);
+        }
+        flagSet(a, L_.srN, Cc::S);
+        flagSet(a, L_.srZ, Cc::E);
+        flagSet(a, L_.srV, Cc::O);
+        flagSet(a, L_.srC, Cc::B);   // x86's CF: the carry of an add, the borrow of a sub, as the 68k's C
+        if (x) flagSet(a, L_.srX, Cc::B);
+    }
+    // evalCond: jump to `yes` when condition cc holds (eax, ecx)
+    void cond(Asm& a, int cc, Label& yes) const {
+        auto ld = [&](XReg r, uint32_t off) { a.movzx(Sz::B, r, cpuAt(off)); };
+        auto orB = [&](XReg r, uint32_t off) { a.aluRM(AOp::OR, Sz::B, r, cpuAt(off)); };
+        // the flag bytes are 0 or 1: test their combination
+        auto nv = [&] { ld(XReg::RAX, L_.srN); a.movzx(Sz::B, XReg::RCX, cpuAt(L_.srV)); a.aluRR(AOp::XOR, Sz::L, XReg::RAX, XReg::RCX); };
+        switch (cc) {
+            case 0: a.jmp(yes); return;
+            case 1: return;
+            case 2: ld(XReg::RAX, L_.srC); orB(XReg::RAX, L_.srZ); a.jcc(Cc::E, yes); return;
+            case 3: ld(XReg::RAX, L_.srC); orB(XReg::RAX, L_.srZ); a.jcc(Cc::NE, yes); return;
+            case 4: a.aluMI(AOp::CMP, Sz::B, cpuAt(L_.srC), 0); a.jcc(Cc::E, yes); return;
+            case 5: a.aluMI(AOp::CMP, Sz::B, cpuAt(L_.srC), 0); a.jcc(Cc::NE, yes); return;
+            case 6: a.aluMI(AOp::CMP, Sz::B, cpuAt(L_.srZ), 0); a.jcc(Cc::E, yes); return;
+            case 7: a.aluMI(AOp::CMP, Sz::B, cpuAt(L_.srZ), 0); a.jcc(Cc::NE, yes); return;
+            case 8: a.aluMI(AOp::CMP, Sz::B, cpuAt(L_.srV), 0); a.jcc(Cc::E, yes); return;
+            case 9: a.aluMI(AOp::CMP, Sz::B, cpuAt(L_.srV), 0); a.jcc(Cc::NE, yes); return;
+            case 10: a.aluMI(AOp::CMP, Sz::B, cpuAt(L_.srN), 0); a.jcc(Cc::E, yes); return;
+            case 11: a.aluMI(AOp::CMP, Sz::B, cpuAt(L_.srN), 0); a.jcc(Cc::NE, yes); return;
+            case 12: nv(); a.jcc(Cc::E, yes); return;
+            case 13: nv(); a.jcc(Cc::NE, yes); return;
+            case 14: nv(); orB(XReg::RAX, L_.srZ); a.jcc(Cc::E, yes); return;
+            default: nv(); orB(XReg::RAX, L_.srZ); a.jcc(Cc::NE, yes); return;
+        }
+    }
+
+    // ADDA/SUBA/CMPA #imm: the immediate, sign-extended from a word
+    static uint32_t immA(const Run& s, const Item& it) {
+        const uint16_t w = word(s, it.firstExt);
+        return it.d.size == 4 ? uint32_t(w) << 16 | word(s, it.firstExt + 1) : uint32_t(int32_t(int16_t(w)));
+    }
+    // The operation of a register instruction (runReg's switch)
+    bool body(Asm& a, const Run& s, const Item& it) const {
+        const DirectInstr& d = it.d;
+        const int sz = d.size;
+        switch (d.op) {
+            case Op::Moveq:
+                a.movMI(Sz::L, regAt(d.rx), int32_t(d.imm));
+                moveFlagsConst(a, 1, uint32_t(d.imm));
+                return true;
+            case Op::MoveDD:
+                ldR(a, T9, d.ry); moveFlags(a, sz, T9); writeD(a, d.rx, sz, T9);
+                return true;
+            case Op::MoveaR:
+                if (sz == 2) a.movsx(Sz::W, T9, regAt(d.ry)); else ldR(a, T9, d.ry);
+                stA(a, T9, d.rx);
+                return true;
+            case Op::AddqD: case Op::SubqD:
+                movImm(a, T9, uint32_t(d.imm)); ldR(a, T10, d.ry);
+                arith(a, sz, d.op == Op::SubqD, true, true); writeD(a, d.ry, sz, T11);
+                return true;
+            case Op::AddqA: case Op::SubqA:
+                a.aluMI(d.op == Op::AddqA ? AOp::ADD : AOp::SUB, Sz::L, regAt(8 + d.ry), int32_t(d.imm));
+                return true;
+            case Op::TstD:
+                ldR(a, T9, d.ry); moveFlags(a, sz, T9);
+                return true;
+            case Op::AddR: case Op::SubR:
+                ldR(a, T9, d.ry); ldR(a, T10, d.rx);
+                arith(a, sz, d.op == Op::SubR, true, true); writeD(a, d.rx, sz, T11);
+                return true;
+            case Op::CmpR:
+                ldR(a, T9, d.ry); ldR(a, T10, d.rx); arith(a, sz, true, false, false);
+                return true;
+            case Op::AndR: case Op::OrR:
+                ldR(a, T9, d.ry);
+                a.aluRM(d.op == Op::AndR ? AOp::AND : AOp::OR, Sz::L, T9, regAt(d.rx));
+                moveFlags(a, sz, T9); writeD(a, d.rx, sz, T9);
+                return true;
+            case Op::EorR:
+                ldR(a, T9, d.rx); a.aluRM(AOp::XOR, Sz::L, T9, regAt(d.ry));
+                moveFlags(a, sz, T9); writeD(a, d.ry, sz, T9);
+                return true;
+            case Op::AddaR: case Op::SubaR:
+                if (d.sub) movImm(a, T9, immA(s, it));
+                else if (sz == 2) a.movsx(Sz::W, T9, regAt(d.ry));
+                else ldR(a, T9, d.ry);
+                a.aluMR(d.op == Op::AddaR ? AOp::ADD : AOp::SUB, Sz::L, regAt(8 + d.rx), T9);
+                return true;
+            case Op::CmpaR:
+                if (d.sub) movImm(a, T9, immA(s, it));
+                else if (sz == 2) a.movsx(Sz::W, T9, regAt(d.ry));
+                else ldR(a, T9, d.ry);
+                ldA(a, T10, d.rx);
+                arith(a, 4, true, false, false);
+                return true;
+            case Op::ExtW:
+                a.movsx(Sz::B, T9, regAt(d.ry)); writeD(a, d.ry, 2, T9); moveFlags(a, 2, T9);
+                return true;
+            case Op::ExtL:
+                a.movsx(Sz::W, T9, regAt(d.ry)); stR(a, T9, d.ry); moveFlags(a, 4, T9);
+                return true;
+            case Op::SwapD:
+                ldR(a, T9, d.ry); a.shiftRI(Sz::L, T9, 1, 16); stR(a, T9, d.ry); moveFlags(a, 4, T9);
+                return true;
+            case Op::ClrD:
+                moveFlagsConst(a, sz, 0); writeDI(a, d.ry, sz, 0);
+                return true;
+            case Op::NegD:
+                // 0 - dst: src = dst, dst = 0
+                ldR(a, T9, d.ry); movImm(a, T10, 0);
+                arith(a, sz, true, true, true); writeD(a, d.ry, sz, T11);
+                return true;
+            case Op::NotD:
+                ldR(a, T9, d.ry); a.notR(Sz::L, T9); moveFlags(a, sz, T9); writeD(a, d.ry, sz, T9);
+                return true;
+            case Op::ExgDD: case Op::ExgAA: case Op::ExgDA: {
+                const unsigned y = d.op == Op::ExgDD ? d.ry : 8u + d.ry;
+                const unsigned x = d.op == Op::ExgAA ? 8u + d.rx : d.rx;
+                ldR(a, T9, y); ldR(a, T10, x); stR(a, T10, y); stR(a, T9, x);
+                return true;
+            }
+            case Op::LeaAi:
+                ldA(a, T9, d.ry); stA(a, T9, d.rx);
+                return true;
+            case Op::LeaDi:
+                ldA(a, T9, d.ry); a.aluRI(AOp::ADD, Sz::L, T9, int32_t(int16_t(word(s, it.firstExt))));
+                stA(a, T9, d.rx);
+                return true;
+            case Op::Nop:
+                return true;
+            case Op::MoveSrD: {
+                // getSR(): T1 T0 (clear in a run) S M, the IPL mask, then the CCR
+                auto orBit = [&](uint32_t off, unsigned sh) {
+                    a.movzx(Sz::B, T10, cpuAt(off));
+                    if (sh) a.shiftRI(Sz::L, T10, 4, uint8_t(sh));
+                    a.aluRR(AOp::OR, Sz::L, T9, T10);
+                };
+                a.movzx(Sz::B, T9, cpuAt(L_.srC));
+                orBit(L_.srV, 1); orBit(L_.srZ, 2); orBit(L_.srN, 3); orBit(L_.srX, 4);
+                orBit(L_.srIpl, 8); orBit(L_.srM, 12); orBit(L_.srS, 13);
+                writeD(a, d.ry, 2, T9);
+                return true;
+            }
+            case Op::ShiftD:
+                // shiftD(), direct040's own, out of line; its cycles (a count
+                // in Dx makes them dynamic) into budget.accumulated
+                a.movRR(Sz::Q, XReg::RDI, kCpu);
+                a.movRI(XReg::RSI, it.op);
+                callAbs(a, reinterpret_cast<uint64_t>(&shiftHelper));
+                a.aluRR(AOp::ADD, Sz::L, kAcc, XReg::RAX);
+                return true;
+            case Op::BitFieldD:
+                // bitfieldD(), direct040's own, out of line (the extension
+                // word from the snapshot); its cycles into budget.accumulated
+                a.movRR(Sz::Q, XReg::RDI, kCpu);
+                a.movRI(XReg::RSI, uint32_t(it.op) << 16 | word(s, it.firstExt));
+                callAbs(a, reinterpret_cast<uint64_t>(&bitfieldHelper));
+                a.aluRR(AOp::ADD, Sz::L, kAcc, XReg::RAX);
+                a.aluRR(AOp::SUB, Sz::L, kAcc, kPen);   // its last prefetch's narrow-port penalty is not charged (runBitField)
+                return true;
+            case Op::LeaG:
+                formEa(a, s, d.mode, d.an, it.firstExt, 4, T11);
+                stA(a, T11, d.rx);
+                return true;
+            case Op::ImmD: {
+                uint32_t imm = word(s, it.firstExt);
+                if (sz == 4) imm = imm << 16 | word(s, it.firstExt + 1);
+                ldR(a, T10, d.ry);
+                movImm(a, T9, imm);
+                switch (d.sub) {
+                    case 0: a.aluRR(AOp::OR, Sz::L, T9, T10); moveFlags(a, sz, T9); writeD(a, d.ry, sz, T9); return true;
+                    case 1: a.aluRR(AOp::AND, Sz::L, T9, T10); moveFlags(a, sz, T9); writeD(a, d.ry, sz, T9); return true;
+                    case 2: arith(a, sz, true, true, true); writeD(a, d.ry, sz, T11); return true;
+                    case 3: arith(a, sz, false, true, true); writeD(a, d.ry, sz, T11); return true;
+                    case 5: a.aluRR(AOp::XOR, Sz::L, T9, T10); moveFlags(a, sz, T9); writeD(a, d.ry, sz, T9); return true;
+                    case 6: arith(a, sz, true, false, false); return true;
+                    default: return false;
+                }
+            }
+            case Op::MoveImm: {
+                uint32_t v = word(s, it.firstExt);
+                if (sz == 4) v = v << 16 | word(s, it.firstExt + 1);
+                v &= sz == 1 ? 0xFFu : sz == 2 ? 0xFFFFu : 0xFFFFFFFFu;
+                if (d.sub == 1) {
+                    a.movMI(Sz::L, regAt(8 + d.rx), int32_t(sz == 2 ? uint32_t(int32_t(int16_t(v))) : v));
+                } else {
+                    moveFlagsConst(a, sz, v); writeDI(a, d.rx, sz, v);
+                }
+                return true;
+            }
+            case Op::SccD: {
+                Label& yes = *a.fresh();
+                Label& done = *a.fresh();
+                cond(a, d.imm, yes);
+                writeDI(a, d.ry, 1, 0); a.jmp(done);
+                a.bind(yes); writeDI(a, d.ry, 1, 0xFF);
+                a.bind(done);
+                return true;
+            }
+            case Op::BitImD: case Op::BitDD: {
+                // bit &= 31; z = !(v >> bit & 1); CHG/CLR/SET write Dn
+                if (d.op == Op::BitImD) a.movRI(XReg::RCX, word(s, it.firstExt) & 31u);
+                else { ldR(a, XReg::RCX, d.rx); a.aluRI(AOp::AND, Sz::L, XReg::RCX, 31); }
+                ldR(a, T9, d.ry);
+                a.movRR(Sz::L, T11, T9); a.shiftRCl(Sz::L, T11, 5);
+                a.aluRI(AOp::AND, Sz::L, T11, 1); a.aluRI(AOp::XOR, Sz::L, T11, 1);   // z
+                a.movMR(Sz::B, cpuAt(L_.srZ), T11);
+                if (d.sub) {
+                    a.movRI(T12, 1); a.shiftRCl(Sz::L, T12, 4);   // 1 << bit
+                    if (d.sub == 1) a.aluRR(AOp::XOR, Sz::L, T9, T12);
+                    else if (d.sub == 2) { a.notR(Sz::L, T12); a.aluRR(AOp::AND, Sz::L, T9, T12); }
+                    else a.aluRR(AOp::OR, Sz::L, T9, T12);
+                    stR(a, T9, d.ry);
+                }
+                return true;
+            }
+            default:
+                return false;
+        }
+    }
+
+    // The address a native mode forms (computeEA<C68020>), into esi; no
+    // side effect. (An)+ and -(An) move the register after the probe.
+    // Its extension words start after the immediate's (BTST #n, CMPI).
+    void eaInto(Asm& a, const Run& s, const Item& it, uint32_t step) const {
+        formEa(a, s, it.d.mode, it.d.an, it.firstExt + immWords(it.d), step, kAddr);
+    }
+    // computeEA<C68020> of ea code `mode` (register `an`, extension words
+    // from word e of the run) into rd; the PC-relative base is the
+    // extension word's address. Indexed: the brief format (compileRun
+    // proved it), base + d8 + Xn.size << scale. Temporaries r8d, r9d.
+    void formEa(Asm& a, const Run& s, uint8_t mode, uint8_t an, unsigned e, uint32_t step, XReg rd) const {
+        const uint32_t extAt = s.base + 2u * e;
+        switch (mode) {
+            case 2: case 3: ldA(a, rd, an); break;
+            case 4: ldA(a, rd, an); a.aluRI(AOp::SUB, Sz::L, rd, int32_t(step)); break;
+            case 5: ldA(a, rd, an); a.aluRI(AOp::ADD, Sz::L, rd, int32_t(int16_t(word(s, e)))); break;
+            case 7: a.movRI(rd, uint32_t(int32_t(int16_t(word(s, e))))); break;
+            case 8: a.movRI(rd, uint32_t(word(s, e)) << 16 | word(s, e + 1)); break;
+            case 9: a.movRI(rd, extAt + uint32_t(int32_t(int16_t(word(s, e))))); break;
+            default: {   // 6, 10
+                const uint16_t ext = word(s, e);
+                if (!(ext & 0x800)) a.movsx(Sz::W, T9, regAt(ext >> 12)); else ldR(a, T9, ext >> 12);
+                if (const unsigned sc = (ext >> 9) & 3) a.shiftRI(Sz::L, T9, 4, uint8_t(sc));
+                const uint32_t d8 = uint32_t(int32_t(int8_t(ext & 0xFF)));
+                if (mode == 6) { a.aluRM(AOp::ADD, Sz::L, T9, regAt(8 + an)); a.aluRI(AOp::ADD, Sz::L, T9, int32_t(d8)); }
+                else { a.movRI(T10, extAt + d8); a.aluRR(AOp::ADD, Sz::L, T9, T10); }
+                a.movRR(Sz::L, rd, T9);
+                break;
+            }
+        }
+    }
+    static unsigned immWords(const DirectInstr& d) {
+        if (d.op == Op::MovemLoad || d.op == Op::MovemStore) return 1u;   // the register mask
+        return d.op == Op::BtstImM ? 1u : d.op == Op::CmpiM ? (d.size == 4 ? 2u : 1u) : 0u;
+    }
+    void stepAn(Asm& a, const DirectInstr& d, uint32_t step) const {
+        if (d.mode != 3 && d.mode != 4) return;
+        a.aluMI(d.mode == 3 ? AOp::ADD : AOp::SUB, Sz::L, regAt(8 + d.an), int32_t(step));
+    }
+    // The data ATC counter's step of `cycles` data cycles: (dcounter + step
+    // * cycles) & 3, the step in edx. Clobbers edx, edi.
+    void dcounterAdd(Asm& a, unsigned cycles) const {
+        if (cycles > 1) { a.movRI(XReg::RDI, cycles); a.imulRR(XReg::RDX, XReg::RDI); }
+        a.movzx(Sz::B, XReg::RDI, cpuAt(L_.dcounter));
+        a.aluRR(AOp::ADD, Sz::L, XReg::RDI, XReg::RDX);
+        a.aluRI(AOp::AND, Sz::L, XReg::RDI, 3);
+        a.movMR(Sz::B, cpuAt(L_.dcounter), XReg::RDI);
+    }
+    // The probe of [esi, esi + span), rax its host byte, else to refuseL
+    // with nothing changed. The TLB, inline: an even address (above a
+    // byte), inside its 4 KB page, on an entry of its page; its effects are
+    // the probe's: the data ATC counter's step per data cycle (`cycles` of
+    // them), the function code being the exit's. Else the out-of-line probe
+    // `helper` (rdi the CpuSeam, esi the address, edx the span, ecx
+    // `cycles` << 8 | write), which has the same effects and fills the TLB.
+    // Clobbers every caller-saved register (the call), keeps esi on the
+    // inline path only.
+    void probeInto(Asm& a, unsigned span, bool write, unsigned cycles, uint64_t helper, Label& refuseL) const {
+        Label& miss = *a.fresh();
+        Label& hit = *a.fresh();
+        if (span > 1) {
+            a.testRI(Sz::L, kAddr, 1); a.jcc(Cc::NE, miss);
+            a.movRR(Sz::L, XReg::RAX, kAddr); a.aluRI(AOp::AND, Sz::L, XReg::RAX, 0xFFF);
+            a.aluRI(AOp::CMP, Sz::L, XReg::RAX, int32_t(4096u - span)); a.jcc(Cc::A, miss);
+        }
+        a.movRI64(XReg::RCX, reinterpret_cast<uint64_t>(write ? &tlb_.w[0] : &tlb_.r[0]));
+        a.movRR(Sz::L, XReg::RAX, kAddr); a.shiftRI(Sz::L, XReg::RAX, 5, 12);   // the page
+        a.movRR(Sz::L, XReg::RDX, XReg::RAX); a.aluRI(AOp::AND, Sz::L, XReg::RDX, int32_t(kTlb - 1));
+        a.shiftRI(Sz::L, XReg::RDX, 4, 4); a.aluRR(AOp::ADD, Sz::Q, XReg::RCX, XReg::RDX);
+        a.aluRM(AOp::CMP, Sz::L, XReg::RAX, x64::mem(XReg::RCX, 0)); a.jcc(Cc::NE, miss);
+        a.movRM(Sz::Q, XReg::RAX, x64::mem(XReg::RCX, 8));
+        a.movRR(Sz::L, XReg::RDX, kAddr); a.aluRR(AOp::ADD, Sz::Q, XReg::RAX, XReg::RDX);
+        if (cycles) {
+            a.movRM(Sz::L, XReg::RDX, x64::mem(XReg::RCX, 4));
+            dcounterAdd(a, cycles);
+        }
+        a.jmp(hit);
+        a.bind(miss);
+        a.movRR(Sz::Q, XReg::RDI, kCpu);
+        a.movRI(XReg::RDX, span);
+        a.movRI(XReg::RCX, cycles << 8 | (write ? 1u : 0u));
+        callAbs(a, helper);
+        a.testRR(Sz::Q, XReg::RAX, XReg::RAX);
+        a.jcc(Cc::E, refuseL);
+        a.bind(hit);
+    }
+    // `n` data cycles' steps of the data ATC counter (pomDirectDataCycle()),
+    // the MMU's state being the TLB key's (synchronised at entry). Keeps
+    // rax and esi; clobbers ecx, edx, edi.
+    void dataCycles(Asm& a, unsigned n) const {
+        a.movRI64(XReg::RCX, reinterpret_cast<uint64_t>(&tlbKey_.mmu));
+        a.movzx(Sz::B, XReg::RDX, x64::mem(XReg::RCX, 0));
+        dcounterAdd(a, n);
+    }
+    // A byte-swapped load of `size` bytes at [xn + off] into rt
+    static void loadBE(Asm& a, XReg rt, XReg xn, int32_t off, int size) {
+        if (size == 4) { a.movRM(Sz::L, rt, x64::mem(xn, off)); a.bswap(rt); }
+        else if (size == 2) { a.movzx(Sz::W, rt, x64::mem(xn, off)); a.rolR16(rt, 8); }
+        else a.movzx(Sz::B, rt, x64::mem(xn, off));
+    }
+    // A byte-swapped store of v's `size` bytes at [xn + off] (r9d scratch)
+    static void storeBE(Asm& a, XReg v, XReg xn, int32_t off, int size) {
+        if (size == 4) { a.movRR(Sz::L, T10, v); a.bswap(T10); a.movMR(Sz::L, x64::mem(xn, off), T10); }
+        else if (size == 2) { a.movRR(Sz::L, T10, v); a.rolR16(T10, 8); a.movMR(Sz::W, x64::mem(xn, off), T10); }
+        else a.movMR(Sz::B, x64::mem(xn, off), v);
+    }
+    // A store of [rax, rax + span) into the run's own words goes to `to`
+    // (the refusal: direct040 makes the store and the fetches after it):
+    // rax + span - 1 - rbp < 2 * words + span - 1, unsigned
+    static void smcCheck(Asm& a, const Run& s, unsigned span, Label& to) {
+        a.leaRM(XReg::RCX, x64::mem(XReg::RAX, int32_t(span - 1)));
+        a.aluRR(AOp::SUB, Sz::Q, XReg::RCX, kHost);
+        a.aluRI(AOp::CMP, Sz::Q, XReg::RCX, int32_t(2u * s.words + span - 1));
+        a.jcc(Cc::B, to);
+    }
+
+    // MOVE <mem>,<mem> (runMoveMM's Plain path): both accesses proved
+    // before any change, the source's host byte kept in the frame's
+    // scratch slot across the destination's probe; then the source's An,
+    // the read, the destination as execMove2..5, 7, 8 write it after a
+    // memory source.
+    bool moveMMBody(Asm& a, const Run& s, const Item& it, Label& refuseL) const {
+        const DirectInstr& d = it.d;
+        const int sz = d.size;
+        const uint32_t sstep = (d.an == 7 && sz == 1) ? 2u : uint32_t(sz);
+        const uint32_t dstep = (d.dr == 7 && sz == 1) ? 2u : uint32_t(sz);
+        // Both probes without their data cycle, which come once both are
+        // proved: a destination refused after the source's step would
+        // leave the counter moved by an instruction that did not run
+        eaInto(a, s, it, sstep);
+        probeInto(a, unsigned(sz), false, 0, reinterpret_cast<uint64_t>(&spanProbe), refuseL);
+        a.movMR(Sz::Q, x64::mem(XReg::RSP, kXScratch), XReg::RAX);
+        // The destination's address: from An as the source's (An)+ or -(An) left it
+        const unsigned e = it.firstExt + unsigned(eaExt(d.mode));
+        formEa(a, s, d.dm, d.dr, e, dstep, kAddr);
+        if (d.dm >= 2 && d.dm <= 6 && d.dr == d.an) {   // An + a constant (+ an index other than An)
+            if (d.mode == 3) a.aluRI(AOp::ADD, Sz::L, kAddr, int32_t(sstep));
+            if (d.mode == 4) a.aluRI(AOp::SUB, Sz::L, kAddr, int32_t(sstep));
+        }
+        probeInto(a, unsigned(sz), true, 0, reinterpret_cast<uint64_t>(&spanProbe), refuseL);
+        smcCheck(a, s, unsigned(sz), refuseL);
+        dataCycles(a, 2);
+        a.movRM(Sz::Q, XReg::RDX, x64::mem(XReg::RSP, kXScratch));
+        loadBE(a, T9, XReg::RDX, 0, sz);
+        stepAn(a, d, sstep);
+        // writeBuffer: the operand's (its high word for a long), the low
+        // word for -(An); abs.L's path sets none
+        if (d.dm != 8) {
+            a.movRR(Sz::L, T10, T9);
+            if (sz == 4 && d.dm != 4) a.shiftRI(Sz::L, T10, 5, 16);
+            stF(a, T10, L_.writeBuffer, 2);
+        }
+        if (d.dm == 3 || d.dm == 4)
+            a.aluMI(d.dm == 3 ? AOp::ADD : AOp::SUB, Sz::L, regAt(8 + d.dr), int32_t(dstep));
+        storeBE(a, T9, XReg::RAX, 0, sz);
+        moveFlags(a, sz, T9);
+        return true;
+    }
+
+    // MOVEM (runMovem): the whole span proved at once, inside one page;
+    // a data cycle per register, and one more for a load (.L's
+    // read-ahead, .W's word too many). Loads: (An)+ written after the
+    // loop from the address formed before it; stores to -(An) go from A7
+    // down to D0 (An itself stored as its initial value minus the size),
+    // then An; the others go from D0 up.
+    bool movemBody(Asm& a, const Run& s, const Item& it, Label& refuseL) const {
+        const DirectInstr& d = it.d;
+        const uint32_t size = d.size;
+        const bool isLoad = d.op == Op::MovemLoad;
+        const uint16_t mask = word(s, it.firstExt);
+        const uint32_t n = uint32_t(std::popcount(mask));
+        const uint32_t span = n * size + (isLoad && size == 2 ? 2 : 0);
+        if (!span || span > 4096) return false;
+        if (d.mode == 4) { ldA(a, kAddr, d.an); a.aluRI(AOp::SUB, Sz::L, kAddr, int32_t(n * size)); }
+        else eaInto(a, s, it, size);
+        probeInto(a, span < 2 ? 2 : span, !isLoad, isLoad ? n + 1 : 0,
+                  reinterpret_cast<uint64_t>(&spanProbe), refuseL);
+        if (!isLoad) { smcCheck(a, s, span, refuseL); dataCycles(a, n); }
+        if (isLoad) {
+            if (d.mode == 3) { ldA(a, T11, d.an); a.aluRI(AOp::ADD, Sz::L, T11, int32_t(n * size)); }
+            int32_t off = 0;
+            for (unsigned i = 0; i < 16; i++) {
+                if (!(mask & (1u << i))) continue;
+                loadBE(a, T9, XReg::RAX, off, int(size));
+                if (size == 2) a.movsxRR(Sz::W, T9, T9);
+                stR(a, T9, i);
+                off += int32_t(size);
+            }
+            if (d.mode == 3) stA(a, T11, d.an);
+            return true;
+        }
+        if (d.mode == 4) {
+            int32_t at = int32_t(n * size);
+            for (int i = 15; i >= 0; i--) {
+                if (!(mask & (0x8000u >> i))) continue;
+                at -= int32_t(size);
+                ldR(a, T9, unsigned(i));
+                if (unsigned(i) == 8u + d.an) a.aluRI(AOp::SUB, Sz::L, T9, int32_t(size));
+                storeBE(a, T9, XReg::RAX, at, int(size));
+            }
+            a.aluMI(AOp::SUB, Sz::L, regAt(8 + d.an), int32_t(n * size));
+        } else {
+            int32_t off = 0;
+            for (unsigned i = 0; i < 16; i++) {
+                if (!(mask & (1u << i))) continue;
+                ldR(a, T9, i);
+                storeBE(a, T9, XReg::RAX, off, int(size));
+                off += int32_t(size);
+            }
+        }
+        return true;
+    }
+
+    // MOVE16 (Ax)+,(Ay)+ (runMove16): both lines proved without effect (the
+    // source's host byte in the frame's scratch slot), a store into the
+    // run's words refused, then the eight data cycles, the line, the
+    // registers
+    bool move16Body(Asm& a, const Run& s, const Item& it, Label& refuseL) const {
+        const unsigned ax = it.d.ry, ay = (word(s, it.firstExt) >> 12) & 7;
+        ldA(a, kAddr, ax); a.aluRI(AOp::AND, Sz::L, kAddr, ~15);
+        probeInto(a, 16, false, 0, reinterpret_cast<uint64_t>(&spanProbe), refuseL);
+        a.movMR(Sz::Q, x64::mem(XReg::RSP, kXScratch), XReg::RAX);
+        ldA(a, kAddr, ay); a.aluRI(AOp::AND, Sz::L, kAddr, ~15);
+        probeInto(a, 16, true, 0, reinterpret_cast<uint64_t>(&spanProbe), refuseL);
+        smcCheck(a, s, 16, refuseL);
+        dataCycles(a, 8);
+        a.movRM(Sz::Q, XReg::RDX, x64::mem(XReg::RSP, kXScratch));
+        a.movRM(Sz::Q, T9, x64::mem(XReg::RDX, 0)); a.movRM(Sz::Q, T10, x64::mem(XReg::RDX, 8));
+        a.movMR(Sz::Q, x64::mem(XReg::RAX, 0), T9); a.movMR(Sz::Q, x64::mem(XReg::RAX, 8), T10);
+        if (ax != ay) a.aluMI(AOp::ADD, Sz::L, regAt(8 + ax), 16);
+        a.aluMI(AOp::ADD, Sz::L, regAt(8 + ay), 16);
+        return true;
+    }
+    // PEA, LINK.W, UNLK (runControl's PEA, runStack's LINK and UNLK): the
+    // one long word on the stack, proved before any change
+    bool stackBody(Asm& a, const Run& s, const Item& it, Label& refuseL) const {
+        const DirectInstr& d = it.d;
+        if (d.op == Op::Unlk) {
+            // sp = An, the read at it, An = the long word, sp += 4 unless An is A7
+            ldA(a, kAddr, d.ry);
+            probeInto(a, 4, false, 1, reinterpret_cast<uint64_t>(&spanProbe), refuseL);
+            loadBE(a, T9, XReg::RAX, 0, 4);
+            ldA(a, T10, d.ry);
+            if (d.ry != 7) a.aluRI(AOp::ADD, Sz::L, T10, 4);
+            stA(a, T10, 7);
+            stA(a, T9, d.ry);
+            return true;
+        }
+        ldA(a, kAddr, 7); a.aluRI(AOp::SUB, Sz::L, kAddr, 4);
+        probeInto(a, 4, true, 0, reinterpret_cast<uint64_t>(&spanProbe), refuseL);
+        smcCheck(a, s, 4, refuseL);
+        dataCycles(a, 1);
+        if (d.op == Op::Pea) {
+            formEa(a, s, d.mode, d.an, it.firstExt, 4, T11);
+            a.aluMI(AOp::SUB, Sz::L, regAt(15), 4);
+            storeBE(a, T11, XReg::RAX, 0, 4);
+            return true;
+        }
+        // LINK.W An,#d: push An (A7 - 4 for A7 on the 68040), An = the new
+        // sp, sp += d
+        ldA(a, T11, d.ry);
+        if (d.ry == 7) a.aluRI(AOp::SUB, Sz::L, T11, 4);
+        storeBE(a, T11, XReg::RAX, 0, 4);
+        ldA(a, T9, 7); a.aluRI(AOp::SUB, Sz::L, T9, 4);
+        stA(a, T9, d.ry);
+        a.aluRI(AOp::ADD, Sz::L, T9, int32_t(int16_t(word(s, it.firstExt))));
+        stA(a, T9, 7);
+        return true;
+    }
+
+    // runLoad and runStore on their window path (Plain), the probe a call.
+    // Every refusal is decided before the first change.
+    bool memBody(Asm& a, const Run& s, const Item& it, Label& refuseL) const {
+        const DirectInstr& d = it.d;
+        const int sz = d.size;
+        const uint32_t step = (d.an == 7 && sz == 1) ? 2u : uint32_t(sz);
+        eaInto(a, s, it, step);
+        const bool write = d.op == Op::StMove || d.op == Op::ClrM || d.op == Op::Rmw;
+        if (write) {
+            // A store into the run's own words is direct040's: refused
+            // before the data cycles (an RMW has two)
+            probeInto(a, unsigned(sz), true, 0, reinterpret_cast<uint64_t>(&spanProbe), refuseL);
+            smcCheck(a, s, unsigned(sz), refuseL);
+            dataCycles(a, d.op == Op::Rmw ? 2u : 1u);
+        } else {
+            probeInto(a, unsigned(sz), false, 1, reinterpret_cast<uint64_t>(&spanProbe), refuseL);
+        }
+        if (d.op == Op::ClrM) {
+            // An, the flags, writeBuffer = 0, the write
+            stepAn(a, d, step);
+            moveFlagsConst(a, sz, 0);
+            stFI(a, L_.writeBuffer, 2, 0);
+            a.movMI(szOf(sz), x64::mem(XReg::RAX, 0), 0);
+            return true;
+        }
+        if (d.op == Op::Rmw) {
+            // the read, An, the operation on the operand's bytes, writeBuffer
+            // (the logical ones), the write
+            stepAn(a, d, step);
+            loadBE(a, T10, XReg::RAX, 0, sz);
+            ldR(a, T9, d.rx);
+            switch (d.sub) {
+                case 0: arith(a, sz, false, true, true); break;
+                case 1: arith(a, sz, true, true, true); break;
+                default:
+                    a.movRR(Sz::L, T11, T9);
+                    a.aluRR(d.sub == 2 ? AOp::AND : d.sub == 3 ? AOp::OR : AOp::XOR, Sz::L, T11, T10);
+                    moveFlags(a, sz, T11);
+                    break;
+            }
+            if (d.sub >= 2) {
+                if (sz == 4) { a.movRR(Sz::L, T12, T11); a.shiftRI(Sz::L, T12, 5, 16); }
+                else if (sz == 1) a.movzxRR(Sz::B, T12, T11);
+                else a.movRR(Sz::L, T12, T11);
+                stF(a, T12, L_.writeBuffer, 2);
+            }
+            storeBE(a, T11, XReg::RAX, 0, sz);
+            return true;
+        }
+        if (d.op == Op::StMove) {
+            ldR(a, T9, d.ry);
+            storeBE(a, T9, XReg::RAX, 0, sz);
+            // writeBuffer: the operand's word (-(An): its low word), the high one of a long
+            // (of the operand: a byte's upper bits are zero)
+            if (sz == 4 && d.mode != 4) { a.movRR(Sz::L, T10, T9); a.shiftRI(Sz::L, T10, 5, 16); }
+            else if (sz == 1) a.movzxRR(Sz::B, T10, T9);
+            else a.movRR(Sz::L, T10, T9);
+            stF(a, T10, L_.writeBuffer, 2);
+            stepAn(a, d, step);
+            moveFlags(a, sz, T9);
+            return true;
+        }
+        loadBE(a, T9, XReg::RAX, 0, sz);
+        stepAn(a, d, step);
+        switch (d.op) {
+            case Op::LdMove: moveFlags(a, sz, T9); writeD(a, d.rx, sz, T9); return true;
+            case Op::LdMovea: if (sz == 2) a.movsxRR(Sz::W, T9, T9); stA(a, T9, d.rx); return true;
+            case Op::LdTst: moveFlags(a, sz, T9); return true;
+            case Op::LdCmp: ldR(a, T10, d.rx); arith(a, sz, true, false, false); return true;
+            case Op::LdAdd: case Op::LdSub:
+                ldR(a, T10, d.rx); arith(a, sz, d.op == Op::LdSub, true, true); writeD(a, d.rx, sz, T11);
+                return true;
+            case Op::LdAnd: case Op::LdOr:
+                a.aluRM(d.op == Op::LdAnd ? AOp::AND : AOp::OR, Sz::L, T9, regAt(d.rx));
+                moveFlags(a, sz, T9); writeD(a, d.rx, sz, T9);
+                return true;
+            case Op::CmpaM:
+                if (sz == 2) a.movsxRR(Sz::W, T9, T9);
+                ldA(a, T10, d.rx); arith(a, 4, true, false, false);
+                return true;
+            case Op::CmpiM: {
+                // cmp<S>(imm, operand): the operand minus the immediate
+                uint32_t imm = word(s, it.firstExt);
+                if (sz == 4) imm = imm << 16 | word(s, it.firstExt + 1);
+                a.movRR(Sz::L, T10, T9); a.movRI(T9, imm);
+                arith(a, sz, true, false, false);
+                return true;
+            }
+            case Op::BtstImM: case Op::BtstDnM:
+                // Z = !(operand >> (bit & 7) & 1); the other flags kept
+                if (d.op == Op::BtstImM) a.movRI(XReg::RCX, word(s, it.firstExt) & 7u);
+                else { ldR(a, XReg::RCX, d.rx); a.aluRI(AOp::AND, Sz::L, XReg::RCX, 7); }
+                a.shiftRCl(Sz::L, T9, 5);
+                a.aluRI(AOp::AND, Sz::L, T9, 1); a.aluRI(AOp::XOR, Sz::L, T9, 1);
+                a.movMR(Sz::B, cpuAt(L_.srZ), T9);
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    // A stub: the label a branch takes, what it does there, and its post
+    struct XStub { Label* label; StubKind kind; Post post; Label* cont = nullptr; uint32_t idx = 0; };
+
+    // budget.accumulated += cycles + the narrow-port penalty of `f` words,
+    // then pomDirectCharge()'s fast path inline; its stalled path, the
+    // deadline handler and the slice's end go to stubs
+    void charge(Asm& a, std::vector<XStub>& stubs, unsigned cycles, unsigned f, const Post& post) const {
+        a.aluRI(AOp::ADD, Sz::L, kAcc, int32_t(cycles));
+        for (unsigned i = 0; i < f; i++) a.aluRR(AOp::ADD, Sz::L, kAcc, kPen);
+        XStub exitS{a.fresh(), StubKind::Exit, post};
+        XStub dueS{a.fresh(), StubKind::Due, post};
+        XStub slowS{a.fresh(), StubKind::Slow, post};
+        Label& cont = *a.fresh();
+        slowS.cont = &cont;
+        a.aluRI(AOp::CMP, Sz::L, kAcc, 2);
+        a.jcc(Cc::L, *slowS.label);
+        // step = accumulated & ~1, accumulated -= step, stalled = 0, clock += step
+        a.movRR(Sz::L, XReg::RAX, kAcc); a.aluRI(AOp::AND, Sz::L, XReg::RAX, ~1);
+        a.aluRR(AOp::SUB, Sz::L, kAcc, XReg::RAX);
+        stFI(a, L_.stalled, 4, 0);
+        a.aluRR(AOp::ADD, Sz::Q, kClock, XReg::RAX);
+        a.movRM(Sz::Q, XReg::RAX, cpuAt(L_.batchDeadline));
+        a.aluRM(AOp::CMP, Sz::Q, kClock, x64::mem(XReg::RAX, 0));
+        a.jcc(Cc::GE, *dueS.label);
+        a.bind(cont);
+        a.aluRM(AOp::CMP, Sz::Q, kClock, cpuAt(L_.target));
+        a.jcc(Cc::GE, *exitS.label);
+        stubs.push_back(exitS); stubs.push_back(dueS); stubs.push_back(slowS);
+    }
+
+    // The stalled branch of pomDirectCharge(), out of line: accumulated has
+    // the cycles added and is below 2. 0: go on, 1: the slice's end, 2: the
+    // deadline (its handler is the stub's to call).
+    static int chargeSlow(CpuSeam* cpu) { return cpu->pomDirectChargeStalled(); }
+    static int shiftHelper(CpuSeam* cpu, uint32_t op) { return shiftD(cpu->pomReg(), uint16_t(op)); }
+    static int bitfieldHelper(CpuSeam* cpu, uint32_t opExt) {
+        return bitfieldD(cpu->pomReg(), uint16_t(opExt >> 16), uint16_t(opExt));
+    }
+
+    // The common exit (rdi the CpuSeam, esi the post's index, edx the
+    // loop's completed iterations, ecx the RTS/JSR target kept in the
+    // frame, r8 the run's posts): the state after the instruction, then
+    // pomDirectEnd()'s program counters or the deadline handler between
+    // them. The clock and budget.accumulated are stored. Returns the
+    // instructions retired.
+    static int exitAt(CpuSeam* c, uint32_t idx, uint32_t iters, uint32_t dyn, const PostRec* posts, bool due) {
+        const PostRec& p = posts[idx];
+        uint32_t pc = p.pc;
+        uint16_t ird = p.ird, irc = p.irc;
+        if (p.words) {
+            const uint32_t t = p.words == 2 ? dyn : p.target;
+            pc = t + 2; ird = c->pomDirectPeek(t); irc = c->pomDirectPeek(t + 2);
+        }
+        const uint32_t prev = p.prev == 0 ? p.prevPc0
+                            : (p.prev == 2 && iters) ? p.lastPc0 : c->pomReg().prev_pc0;
+        c->pomNativeExit(pc, ird, irc, p.pc0Done, prev, p.f, p.cumF + iters * p.loopF, p.fclData, due,
+                         p.iplAfterCharge);
+        return int(p.count + iters * p.loopLen);
+    }
+    static int exitPlain(CpuSeam* c, uint32_t idx, uint32_t iters, uint32_t dyn, const PostRec* posts) {
+        return exitAt(c, idx, iters, dyn, posts, false);
+    }
+    static int exitDue(CpuSeam* c, uint32_t idx, uint32_t iters, uint32_t dyn, const PostRec* posts) {
+        return exitAt(c, idx, iters, dyn, posts, true);
+    }
+
+    bool emit(Asm& a, const Run& s, const std::vector<Item>& items, bool loop, std::vector<PostRec>& posts) const {
+        const int n = int(items.size());
+        unsigned loopF = 0;
+        std::vector<XStub> stubs;
+        std::vector<Label*> bodyL(static_cast<size_t>(n));
+        for (int i = 0; i < n; i++) bodyL[size_t(i)] = a.fresh();
+        Label& ret0 = *a.fresh();
+
+        // Prologue: six pushes and 40 bytes keep rsp 16-byte aligned at every call
+        a.push(XReg::RBX); a.push(XReg::RBP); a.push(XReg::R12); a.push(XReg::R13);
+        a.push(XReg::R14); a.push(XReg::R15);
+        a.aluRI(AOp::SUB, Sz::Q, XReg::RSP, kXFrame);
+        a.movRR(Sz::Q, kCpu, XReg::RDI);
+        a.aluRR(AOp::XOR, Sz::L, kIters, kIters);
+        a.movzx(Sz::B, kPen, cpuAt(L_.fwNarrow)); a.shiftRI(Sz::L, kPen, 4, 2);
+        ldF(a, kAcc, L_.accumulated, 4);
+        ldF(a, kClock, L_.clock, 8);
+        // rbp = the host byte of the run's first word
+        ldF(a, XReg::RAX, L_.fwHost, 8); ldF(a, XReg::RCX, L_.fwBase, 4);
+        a.movRI(XReg::RDX, s.base); a.aluRR(AOp::SUB, Sz::L, XReg::RDX, XReg::RCX);
+        a.leaIdx(kHost, XReg::RAX, XReg::RDX, 1, 0);
+
+        auto linearPost = [&](int i) {
+            const Item& it = items[size_t(i)];
+            Post p;
+            if (it.follow) {
+                // a followed BRA: the state after it is the taken branch's
+                const uint32_t t = it.pc0 + 2 + (it.d.op == Op::BccB ? uint32_t(int32_t(int8_t(it.op & 0xFF)))
+                                                                    : uint32_t(int32_t(int16_t(word(s, it.firstExt)))));
+                const unsigned k = (t - s.base) / 2;
+                p.pc = t + 2; p.ird = word(s, k); p.irc = word(s, k + 1);
+                p.pc0Done = it.pc0; p.prevIdx = i - 1; p.f = 2; p.cumF = it.cumF; p.count = unsigned(i) + 1;
+                return p;
+            }
+            const unsigned k = (it.next - s.base) / 2;
+            p.pc = it.next + 2; p.ird = word(s, k); p.irc = word(s, k + 1);
+            p.pc0Done = it.pc0; p.prevIdx = i - 1; p.f = it.fetches; p.cumF = it.cumF; p.count = unsigned(i) + 1;
+            p.fclData = it.fclData;
+            p.iplAfterCharge = it.d.op == Op::BitFieldD;
+            return p;
+        };
+        // A refusal before item i: the state after item i - 1
+        auto refuse = [&](int i) -> Label& {
+            if (i > 0) {
+                XStub st{a.fresh(), StubKind::Exit, linearPost(i - 1)};
+                stubs.push_back(st);
+                return *st.label;
+            }
+            XStub st{a.fresh(), StubKind::Refuse0, Post{}};
+            stubs.push_back(st);
+            return *st.label;
+        };
+        auto exitStub = [&](const Post& p) {
+            XStub st{a.fresh(), StubKind::Exit, p}; a.jmp(*st.label); stubs.push_back(st);
+        };
+
+        for (int i = 0; i < n; i++) {
+            const Item& it = items[size_t(i)];
+            const DirectInstr& d = it.d;
+            a.bind(*bodyL[size_t(i)]);
+            if (d.op == Op::Pea || d.op == Op::LinkW || d.op == Op::Unlk || d.op == Op::Move16) {
+                Label& refuseL = refuse(i);
+                if (!(d.op == Op::Move16 ? move16Body(a, s, it, refuseL) : stackBody(a, s, it, refuseL))) return false;
+                Post p = linearPost(i);
+                charge(a, stubs, d.cycles, it.fetches, p);
+                if (i == n - 1) exitStub(p);
+                continue;
+            }
+            if (memoryOp(d.op)) {
+                Label& refuseL = refuse(i);
+                const bool ok = d.op == Op::MoveMM ? moveMMBody(a, s, it, refuseL)
+                              : (d.op == Op::MovemLoad || d.op == Op::MovemStore) ? movemBody(a, s, it, refuseL)
+                              : memBody(a, s, it, refuseL);
+                if (!ok) return false;
+                Post p = linearPost(i);
+                charge(a, stubs, cyclesOf(s, it), it.fetches, p);
+                if (i == n - 1) exitStub(p);
+                continue;
+            }
+            if (callOp(d.op)) {
+                // BSR (runStack): the push proved, the target near, then
+                // sp -= 4, the return address stored, fullPrefetch at the
+                // target. RTS: the return address read and proved even and
+                // near, then the data cycle, sp += 4, fullPrefetch there.
+                // Both end the run.
+                Label& refuseL = refuse(i);
+                Post p;
+                p.pc0Done = it.pc0; p.prevIdx = i - 1; p.f = 2; p.cumF = it.cumF - it.fetches + 2;
+                p.count = unsigned(i) + 1;
+                // near(): the window covers both words at w (ecx, edx)
+                auto nearReg = [&](XReg w) {
+                    a.movRR(Sz::L, XReg::RDX, w); a.aluRM(AOp::SUB, Sz::L, XReg::RDX, cpuAt(L_.fwBase));
+                    a.aluRM(AOp::CMP, Sz::L, XReg::RDX, cpuAt(L_.fwLimit)); a.jcc(Cc::AE, refuseL);
+                    a.aluRI(AOp::ADD, Sz::L, XReg::RDX, 2);
+                    a.aluRM(AOp::CMP, Sz::L, XReg::RDX, cpuAt(L_.fwLimit)); a.jcc(Cc::AE, refuseL);
+                };
+                if (d.op == Op::Jsr || d.op == Op::Jmp) {
+                    // execJsr / execJmp: computeEA<SKIP_LAST_RD> (abs.L reads
+                    // one word), JSR's push of the next instruction's
+                    // address, fullPrefetch at the target
+                    p.f = d.mode == 8 ? 3u : 2u;
+                    p.cumF = it.cumF - it.fetches + p.f;
+                    const bool dyn = d.mode == 2 || d.mode == 5 || d.mode == 6 || d.mode == 10;
+                    uint32_t target = 0;
+                    bool inSnap = false;
+                    if (d.op == Op::Jsr) {
+                        ldA(a, kAddr, 7); a.aluRI(AOp::SUB, Sz::L, kAddr, 4);
+                        probeInto(a, 4, true, 0, reinterpret_cast<uint64_t>(&spanProbe), refuseL);
+                        smcCheck(a, s, 4, refuseL);
+                        a.movMR(Sz::Q, x64::mem(XReg::RSP, kXScratch), XReg::RAX);
+                    }
+                    if (dyn) {
+                        formEa(a, s, d.mode, d.an, it.firstExt, 4, T12);
+                        a.testRI(Sz::L, T12, 1); a.jcc(Cc::NE, refuseL);
+                        nearReg(T12);
+                        a.movMR(Sz::L, x64::mem(XReg::RSP, kXTarget), T12);
+                        p.dynamic = true;
+                    } else {
+                        const uint16_t e0 = word(s, it.firstExt);
+                        target = d.mode == 7 ? uint32_t(int32_t(int16_t(e0)))
+                               : d.mode == 8 ? uint32_t(e0) << 16 | word(s, it.firstExt + 1)
+                               : it.pc0 + 2 + uint32_t(int32_t(int16_t(e0)));
+                        inSnap = target >= s.base && target + 4 <= s.base + 2u * s.words;
+                        if (!inSnap) { a.movRI(T9, target); nearReg(T9); }
+                        p.pc = target + 2; p.target = target; p.runtime = !inSnap;
+                        if (inSnap) { const unsigned k = (target - s.base) / 2; p.ird = word(s, k); p.irc = word(s, k + 1); }
+                    }
+                    if (d.op == Op::Jsr) {
+                        dataCycles(a, 1);
+                        a.aluMI(AOp::SUB, Sz::L, regAt(15), 4);
+                        a.movRM(Sz::Q, XReg::RAX, x64::mem(XReg::RSP, kXScratch));
+                        a.movRI(T9, it.next); storeBE(a, T9, XReg::RAX, 0, 4);
+                    }
+                } else if (d.op == Op::Rts || d.op == Op::Rtd) {
+                    ldA(a, kAddr, 7);
+                    probeInto(a, 4, false, 0, reinterpret_cast<uint64_t>(&spanProbe), refuseL);
+                    loadBE(a, T9, XReg::RAX, 0, 4);
+                    a.testRI(Sz::L, T9, 1); a.jcc(Cc::NE, refuseL);
+                    nearReg(T9);
+                    a.movMR(Sz::L, x64::mem(XReg::RSP, kXTarget), T9);
+                    dataCycles(a, 1);
+                    if (d.op == Op::Rtd) {
+                        // sp += 4 + d, d the queue's irc (no read)
+                        a.aluMI(AOp::ADD, Sz::L, regAt(15), int32_t(4u + uint32_t(int32_t(int16_t(word(s, it.firstExt))))));
+                    } else {
+                        a.aluMI(AOp::ADD, Sz::L, regAt(15), 4);
+                    }
+                    p.dynamic = true;
+                } else {
+                    const uint32_t target = it.pc0 + 2 + (d.op == Op::BsrB ? uint32_t(int32_t(int8_t(it.op & 0xFF)))
+                                                        : d.op == Op::BsrW ? uint32_t(int32_t(int16_t(word(s, it.firstExt))))
+                                                        : uint32_t(word(s, it.firstExt)) << 16 | word(s, it.firstExt + 1));
+                    const uint32_t ret = it.pc0 + (d.op == Op::BsrW ? 4u : d.op == Op::BsrL ? 6u : 2u);
+                    if (d.op == Op::BsrL) { p.f = 3; p.cumF = it.cumF - it.fetches + 3; }   // its readExt
+                    ldA(a, kAddr, 7); a.aluRI(AOp::SUB, Sz::L, kAddr, 4);
+                    probeInto(a, 4, true, 0, reinterpret_cast<uint64_t>(&spanProbe), refuseL);
+                    smcCheck(a, s, 4, refuseL);
+                    const bool inSnap = target >= s.base && target + 4 <= s.base + 2u * s.words;
+                    if (!inSnap) { a.movRI(T9, target); nearReg(T9); }
+                    dataCycles(a, 1);
+                    a.aluMI(AOp::SUB, Sz::L, regAt(15), 4);
+                    a.movRI(T9, ret); storeBE(a, T9, XReg::RAX, 0, 4);
+                    p.pc = target + 2; p.target = target; p.runtime = !inSnap;
+                    if (inSnap) { const unsigned k = (target - s.base) / 2; p.ird = word(s, k); p.irc = word(s, k + 1); }
+                }
+                charge(a, stubs, d.cycles, p.f, p);
+                exitStub(p);
+                continue;
+            }
+            if (d.op == Op::MoveSrD) {
+                // MOVE SR,Dn is privileged: in user mode, Moira's (the trap)
+                a.aluMI(AOp::CMP, Sz::B, cpuAt(L_.srS), 0);
+                a.jcc(Cc::E, refuse(i));
+            }
+            if (!terminator(d.op)) {
+                if (!body(a, s, it)) return false;
+                Post p = linearPost(i);
+                charge(a, stubs, d.cycles, it.fetches, p);
+                if (i == n - 1) exitStub(p);
+                continue;
+            }
+            if (it.follow) {
+                // A BRA the run follows: taken (10 cycles, two fetches at
+                // the target, which the snapshot holds), then the next item
+                charge(a, stubs, 10, 2, linearPost(i));
+                continue;
+            }
+            // Bcc, BRA, DBcc: taken, the run's loop when it is the last item
+            // and goes back to the start, else an exit; Bcc not taken goes on
+            const bool last = i == n - 1, back = last && loop;
+            const uint32_t target = d.op == Op::BccB ? it.pc0 + 2 + uint32_t(int32_t(int8_t(it.op & 0xFF)))
+                                                     : it.pc0 + 2 + uint32_t(int32_t(int16_t(word(s, it.firstExt))));
+            const unsigned cumBefore = it.cumF - it.fetches;
+            const bool inSnap = target >= s.base && target + 4 <= s.base + 2u * s.words;
+            Post taken;
+            taken.pc = target + 2; taken.target = target;
+            taken.runtime = !inSnap;
+            if (inSnap) { const unsigned k = (target - s.base) / 2; taken.ird = word(s, k); taken.irc = word(s, k + 1); }
+            taken.pc0Done = it.pc0; taken.prevIdx = i - 1; taken.f = 2; taken.cumF = cumBefore + 2;
+            taken.count = unsigned(i) + 1;
+            Label& refuseL = refuse(i);
+            auto nearCheck = [&] {
+                // near(): the window covers both words at the target (ecx, edx; DBcc holds Dn in r8d)
+                if (inSnap) return;
+                a.movRI(XReg::RDX, target); a.aluRM(AOp::SUB, Sz::L, XReg::RDX, cpuAt(L_.fwBase));
+                a.aluRM(AOp::CMP, Sz::L, XReg::RDX, cpuAt(L_.fwLimit)); a.jcc(Cc::AE, refuseL);
+                a.aluRI(AOp::ADD, Sz::L, XReg::RDX, 2);
+                a.aluRM(AOp::CMP, Sz::L, XReg::RDX, cpuAt(L_.fwLimit)); a.jcc(Cc::AE, refuseL);
+            };
+            auto takenEnd = [&](unsigned cycles) {
+                charge(a, stubs, cycles, 2, taken);
+                if (back) {
+                    a.aluRI(AOp::ADD, Sz::L, kIters, 1);
+                    a.jmp(*bodyL[0]);
+                } else {
+                    exitStub(taken);
+                }
+            };
+            if (back) loopF = taken.cumF;
+            if (d.op == Op::Dbcc) {
+                if (target & 1) return false;
+                // the condition true or the counter at zero: Moira's
+                cond(a, d.imm, refuseL);
+                a.testMI(Sz::W, regAt(d.ry), 0xFFFF); a.jcc(Cc::E, refuseL);
+                nearCheck();
+                // Dn.w -= 1
+                a.aluMI(AOp::SUB, Sz::W, regAt(d.ry), 1);
+                takenEnd(6);
+                continue;
+            }
+            // Bcc/BRA
+            Label& takenL = *a.fresh();
+            cond(a, d.imm, takenL);
+            {   // not taken: .B prefetch (4), .W readExt + prefetch (6)
+                Post p = linearPost(i);
+                charge(a, stubs, d.op == Op::BccB ? 4 : 6, it.fetches, p);
+                if (last) exitStub(p);
+                else a.jmp(*bodyL[size_t(i) + 1]);
+            }
+            a.bind(takenL);
+            if (target & 1) { a.jmp(refuseL); continue; }
+            nearCheck();
+            takenEnd(d.imm == 0 ? 10 : 6);
+        }
+
+        // Stubs: the index of their post, then a common tail
+        const unsigned loopLen = unsigned(n);
+        auto record = [&](const Post& p) {
+            PostRec r;
+            r.pc = p.pc; r.ird = p.ird; r.irc = p.irc; r.target = p.target;
+            r.words = p.dynamic ? 2 : p.runtime ? 1 : 0;
+            r.pc0Done = p.pc0Done;
+            if (p.prevIdx >= 0) { r.prev = 0; r.prevPc0 = items[size_t(p.prevIdx)].pc0; }
+            else { r.prev = loop ? 2 : 1; r.lastPc0 = items.back().pc0; }
+            r.f = p.f; r.cumF = p.cumF; r.count = p.count; r.fclData = p.fclData;
+            r.iplAfterCharge = p.iplAfterCharge;
+            if (loop) { r.loopLen = loopLen; r.loopF = loopF; }
+            posts.push_back(r);
+            return uint32_t(posts.size() - 1);
+        };
+        Label& exitTail = *a.fresh();
+        Label& dueTail = *a.fresh();
+        Label& slowTail = *a.fresh();
+        for (size_t k = 0; k < stubs.size(); k++) {
+            const XStub st = stubs[k];
+            a.bind(*st.label);
+            if (st.kind == StubKind::Refuse0) {
+                if (loop) {
+                    // after a back edge: the state after the loop's branch
+                    a.testRR(Sz::L, kIters, kIters); a.jcc(Cc::E, ret0);
+                    Post p;
+                    p.pc = s.pc0 + 2; p.ird = word(s, (s.pc0 - s.base) / 2); p.irc = word(s, (s.pc0 - s.base) / 2 + 1);
+                    p.pc0Done = items.back().pc0; p.prevIdx = n - 2; p.f = 2; p.cumF = 0; p.count = 0;
+                    a.movRI(XReg::RSI, record(p));
+                    a.jmp(exitTail);
+                } else {
+                    a.jmp(ret0);
+                }
+                continue;
+            }
+            // one post for the three stubs of a charge (Exit, Due, Slow in that order)
+            if (st.kind == StubKind::Exit && k + 2 < stubs.size() && stubs[k + 1].kind == StubKind::Due &&
+                stubs[k + 2].kind == StubKind::Slow) {
+                const uint32_t idx = record(st.post);
+                stubs[k + 1].idx = idx; stubs[k + 2].idx = idx;
+                a.movRI(XReg::RSI, idx); a.jmp(exitTail);
+                continue;
+            }
+            if (st.kind == StubKind::Due) { a.movRI(XReg::RSI, st.idx); a.jmp(dueTail); continue; }
+            if (st.kind == StubKind::Slow) { a.movRI(XReg::RSI, st.idx); a.callL(slowTail); a.jmp(*st.cont); continue; }
+            a.movRI(XReg::RSI, record(st.post)); a.jmp(exitTail);
+        }
+
+        auto epilogue = [&] {
+            a.aluRI(AOp::ADD, Sz::Q, XReg::RSP, kXFrame);
+            a.pop(XReg::R15); a.pop(XReg::R14); a.pop(XReg::R13); a.pop(XReg::R12);
+            a.pop(XReg::RBP); a.pop(XReg::RBX);
+            a.ret();
+        };
+        // The posts' address is final once every stub has recorded its own
+        auto callExit = [&](uint64_t fn) {
+            stF(a, kClock, L_.clock, 8);
+            stF(a, kAcc, L_.accumulated, 4);
+            a.movRR(Sz::Q, XReg::RDI, kCpu);
+            a.movRR(Sz::L, XReg::RDX, kIters);
+            a.movRM(Sz::L, XReg::RCX, x64::mem(XReg::RSP, kXTarget));
+            a.movRI64(XReg::R8, reinterpret_cast<uint64_t>(posts.data()));
+            callAbs(a, fn);
+            epilogue();
+        };
+        a.bind(exitTail);
+        callExit(reinterpret_cast<uint64_t>(&exitPlain));
+        a.bind(dueTail);
+        callExit(reinterpret_cast<uint64_t>(&exitDue));
+        // The stalled charge: pomDirectChargeStalled(); 0 returns to the
+        // charge's continuation, 1 is the slice's end, 2 the deadline. Its
+        // stub calls it: the return address sits under the frame (rsp + 8
+        // is the frame's base), and is dropped on the way to a tail.
+        {
+            Label& stalled = *a.fresh();
+            a.bind(slowTail);
+            a.movMR(Sz::L, x64::mem(XReg::RSP, 8 + kXSlowIdx), XReg::RSI);
+            stF(a, kAcc, L_.accumulated, 4);
+            stF(a, kClock, L_.clock, 8);
+            a.movRR(Sz::Q, XReg::RDI, kCpu);
+            a.aluRI(AOp::SUB, Sz::Q, XReg::RSP, 8);
+            callAbs(a, reinterpret_cast<uint64_t>(&chargeSlow));
+            a.aluRI(AOp::ADD, Sz::Q, XReg::RSP, 8);
+            ldF(a, kAcc, L_.accumulated, 4);
+            ldF(a, kClock, L_.clock, 8);
+            a.testRR(Sz::L, XReg::RAX, XReg::RAX);
+            a.jcc(Cc::NE, stalled);
+            a.ret();
+            a.bind(stalled);
+            a.aluRI(AOp::ADD, Sz::Q, XReg::RSP, 8);
+            a.movRM(Sz::L, XReg::RSI, x64::mem(XReg::RSP, kXSlowIdx));
+            a.aluRI(AOp::CMP, Sz::L, XReg::RAX, 2);
+            a.jcc(Cc::E, dueTail);
+            a.jmp(exitTail);
+        }
+
+        a.bind(ret0);
+        a.aluRR(AOp::XOR, Sz::L, XReg::RAX, XReg::RAX);
+        epilogue();
+        return true;
+    }

@@ -375,6 +375,7 @@ public:
     void jmpShort(Label& l)      { db(0xEB); rel8(l); }
     void jccShort(Cc cc, Label& l) { db(uint8_t(0x70 + uint8_t(cc))); rel8(l); }
     void callR(Reg r)       { rex(Sz::L, 0, r); db(0xFF); modrm(2, r); }
+    void callL(Label& l)    { db(0xE8); rel32(l); }   // a call to code of the same buffer
     void callM(const Mem& m) { rex(Sz::L, 0, m.base); db(0xFF); modrm(2, m); }
     // Indirect jump through memory — how a linked block exit reaches the
     // next block's entry without the engine in between.

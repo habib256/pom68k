@@ -9,9 +9,10 @@
 namespace jit {
 
 Backend* direct040Backend();
-// Stage S5: direct040 with its runs compiled to AArch64 (an AArch64 target
-// other than Windows, cmake/Pom68kJitStage.cmake; JitBackendNative040A64.inl)
-#if defined(POM68K_JIT_NATIVE040) && defined(__aarch64__)
+// Stage S5: direct040 with its runs compiled to host code (an AArch64 or
+// x86-64 target other than Windows, cmake/Pom68kJitStage.cmake;
+// JitBackendNative040.inl)
+#if defined(POM68K_JIT_NATIVE040) && (defined(__aarch64__) || defined(__x86_64__))
 #define POM68K_HAS_NATIVE040 1
 Backend* native040Backend();
 #endif
