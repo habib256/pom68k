@@ -270,7 +270,8 @@ son palier complet et se compare au précédent par `run_tier.py diff`
      M4, les six gates `native040` et un palier `m040` sous `native040`.
      Sur l'hôte x86-64 : −66,1 % contre `direct040` sur 3 000 trames,
      −38,0 % sur 8 000 (release, empreintes de l'interpréteur) ; palier
-     `m040` sous `native040` 114/114 (build sans LTO). [F] La charge
+     `m040` sous `native040` 114/114 (build sans LTO, puis en release sur
+     `ba1bfcad`). [F] La charge
      bloquée d'une suite (`chargeSlow()`, branche « stalled » de
      `pomDirectCharge()`) n'est appelée par aucun gate ni par le banc, sur
      les deux hôtes : à exercer par un gabarit de fuzz qui entre dans une

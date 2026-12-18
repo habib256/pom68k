@@ -291,3 +291,4 @@ overwrites it, including a one-gate `ctest -R`.
 | Dec 17 03:35 +04 | x86_64 | default | 112 | 112 | 0 | 0 | x86_64 under Rosetta on the M4, POM68K_JIT=ON, backends threaded (+direct040), main 082fea37; -L m040 -j6 (the Duo 280 window, runMoveMM's fix and their gates on x86-64 code) |
 | Dec 18 15:50 +04 | x86_64 | default | 488 | 480 | 8 | 0 | release tier on the x86-64 host, head cdf25d22; -L 'm040\|m030\|etalon\|jit' -j12 at cdf25d22, 11714 s wall, -13 gate(s) of the roster never ran |
 | Dec 18 19:07 +04 | x86_64 | default | 114 | 114 | 0 | 0 | m040 under native040 on the x86-64 host (plain build), branch jit/native040-x64; -L 'm040' -j12 at e5dd975b+a286d986b133, 3371 s wall, env POM68K_JIT_BACKEND=native040 |
+| Dec 18 22:51 +04 | x86_64 | default | 114 | 114 | 0 | 0 | release m040 under native040 on the x86-64 host, main ba1bfcad; -L 'm040' -j12 at ba1bfcad, 3557 s wall, env POM68K_JIT_BACKEND=native040 |

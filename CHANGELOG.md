@@ -1606,6 +1606,8 @@ emitter per host:
 - The release build, after the stalled charge's call was made balanced:
   the six `native040` gates green, run side by side (the plain set
   470 s, smc 36 s, modes 361 s, the three locksteps 33 to 38 s).
+- After the merge, on `main`'s release build (`ba1bfcad`): `-L m040` under
+  `native040`, 114 of 114 executed, none red (`STATUS.md`).
 
 **The AArch64 side** was not run here: no AArch64 host. The emitter is a
 pure move, checked by rebuilding the old file from the two new ones
