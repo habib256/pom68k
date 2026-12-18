@@ -92,8 +92,10 @@
 > never opened the fetch window and `direct040` declined its every
 > instruction.
 >
-> **Stage S5 (2026-12-17), AArch64.** `native040`
-> (`src/jit/backends/JitBackendNative040A64.inl`) is `direct040` with the
+> **Stage S5 (2026-12-17), AArch64; x86-64 since 2026-12-18.** `native040`
+> (`src/jit/backends/JitBackendNative040.inl`, one emitter per host:
+> `JitBackendNative040A64.inl`, `JitBackendNative040X64.inl`) is
+> `direct040` with the
 > straight lines of instructions it runs compiled to host code, each
 > instruction at `direct040`'s boundary contract (registers, flags, its
 > fetches through the window, its data accesses as the probe accepts them,
@@ -105,7 +107,8 @@
 > core's fields through displacements `CpuSeam::pomNativeLayout()` takes
 > from the live object. −62.5 % against `direct040` on the Quadra 605
 > bench at 3 000 frames, −36.5 % at 8 000, release configuration on a
-> quiet host, fingerprints equal to the interpreter's; not
+> quiet host, fingerprints equal to the interpreter's; on the x86-64
+> host −66.1 % and −38.0 % (`CHANGELOG.md` 2026-12-18 (fifth)); not
 > `auto`'s choice yet (`CHANGELOG.md` 2026-12-17 (night), 2026-12-18 and
 > its (later) and (third)). Gates: `cmake/Pom68kJitNativeGates.cmake`.
 

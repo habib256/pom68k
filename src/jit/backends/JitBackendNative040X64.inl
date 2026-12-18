@@ -44,15 +44,15 @@
     // of the run's first word, r15 the clock (the six callee-saved
     // registers of System V). The deadline's address and the slice's end
     // are read from the CpuSeam where they are compared. The frame: rsp + 0
-    // the scratch slot, + 8 the RTS/JSR target, + 16 the stalled charge's
-    // post index. Temporaries: r8d-r11d (the A64 emitter's w9-w12), eax,
-    // ecx, edx, edi; esi the address a probe takes (w1), rax the host byte
-    // it gives (x0).
+    // the scratch slot, + 8 the RTS/JSR target. Temporaries: r8d-r11d (the
+    // A64 emitter's w9-w12), eax, ecx, edx, edi; esi the address a probe
+    // takes (w1), rax the host byte it gives (x0). Every call returns (no
+    // return address is dropped).
     static constexpr XReg kCpu = XReg::RBX, kIters = XReg::R12, kPen = XReg::R13, kAcc = XReg::R14,
                           kHost = XReg::RBP, kClock = XReg::R15;
     static constexpr XReg T9 = XReg::R8, T10 = XReg::R9, T11 = XReg::R10, T12 = XReg::R11;
     static constexpr XReg kAddr = XReg::RSI, kRes = XReg::RAX;
-    static constexpr int32_t kXScratch = 0, kXTarget = 8, kXSlowIdx = 16, kXFrame = 40;
+    static constexpr int32_t kXScratch = 0, kXTarget = 8, kXFrame = 40;
 
     static x64::Mem cpuAt(uint32_t off) { return x64::mem(XReg::RBX, int32_t(off)); }
     static Sz szOf(int bytes) { return bytes == 1 ? Sz::B : bytes == 2 ? Sz::W : bytes == 4 ? Sz::L : Sz::Q; }
@@ -1052,7 +1052,16 @@
                 continue;
             }
             if (st.kind == StubKind::Due) { a.movRI(XReg::RSI, st.idx); a.jmp(dueTail); continue; }
-            if (st.kind == StubKind::Slow) { a.movRI(XReg::RSI, st.idx); a.callL(slowTail); a.jmp(*st.cont); continue; }
+            if (st.kind == StubKind::Slow) {
+                // the stalled charge's verdict in eax: 0 the charge's
+                // continuation, 2 the deadline, else the slice's end
+                a.callL(slowTail);
+                a.testRR(Sz::L, XReg::RAX, XReg::RAX); a.jcc(Cc::E, *st.cont);
+                a.movRI(XReg::RSI, st.idx);
+                a.aluRI(AOp::CMP, Sz::L, XReg::RAX, 2); a.jcc(Cc::E, dueTail);
+                a.jmp(exitTail);
+                continue;
+            }
             a.movRI(XReg::RSI, record(st.post)); a.jmp(exitTail);
         }
 
@@ -1077,32 +1086,20 @@
         callExit(reinterpret_cast<uint64_t>(&exitPlain));
         a.bind(dueTail);
         callExit(reinterpret_cast<uint64_t>(&exitDue));
-        // The stalled charge: pomDirectChargeStalled(); 0 returns to the
-        // charge's continuation, 1 is the slice's end, 2 the deadline. Its
-        // stub calls it: the return address sits under the frame (rsp + 8
-        // is the frame's base), and is dropped on the way to a tail.
-        {
-            Label& stalled = *a.fresh();
-            a.bind(slowTail);
-            a.movMR(Sz::L, x64::mem(XReg::RSP, 8 + kXSlowIdx), XReg::RSI);
-            stF(a, kAcc, L_.accumulated, 4);
-            stF(a, kClock, L_.clock, 8);
-            a.movRR(Sz::Q, XReg::RDI, kCpu);
-            a.aluRI(AOp::SUB, Sz::Q, XReg::RSP, 8);
-            callAbs(a, reinterpret_cast<uint64_t>(&chargeSlow));
-            a.aluRI(AOp::ADD, Sz::Q, XReg::RSP, 8);
-            ldF(a, kAcc, L_.accumulated, 4);
-            ldF(a, kClock, L_.clock, 8);
-            a.testRR(Sz::L, XReg::RAX, XReg::RAX);
-            a.jcc(Cc::NE, stalled);
-            a.ret();
-            a.bind(stalled);
-            a.aluRI(AOp::ADD, Sz::Q, XReg::RSP, 8);
-            a.movRM(Sz::L, XReg::RSI, x64::mem(XReg::RSP, kXSlowIdx));
-            a.aluRI(AOp::CMP, Sz::L, XReg::RAX, 2);
-            a.jcc(Cc::E, dueTail);
-            a.jmp(exitTail);
-        }
+        // The stalled charge: pomDirectChargeStalled() (0 go on, 1 the
+        // slice's end, 2 the deadline), its verdict returned in eax to the
+        // stub that called it, which branches. Every call here returns: the
+        // return address under the frame realigns rsp by 8 for the call out.
+        a.bind(slowTail);
+        stF(a, kAcc, L_.accumulated, 4);
+        stF(a, kClock, L_.clock, 8);
+        a.movRR(Sz::Q, XReg::RDI, kCpu);
+        a.aluRI(AOp::SUB, Sz::Q, XReg::RSP, 8);
+        callAbs(a, reinterpret_cast<uint64_t>(&chargeSlow));
+        a.aluRI(AOp::ADD, Sz::Q, XReg::RSP, 8);
+        ldF(a, kAcc, L_.accumulated, 4);
+        ldF(a, kClock, L_.clock, 8);
+        a.ret();
 
         a.bind(ret0);
         a.aluRR(AOp::XOR, Sz::L, XReg::RAX, XReg::RAX);

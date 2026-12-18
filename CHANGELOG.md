@@ -635,7 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
-- [2026-12-18 (fifth) — `native040` on x86-64: the run machinery is shared, each host has its emitter; on the x86-64 host the Quadra 605 bench runs −65.5 % against `direct040` at 3 000 frames and −35.9 % at 8 000, fingerprints the interpreter's. Its six gates register on both hosts](#2026-12-18-native040-x64)
+- [2026-12-18 (fifth) — `native040` on x86-64: the run machinery is shared, each host has its emitter; on the x86-64 host the Quadra 605 bench runs −66.1 % against `direct040` at 3 000 frames and −38.0 % at 8 000, fingerprints the interpreter's. Its six gates register on both hosts](#2026-12-18-native040-x64)
 - [2026-12-18 (fourth) — The release machine tier on the real x86-64 host, on `cdf25d22`: 480 gates executed, none red; against 2026-12-16, 479 verdicts equal and that day's three reds green](#2026-12-18-x64-release-tier)
 - [2026-12-18 (third) — BFxxx on Dn joins `direct040` and the runs; RTD and MOVE16 stay with Moira (the shared IR describes neither). `execBitFieldDn` charges its cycles before its last prefetch: on the Quadra 605, the deadline handler then runs before the IPL is sampled. Three native040 gates rearranged after mutations they missed](#2026-12-18-bitfield-move16)
 - [2026-12-18 (later) — Past frame 3 000, `native040` measured only −31.9 % on the bench: short runs, and `direct040` leaving 8.4 % to Moira. Shifts, ADDA/CMPA #imm, BSR.L and JMP through a register join `direct040`; BRA is followed in a run; exits shrink to a record and a common C++ exit (code 3.6× smaller), −36.5 % on 8 000 frames](#2026-12-18-native040-late)
@@ -1522,7 +1522,7 @@ Newest first.
 ---
 
 <a id="2026-12-18-native040-x64"></a>
-## 2026-12-18 (fifth) — `native040` on x86-64: the run machinery is shared, each host has its emitter; on the x86-64 host the Quadra 605 bench runs −65.5 % against `direct040` at 3 000 frames and −35.9 % at 8 000, fingerprints the interpreter's. Its six gates register on both hosts
+## 2026-12-18 (fifth) — `native040` on x86-64: the run machinery is shared, each host has its emitter; on the x86-64 host the Quadra 605 bench runs −66.1 % against `direct040` at 3 000 frames and −38.0 % at 8 000, fingerprints the interpreter's. Its six gates register on both hosts
 
 **What moved.** `JitBackendNative040A64.inl` held both what a run *is*
 (its contract, compilation, the hot index, the run table, the data TLB,
@@ -1564,10 +1564,11 @@ emitter per host:
   slice's end stay in memory. A guest register is written by a store of
   the operand's width: `writeD` needs no merge.
 - **The stalled charge.** On AArch64 its stub is a `bl` to a common tail,
-  which returns through `lr`. On x86-64 the `call` pushes its return
-  address under the frame. The tail realigns the stack for
-  `pomDirectChargeStalled()`, and drops the return address before
-  jumping to the deadline or exit tail.
+  which returns through `lr` or branches to the deadline or exit tail. On
+  x86-64 every `call` returns: the tail (`pomDirectChargeStalled()`, the
+  stack realigned by the return address under the frame) gives its
+  verdict in `eax`, and the stub branches on it. No return address is
+  dropped, so a shadow stack would hold.
 - **The encoder.** `X64Asm.h` gains one method, `callL` (a call to a label
   in the same buffer). The fork's `JitBackendX64.cpp` stays out of every
   build.
@@ -1577,11 +1578,20 @@ emitter per host:
   - With every run compiled at its first visit, 50 seeds of the plain
     set enter 17 702 runs and retire 516 105 instructions in them (a
     local counter, off in the commit).
-  - Six mutations of the x86-64 emitter are each caught by at least one
-    set: the stalled charge's deadline sent to the exit tail (the plain
-    set times out), V's condition inverted, the data ATC counter masked
-    with 7, a long store's `writeBuffer` shifted by 8, GT without Z, the
-    back edge counting two iterations.
+  - Five mutations of the x86-64 emitter are each caught by at least one
+    set: V's condition inverted, the data ATC counter masked with 7, a
+    long store's `writeBuffer` shifted by 8, GT without Z, the back edge
+    counting two iterations.
+  - A sixth, the stalled charge's deadline sent to the exit tail, was
+    **not** caught. The plain set timed out at 600 s on a host running
+    two builds, so the timeout proves nothing. A census then showed
+    that `chargeSlow()` is never called: not by the three sets, not by
+    the Quadra 700 and Duo 280 locksteps, not by the 8 000-frame bench.
+    Its branch of `pomDirectCharge()` opens only when
+    `budget.accumulated` enters a run below 2 minus the instruction's
+    cycles, and no workload here does that. The path is the same on
+    AArch64. [F] Unproven on both hosts. Settled by a fuzz template that
+    enters a run with `budget.accumulated` negative.
 - `jit_backend_test`: green.
 - The three locksteps under `native040`, all identical to the
   interpreter:
@@ -1591,7 +1601,11 @@ emitter per host:
   - the Duo 280, jittered checkpoints: 2 M steps, 4.37 G cycles, full RAM
     identical.
 - `asset-none` on the branch rebased on `a7dd8960`: 208 of 208, the six registration changes included.
-- `-L m040` under `native040` (`run_tier.py --env POM68K_JIT_BACKEND=native040`): 114 of 114 executed, none red (`STATUS.md`).
+- `-L m040` under `native040` (`run_tier.py --env POM68K_JIT_BACKEND=native040`): 114 of 114 executed, none red (`STATUS.md`); it ran before the
+  stalled charge's call was made balanced, a path no gate takes (above).
+- The release build, after the stalled charge's call was made balanced:
+  the six `native040` gates green, run side by side (the plain set
+  470 s, smc 36 s, modes 361 s, the three locksteps 33 to 38 s).
 
 **The AArch64 side** was not run here: no AArch64 host. The emitter is a
 pure move, checked by rebuilding the old file from the two new ones
@@ -1608,19 +1622,22 @@ and 853 s at `-j8`, and the plain one passed 900 s beside a second ctest.
 Both go from 300 s to 1 800 s, twice the worst seen (the precedent is
 `jit_program_fuzz_040_fine_test`'s 900 s).
 
-**Measured** (x86-64 host, release configuration, `jit_bench` pinned to one core, ABBA rounds interleaving the three arms, medians; host load 2.7 to 3.0 on 16 threads with a tier's last gates running):
+**Measured** (x86-64 host, release configuration, the stalled charge's balanced call included, `jit_bench` pinned to one core, ABBA rounds interleaving the three arms, medians; quiet host, load 0.9 to 1.1 on 16 threads, `run_tier.py host` "quiet"):
 
 | Frames | Interpreter | `direct040` | `native040` | Against `direct040` | Against the interpreter |
 |---|---|---|---|---|---|
-| 3 000 (6 runs per arm) | 12.50 s | 9.68 s | 3.34 s | −65.5 % | −73.3 % |
-| 8 000 (4 runs per arm) | 46.43 s | 38.61 s | 24.75 s | −35.9 % | −46.7 % |
+| 3 000 (6 runs per arm) | 10.61 s | 8.60 s | 2.91 s | −66.1 % | −72.6 % |
+| 8 000 (4 runs per arm) | 39.60 s | 33.92 s | 21.02 s | −38.0 % | −46.9 % |
 
 Every run gave the interpreter's fingerprint: `ab22180f604bf087` at 3 000
 frames, the M4's too, and `fc197b1a5905735e` at 8 000. The M4 gives
 `cf75650a23d5713e` at 8 000: the two hosts' `MacOS-8.1-boot.vhd` differ
 (`TODO.md` § Objectif, item 1 (c)); the fingerprints agree at 3 000
 frames and differ at 8 000. The ratios are the M4's (−62.5 % and −36.5 % against
-`direct040`); the absolute times are about 2.4 times the M4's.
+`direct040`); the absolute times are about twice the M4's. A first
+measurement beside a tier's last gates (load 2.7 to 3.0) gave the same
+ratios within a point (−65.5 % and −35.9 %), absolute times 15 to 18 %
+higher.
 
 `auto` still keeps `direct040` on the 68040 (`autoFamilies` empty); making
 `native040` its choice is the owner's decision, on either host.

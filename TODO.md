@@ -268,9 +268,13 @@ son palier complet et se compare au précédent par `run_tier.py diff`
      (`JitBackendNative040.inl`), un émetteur par hôte ; l'émetteur AArch64
      y a été déplacé sans changement mais n'a pas tourné depuis : dû sur le
      M4, les six gates `native040` et un palier `m040` sous `native040`.
-     Sur l'hôte x86-64 : −65,5 % contre `direct040` sur 3 000 trames,
-     −35,9 % sur 8 000 (release, empreintes de l'interpréteur) ; palier
-     `m040` sous `native040` 114/114 (build sans LTO).
+     Sur l'hôte x86-64 : −66,1 % contre `direct040` sur 3 000 trames,
+     −38,0 % sur 8 000 (release, empreintes de l'interpréteur) ; palier
+     `m040` sous `native040` 114/114 (build sans LTO). [F] La charge
+     bloquée d'une suite (`chargeSlow()`, branche « stalled » de
+     `pomDirectCharge()`) n'est appelée par aucun gate ni par le banc, sur
+     les deux hôtes : à exercer par un gabarit de fuzz qui entre dans une
+     suite avec `budget.accumulated` négatif.
    Reste aussi la divergence de `MMU040::setTC`, qui
    vide l'ATC alors que MC68040UM § 3.7.4 dit le contraire (consignée, rien
    envoyé à Dirk pour l'instant). Historique de l'étape
