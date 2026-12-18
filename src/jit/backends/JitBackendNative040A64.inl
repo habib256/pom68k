@@ -420,7 +420,7 @@ private:
     static bool extOk(CpuSeam& cpu, uint32_t pc, const DirectInstr& d) {
         auto ext = [&](unsigned k) { return cpu.pomDirectPeek(pc + 2 + 2 * k); };
         auto brief = [&](uint8_t mode, unsigned k) { return (mode != 6 && mode != 10) || !(ext(k) & 0x100); };
-        if (d.op == Op::LeaG) return brief(d.mode, 0);
+        if (d.op == Op::LeaG || d.op == Op::Jsr || d.op == Op::Jmp) return brief(d.mode, 0);
         if (!memoryOp(d.op)) return true;
         const unsigned k = immWords(d);
         if (!brief(d.mode, k)) return false;
@@ -1364,7 +1364,7 @@ private:
                     // address, fullPrefetch at the target
                     p.f = d.mode == 8 ? 3u : 2u;
                     p.cumF = it.cumF - it.fetches + p.f;
-                    const bool dyn = d.mode == 2 || d.mode == 5;
+                    const bool dyn = d.mode == 2 || d.mode == 5 || d.mode == 6 || d.mode == 10;
                     uint32_t target = 0;
                     bool inSnap = false;
                     if (d.op == Op::Jsr) {

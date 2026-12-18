@@ -1283,7 +1283,8 @@ int main() {
             check(!b->canEmit(0xF620), "direct040: MOVE16 stays with Moira (the shared IR has no MOVE16)");
             check(b->canEmit(0xE9C5), "direct040: BFEXTU D5{...},Dn");
             check(b->canEmit(0x203A), "direct040: MOVE.L d16(PC),D0, read in program space");
-            check(!b->canEmit(0x4EB0), "direct040: JSR indexed stays with Moira");
+            check(b->canEmit(0x4EB0), "direct040: JSR (d8,A0,Xn), brief format (the --ext templates)");
+            check(!b->canEmit(0x4EFB), "direct040: JMP (d8,PC,Xn) stays with Moira (the IR keeps indexed JMP Unsafe)");
             check(b->canEmit(0x41F0), "direct040: LEA (d8,A0,Xn),A0, brief format");
             check(!b->canEmit(0x2F7A), "direct040: a PC-relative data read stays with Moira");
         }

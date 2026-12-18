@@ -783,7 +783,7 @@ public:
             break;
         }
         case 1: {   // JSR (d16,PC) sub / BRA.S over / sub: ADDQ; RTS — or a JMP over an ILLEGAL
-            const unsigned jk = r_.below(4);
+            const unsigned jk = r_.below(6);
             const uint16_t an = uint16_t(r_.below(7));
             if (jk == 0) {
                 emit(0x4EBA, {0x0004});                     // JSR (4,PC) -> +6
@@ -793,6 +793,23 @@ public:
             } else if (jk == 1) {
                 emit(0x4EFA, {0x0004});                     // JMP (4,PC) -> +6
                 emit(0x4AFC);                               // ILLEGAL (jumped over)
+            } else if (jk == 4) {
+                // JSR through an index: Dk = 2, (d8,PC,Dk.W) -> the sub past the BRA.S
+                const uint16_t dk = uint16_t(r_.below(8));
+                emit(uint16_t(0x7002 | dk << 9));           // MOVEQ #2,Dk
+                emit(0x4EBB, {uint16_t(dk << 12 | 0x0002)});// JSR (2,PC,Dk.W) -> +6
+                emit(0x6004);                               // BRA.S +4
+                emit(uint16_t(0x5080 | r_.below(8) << 9 | dn)); // ADDQ.L #q,Dn
+                emit(0x4E75);
+            } else if (jk == 5) {
+                // JMP through An and an index: An saved, Dk = 2, (2,An,Dk.W) past the ILLEGAL
+                const uint16_t dk = uint16_t(r_.below(8));
+                emit(uint16_t(0x2F08 | an));                // MOVE.L An,-(A7)
+                emit(uint16_t(0x41FA | an << 9), {0x0006}); // LEA (6,PC),An -> +8
+                emit(uint16_t(0x7002 | dk << 9));           // MOVEQ #2,Dk
+                emit(uint16_t(0x4EF0 | an), {uint16_t(dk << 12 | 0x0002)}); // JMP (2,An,Dk.W) -> +12
+                emit(0x4AFC);                               // ILLEGAL (jumped over)
+                emit(uint16_t(0x205F | an << 9));           // MOVEA.L (A7)+,An
             } else {
                 // An saved, pointed past the ILLEGAL, jumped through, restored
                 emit(uint16_t(0x2F08 | an));                // MOVE.L An,-(A7)

@@ -168,9 +168,9 @@ DirectInstr decodeMemory(uint16_t op) {
         return d;
     }
     // JSR <ea> — execJsr: (An) 4, (d16,An) 5, (d8,An,Xn) 7, abs.W 4, abs.L 4,
-    // (d16,PC) 5, (d8,PC,Xn) 7
-    // (indexed forms stay with Moira: no gate measures their cost)
-    if ((op & 0xFFC0) == 0x4E80 && eaCtl(sc) && sc != 6 && sc != 10) {
+    // (d16,PC) 5, (d8,PC,Xn) 7 (an index in the full format stays with
+    // Moira: briefOk)
+    if ((op & 0xFFC0) == 0x4E80 && eaCtl(sc)) {
         d.op = Op::Jsr; d.mode = sc; d.an = uint8_t(sreg); d.words = uint8_t(1 + eaExt(sc));
         d.cycles = uint8_t((sc == 5 || sc == 9) ? 5 : (sc == 6 || sc == 10) ? 7 : 4);
         return d;
@@ -182,9 +182,10 @@ DirectInstr decodeMemory(uint16_t op) {
         d.cycles = uint8_t((sc == 5 || sc == 9) ? 10 : (sc == 6 || sc == 10) ? 12 : 9);
         return d;
     }
-    // JMP (An), (d16,An), abs.L, (d16,PC) — execJmp: 4, 5, 4, 5. abs.W and
-    // the indexed forms stay with Moira: no gate executes them (the
-    // fuzzer's --ext templates jump through the four above).
+    // JMP (An), (d16,An), abs.L, (d16,PC) — execJmp: 4, 5, 4, 5. abs.W stays
+    // with Moira (no gate jumps through it), and so do the indexed forms:
+    // the shared IR classifies indexed JMP Unsafe, and no backend may
+    // advertise it (jit_backend_test).
     if ((op & 0xFFC0) == 0x4EC0 && (sc == 2 || sc == 5 || sc == 8 || sc == 9)) {
         d.op = Op::Jmp; d.mode = sc; d.an = uint8_t(sreg); d.words = uint8_t(1 + eaExt(sc));
         d.cycles = uint8_t((sc == 5 || sc == 9) ? 5 : 4);
