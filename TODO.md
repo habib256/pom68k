@@ -236,9 +236,14 @@ son palier complet et se compare au précédent par `run_tier.py diff`
    - `pomDirectDataCycle()` et `pomDirectEnd()` : intégrées dans le
      binaire de release AArch64 (`94945bcf`, `nm` : aucun symbole) ; seuls
      `pomDirectPrefetch()` et `pomDirectPrefetchPoll()` restent hors ligne,
-     un site d'appel chacun. Non vérifié sur x86-64.
+     un site d'appel chacun. Sur x86-64 (GCC 15, `POM68K` de release sur
+     `cdf25d22`, `objdump`) : `pomDirectEnd()` (17 sites d'appel),
+     `pomDirectPrefetchPoll()` (17) et `pomDirectDataCycle()` (2) restent
+     hors ligne dans les gestionnaires de `direct040` ; un `always_inline`
+     sous GCC est à mesurer sur `jit_bench` (`CHANGELOG.md` 2026-12-18
+     (fifth)).
    - S5 commencée le 2026-12-17 (`CHANGELOG.md` 2026-12-17 (night)) :
-     `native040` (AArch64 seulement) compile en code hôte les suites
+     `native040` (AArch64 ; x86-64 depuis le 2026-12-18 (fifth)) compile en code hôte les suites
      d'instructions que `direct040` exécute (registres, opérandes en
      mémoire aux modes (An), (An)+, -(An), (d16,An), abs.W/L, lecture-
      modification-écriture, Bcc qui continue, boucle sur son début), avec
@@ -257,8 +262,15 @@ son palier complet et se compare au précédent par `run_tier.py diff`
      non revendiqués tant que l'IR partagée ne les décrit pas) ; JSR/JMP
      indexés, MOVE.L (d16,PC),-(SP), ORI/MOVE vers SR, MOVE SR,-(SP), CMPM,
      BCLR #n mémoire (gabarits du fuzzer à la clé) ; le coût d'entrée d'une
-     suite (5,7 instructions par entrée après la trame 3 000) ; le même
-     générateur sur x86-64 (`X64Asm.h`).
+     suite (5,7 instructions par entrée après la trame 3 000). Le
+     générateur x86-64 est fait le 2026-12-18 (`CHANGELOG.md` 2026-12-18
+     (fifth)) : la machinerie des suites est commune
+     (`JitBackendNative040.inl`), un émetteur par hôte ; l'émetteur AArch64
+     y a été déplacé sans changement mais n'a pas tourné depuis : dû sur le
+     M4, les six gates `native040` et un palier `m040` sous `native040`.
+     Sur l'hôte x86-64 : −65,5 % contre `direct040` sur 3 000 trames,
+     −35,9 % sur 8 000 (release, empreintes de l'interpréteur) ; palier
+     `m040` sous `native040` 114/114 (build sans LTO).
    Reste aussi la divergence de `MMU040::setTC`, qui
    vide l'ATC alors que MC68040UM § 3.7.4 dit le contraire (consignée, rien
    envoyé à Dirk pour l'instant). Historique de l'étape

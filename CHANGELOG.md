@@ -635,6 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-18 (fifth) — `native040` on x86-64: the run machinery is shared, each host has its emitter; on the x86-64 host the Quadra 605 bench runs −65.5 % against `direct040` at 3 000 frames and −35.9 % at 8 000, fingerprints the interpreter's. Its six gates register on both hosts](#2026-12-18-native040-x64)
 - [2026-12-18 (fourth) — The release machine tier on the real x86-64 host, on `cdf25d22`: 480 gates executed, none red; against 2026-12-16, 479 verdicts equal and that day's three reds green](#2026-12-18-x64-release-tier)
 - [2026-12-18 (third) — BFxxx on Dn joins `direct040` and the runs; RTD and MOVE16 stay with Moira (the shared IR describes neither). `execBitFieldDn` charges its cycles before its last prefetch: on the Quadra 605, the deadline handler then runs before the IPL is sampled. Three native040 gates rearranged after mutations they missed](#2026-12-18-bitfield-move16)
 - [2026-12-18 (later) — Past frame 3 000, `native040` measured only −31.9 % on the bench: short runs, and `direct040` leaving 8.4 % to Moira. Shifts, ADDA/CMPA #imm, BSR.L and JMP through a register join `direct040`; BRA is followed in a run; exits shrink to a record and a common C++ exit (code 3.6× smaller), −36.5 % on 8 000 frames](#2026-12-18-native040-late)
@@ -1517,6 +1518,119 @@ Newest first.
 - **2026-07-14** — [M4.5: SingleStepTests/680x0 — 1 000 058 / 1 000 060](#2026-07-14--m45-singlesteptests680x0--1-000-058--1-000-060)
 - **2026-07-14** — [M4 complete: cycle-accurate boot hardware](#2026-07-14--m4-complete-cycle-accurate-boot-hardware)
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
+
+---
+
+<a id="2026-12-18-native040-x64"></a>
+## 2026-12-18 (fifth) — `native040` on x86-64: the run machinery is shared, each host has its emitter; on the x86-64 host the Quadra 605 bench runs −65.5 % against `direct040` at 3 000 frames and −35.9 % at 8 000, fingerprints the interpreter's. Its six gates register on both hosts
+
+**What moved.** `JitBackendNative040A64.inl` held both what a run *is*
+(its contract, compilation, the hot index, the run table, the data TLB,
+the snapshot) and how it becomes AArch64. The first part is now
+`JitBackendNative040.inl`. Inside the class's body it includes one
+emitter per host:
+- `JitBackendNative040A64.inl` keeps the AArch64 emitter. Its 1 066 lines
+  moved unchanged; joined back to the shared file, they rebuild the old
+  file except for `compileRun`'s three lines that call the emitter.
+  `compileRun` now asks `assemble()` for bytes and copies them, where it
+  read the `Asm` directly.
+- `JitBackendNative040X64.inl` is new. It follows the AArch64 emitter
+  member for member, so that a change to one is found at the same place
+  in the other.
+
+`POM68K_JIT_NATIVE040` is set for x86-64 targets as for AArch64 ones
+(not Windows: the emitter follows System V's calls). The six gates in
+`cmake/Pom68kJitNativeGates.cmake` change their host label from `a64` to
+`native` and register on both hosts.
+
+**What differs on x86-64.**
+- **Flags.** x86's ALU writes the flags as a side effect, where AArch64
+  sets them only on request (`adds`, `subs`, `ands`). A guest flag is
+  therefore a `SETcc` to its byte, right after the operation that
+  computes it, with nothing between that writes the flags. The AArch64
+  emitter shifts both operands to the top of a word to get flags of the
+  operand's width; on x86-64 the operation runs at the operand's own
+  width (8, 16 or 32 bits), and its CF is the 68k's C for an add (carry)
+  as for a sub (borrow).
+- **Registers.** The six callee-saved registers suffice:
+  - `rbx`: the CpuSeam;
+  - `r12d`: the loop's iterations;
+  - `r13d`: the narrow-port penalty;
+  - `r14d`: `budget.accumulated`;
+  - `r15`: the clock;
+  - `rbp`: the run's first host word.
+
+  `[rbx + disp32]` reaches every field, so the deadline's address and the
+  slice's end stay in memory. A guest register is written by a store of
+  the operand's width: `writeD` needs no merge.
+- **The stalled charge.** On AArch64 its stub is a `bl` to a common tail,
+  which returns through `lr`. On x86-64 the `call` pushes its return
+  address under the frame. The tail realigns the stack for
+  `pomDirectChargeStalled()`, and drops the return address before
+  jumping to the deadline or exit tail.
+- **The encoder.** `X64Asm.h` gains one method, `callL` (a call to a label
+  in the same buffer). The fork's `JitBackendX64.cpp` stays out of every
+  build.
+
+**Validation on the x86-64 host** (plain build unless stated):
+- The three `native040` fuzz sets: green.
+  - With every run compiled at its first visit, 50 seeds of the plain
+    set enter 17 702 runs and retire 516 105 instructions in them (a
+    local counter, off in the commit).
+  - Six mutations of the x86-64 emitter are each caught by at least one
+    set: the stalled charge's deadline sent to the exit tail (the plain
+    set times out), V's condition inverted, the data ATC counter masked
+    with 7, a long store's `writeBuffer` shifted by 8, GT without Z, the
+    back edge counting two iterations.
+- `jit_backend_test`: green.
+- The three locksteps under `native040`, all identical to the
+  interpreter:
+  - the Quadra 605: 5 M steps;
+  - the Quadra 700, jittered checkpoints: 2 M steps, 2.42 G cycles, full
+    RAM identical;
+  - the Duo 280, jittered checkpoints: 2 M steps, 4.37 G cycles, full RAM
+    identical.
+- `asset-none` on the branch rebased on `a7dd8960`: 208 of 208, the six registration changes included.
+- `-L m040` under `native040` (`run_tier.py --env POM68K_JIT_BACKEND=native040`): 114 of 114 executed, none red (`STATUS.md`).
+
+**The AArch64 side** was not run here: no AArch64 host. The emitter is a
+pure move, checked by rebuilding the old file from the two new ones
+(above). `clang --target=aarch64-linux-gnu -fsyntax-only` on
+`JitBackendDirect040.cpp` reports only the same two errors before and
+after the split, both in this host's x86 system headers. The M4 owes the
+six `native040` gates and an `m040` tier under `native040` on this tree.
+
+**Timeouts.** On the x86-64 host, the plain set takes 455 to 463 s in
+the plain build and 375 s in the release build beside a running tier.
+`direct040` takes 462 s on the same set, so the time is the reference's
+and the harness's, not the runs'. The modes set took 495 s at `ctest -j3`
+and 853 s at `-j8`, and the plain one passed 900 s beside a second ctest.
+Both go from 300 s to 1 800 s, twice the worst seen (the precedent is
+`jit_program_fuzz_040_fine_test`'s 900 s).
+
+**Measured** (x86-64 host, release configuration, `jit_bench` pinned to one core, ABBA rounds interleaving the three arms, medians; host load 2.7 to 3.0 on 16 threads with a tier's last gates running):
+
+| Frames | Interpreter | `direct040` | `native040` | Against `direct040` | Against the interpreter |
+|---|---|---|---|---|---|
+| 3 000 (6 runs per arm) | 12.50 s | 9.68 s | 3.34 s | −65.5 % | −73.3 % |
+| 8 000 (4 runs per arm) | 46.43 s | 38.61 s | 24.75 s | −35.9 % | −46.7 % |
+
+Every run gave the interpreter's fingerprint: `ab22180f604bf087` at 3 000
+frames, the M4's too, and `fc197b1a5905735e` at 8 000. The M4 gives
+`cf75650a23d5713e` at 8 000: the two hosts' `MacOS-8.1-boot.vhd` differ
+(`TODO.md` § Objectif, item 1 (c)); the fingerprints agree at 3 000
+frames and differ at 8 000. The ratios are the M4's (−62.5 % and −36.5 % against
+`direct040`); the absolute times are about 2.4 times the M4's.
+
+`auto` still keeps `direct040` on the 68040 (`autoFamilies` empty); making
+`native040` its choice is the owner's decision, on either host.
+
+**Found on the way, not changed.** In the release `POM68K` binary (GCC 15,
+`cdf25d22`), `direct040`'s handlers call three helpers out of line:
+`CpuSeam::pomDirectEnd()` (17 call sites), `pomDirectPrefetchPoll()` (17)
+and `pomDirectDataCycle()` (2). On the M4's release binary they were
+inlined (`TODO.md`). A forced inline under GCC is a speed experiment that
+the bench will settle; it is listed in `TODO.md`.
 
 ---
 
