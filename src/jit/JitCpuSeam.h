@@ -45,6 +45,16 @@
 #pragma once
 #include "Moira.h"
 
+// The per-instruction helpers of the direct step, which GCC 15 left out of
+// line in direct040's handlers (95 calls in the release jit_bench); Clang
+// inlines them unasked. Forced: −4.1 % for direct040 on the Quadra 605
+// bench on the x86-64 host (CHANGELOG 2026-12-18 (sixth))
+#if defined(__GNUC__) && !defined(__clang__)
+#define POM_SEAM_INLINE [[gnu::always_inline]] inline
+#else
+#define POM_SEAM_INLINE inline
+#endif
+
 #include <cstdint>
 
 namespace jit {
@@ -175,7 +185,7 @@ public:
     moira::Registers& pomReg() { return reg; }
     // prefetch<C68020, POLL>() through the window. The caller has
     // established pomDirectReady().
-    void pomDirectPrefetchPoll() {
+    POM_SEAM_INLINE void pomDirectPrefetchPoll() {
         reg.pc += 2;
         queue.ird = queue.irc;
         queue.irc = pomDirectReadInstr(reg.pc, true);
@@ -213,7 +223,7 @@ public:
         advancePC0();
         if (mayMoveMap(op)) [[unlikely]] pomJitMapMoved();
     }
-    void pomDirectEnd(int cycles) {
+    POM_SEAM_INLINE void pomDirectEnd(int cycles) {
         if (pomBatchDeadline) pomDirectCharge(cycles + budget.penalty);
         else syncCyclePenalty(cycles + budget.penalty);
         reg.prev_pc0 = reg.pc0;
@@ -472,7 +482,7 @@ public:
     // What read()/write() do before the bus cycles on that path: the
     // function code pins, and the data ATC's replacement counter step of
     // MMU040::translate().
-    void pomDirectDataCycle() {
+    POM_SEAM_INLINE void pomDirectDataCycle() {
         if constexpr (MOIRA_EMULATE_FC) fcl = moira::FC::USER_DATA;
         if (mmu.isEnabled())
             mmu.mmu040.atcAccess(reg.sr.s ? moira::FC::SUPERVISOR_DATA : moira::FC::USER_DATA);

@@ -292,3 +292,4 @@ overwrites it, including a one-gate `ctest -R`.
 | Dec 18 15:50 +04 | x86_64 | default | 488 | 480 | 8 | 0 | release tier on the x86-64 host, head cdf25d22; -L 'm040\|m030\|etalon\|jit' -j12 at cdf25d22, 11714 s wall, -13 gate(s) of the roster never ran |
 | Dec 18 19:07 +04 | x86_64 | default | 114 | 114 | 0 | 0 | m040 under native040 on the x86-64 host (plain build), branch jit/native040-x64; -L 'm040' -j12 at e5dd975b+a286d986b133, 3371 s wall, env POM68K_JIT_BACKEND=native040 |
 | Dec 18 22:51 +04 | x86_64 | default | 114 | 114 | 0 | 0 | release m040 under native040 on the x86-64 host, main ba1bfcad; -L 'm040' -j12 at ba1bfcad, 3557 s wall, env POM68K_JIT_BACKEND=native040 |
+| Dec 19 00:01 +04 | x86_64 | default | 114 | 114 | 0 | 0 | m040 under the default backend (direct040) with the GCC forced inlines, x86-64 host (plain build), branch jit/gcc-inline; -L 'm040' -j12 at 9ce19f76+98b636abf3b3, 3571 s wall |

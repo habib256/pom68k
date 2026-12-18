@@ -60,7 +60,14 @@ le 68040 sur `direct040` (les gates JIT admis s'enregistrent). Bascule et
 Tout le reste (jalons produit, vitesse hors CPU, NeoST, dépôt) est après les
 deux phases, hors du chemin principal.
 
-**Reprendre ici (état au 2026-12-17, sur le M4 ; avant, 2026-12-15 sur l'hôte x86-64).**
+**Reprendre ici (état au 2026-12-18, sur l'hôte x86-64 ; avant, 2026-12-17 sur le M4).**
+Le 2026-12-18 sur l'hôte x86-64 (`CHANGELOG.md` 2026-12-18 (fourth) à
+(sixth)) : palier de release `m040|m030|etalon|jit` sur `cdf25d22`, aucun
+rouge ; `native040` porté sur x86-64 (machinerie commune, un émetteur par
+hôte), paliers `m040` sous `native040` 114/114 ; trois fonctions du pas
+direct forcées en ligne sous GCC (−4,1 % pour `direct040`). **Dû sur le
+M4** : l'émetteur AArch64 de `native040`, déplacé sans changement, n'a pas
+tourné depuis — ses six gates et un palier `m040` sous `native040`.
 La base de Moira est `990e3d5` depuis le 2026-12-15 (`CHANGELOG.md`
 2026-12-15) avec 23 correctifs locaux : Dirk a fusionné cinq PR 68030 du
 fork du propriétaire (#63-#67 : temps de CMP/CMPA, de JSR/BSR/RTS et de
@@ -239,9 +246,9 @@ son palier complet et se compare au précédent par `run_tier.py diff`
      un site d'appel chacun. Sur x86-64 (GCC 15, `POM68K` de release sur
      `cdf25d22`, `objdump`) : `pomDirectEnd()` (17 sites d'appel),
      `pomDirectPrefetchPoll()` (17) et `pomDirectDataCycle()` (2) restent
-     hors ligne dans les gestionnaires de `direct040` ; un `always_inline`
-     sous GCC est à mesurer sur `jit_bench` (`CHANGELOG.md` 2026-12-18
-     (fifth)).
+     hors ligne dans les gestionnaires de `direct040` ; forcées sous GCC
+     (`POM_SEAM_INLINE`) le 2026-12-18 : −4,1 % pour `direct040` sur
+     `jit_bench` (`CHANGELOG.md` 2026-12-18 (sixth)).
    - S5 commencée le 2026-12-17 (`CHANGELOG.md` 2026-12-17 (night)) :
      `native040` (AArch64 ; x86-64 depuis le 2026-12-18 (fifth)) compile en code hôte les suites
      d'instructions que `direct040` exécute (registres, opérandes en

@@ -635,6 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-18 (sixth) — GCC left three per-instruction helpers of the direct step out of line (95 calls in the release `jit_bench`); forced inline under GCC: −4.1 % for `direct040` on the x86-64 host, `native040` unchanged](#2026-12-18-gcc-inline)
 - [2026-12-18 (fifth) — `native040` on x86-64: the run machinery is shared, each host has its emitter; on the x86-64 host the Quadra 605 bench runs −66.1 % against `direct040` at 3 000 frames and −38.0 % at 8 000, fingerprints the interpreter's. Its six gates register on both hosts](#2026-12-18-native040-x64)
 - [2026-12-18 (fourth) — The release machine tier on the real x86-64 host, on `cdf25d22`: 480 gates executed, none red; against 2026-12-16, 479 verdicts equal and that day's three reds green](#2026-12-18-x64-release-tier)
 - [2026-12-18 (third) — BFxxx on Dn joins `direct040` and the runs; RTD and MOVE16 stay with Moira (the shared IR describes neither). `execBitFieldDn` charges its cycles before its last prefetch: on the Quadra 605, the deadline handler then runs before the IPL is sampled. Three native040 gates rearranged after mutations they missed](#2026-12-18-bitfield-move16)
@@ -1518,6 +1519,45 @@ Newest first.
 - **2026-07-14** — [M4.5: SingleStepTests/680x0 — 1 000 058 / 1 000 060](#2026-07-14--m45-singlesteptests680x0--1-000-058--1-000-060)
 - **2026-07-14** — [M4 complete: cycle-accurate boot hardware](#2026-07-14--m4-complete-cycle-accurate-boot-hardware)
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
+
+---
+
+<a id="2026-12-18-gcc-inline"></a>
+## 2026-12-18 (sixth) — GCC left three per-instruction helpers of the direct step out of line (95 calls in the release `jit_bench`); forced inline under GCC: −4.1 % for `direct040` on the x86-64 host, `native040` unchanged
+
+`TODO.md` asked whether `CpuSeam::pomDirectEnd()`,
+`pomDirectPrefetchPoll()` and `pomDirectDataCycle()` were inlined on
+x86-64, as `nm` had found them on the M4's release binary (Clang). They
+were not. In the release `POM68K` built by GCC 15 on `cdf25d22`,
+`objdump` finds 17, 17 and 2 calls to them in `direct040`'s handlers. In
+the release `jit_bench` it finds 95. These are member functions defined
+in the class, so implicitly inline; GCC's heuristics kept them out.
+
+`JitCpuSeam.h` now marks the three with `POM_SEAM_INLINE`. Under GCC this
+is `[[gnu::always_inline]] inline`; under every other compiler it is
+plain `inline`, which changes nothing for Clang, already inlining them. A
+rebuilt `jit_bench` calls none of them.
+
+**Measured** on the quiet x86-64 host: the release configuration,
+`jit_bench` (Quadra 605, 3 000 frames) pinned to one core, the two
+binaries interleaved ABBA, 6 runs per arm, every fingerprint
+`ab22180f604bf087`.
+
+| Backend | Before | After | |
+|---|---|---|---|
+| `direct040` | 8.357 s (8.336–8.400) | 8.011 s (8.003–8.134) | −4.1 % |
+| `native040` | 2.845 s (2.839–2.919) | 2.841 s (2.838–2.851) | −0.1 % |
+
+`native040`'s runs do not call these helpers. The instructions it leaves
+to `direct040` do, but too few for the bench to show.
+
+**Validation** (x86-64 host, plain build):
+- `asset-none`: 207 of 208. The red was `docs_test`, for this entry's
+  index line, regenerated since.
+- `-L m040` under the default backend (`direct040` on the 68040, which
+  calls the three): 114 of 114 executed, none red (`STATUS.md`).
+- The CI's configuration (Release, `-Werror`, no LTO): the whole tree
+  builds clean.
 
 ---
 
