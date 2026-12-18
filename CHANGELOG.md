@@ -635,6 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-18 (fourth) — The release machine tier on the real x86-64 host, on `cdf25d22`: 480 gates executed, none red; against 2026-12-16, 479 verdicts equal and that day's three reds green](#2026-12-18-x64-release-tier)
 - [2026-12-18 (third) — BFxxx on Dn joins `direct040` and the runs; RTD and MOVE16 stay with Moira (the shared IR describes neither). `execBitFieldDn` charges its cycles before its last prefetch: on the Quadra 605, the deadline handler then runs before the IPL is sampled. Three native040 gates rearranged after mutations they missed](#2026-12-18-bitfield-move16)
 - [2026-12-18 (later) — Past frame 3 000, `native040` measured only −31.9 % on the bench: short runs, and `direct040` leaving 8.4 % to Moira. Shifts, ADDA/CMPA #imm, BSR.L and JMP through a register join `direct040`; BRA is followed in a run; exits shrink to a record and a common C++ exit (code 3.6× smaller), −36.5 % on 8 000 frames](#2026-12-18-native040-late)
 - [2026-12-18 — `native040` from −31 % to −61 % against `direct040`: compiled runs kept, a data TLB checked inline, MOVE between memory operands, MOVEM, LEA, BSR and RTS compiled, steps chained; two refusals that came after an effect, found by the fuzzer](#2026-12-18-native040-tlb)
@@ -1516,6 +1517,40 @@ Newest first.
 - **2026-07-14** — [M4.5: SingleStepTests/680x0 — 1 000 058 / 1 000 060](#2026-07-14--m45-singlesteptests680x0--1-000-058--1-000-060)
 - **2026-07-14** — [M4 complete: cycle-accurate boot hardware](#2026-07-14--m4-complete-cycle-accurate-boot-hardware)
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
+
+---
+
+<a id="2026-12-18-x64-release-tier"></a>
+## 2026-12-18 (fourth) — The release machine tier on the real x86-64 host, on `cdf25d22`: 480 gates executed, none red; against 2026-12-16, 479 verdicts equal and that day's three reds green
+
+The tier the x86-64 host owed since 2026-12-16 (`TODO.md` § Objectif):
+`-L 'm040|m030|etalon|jit' -j12`, release configuration (link-time
+optimization, native-CPU tuning), on `main`'s head `cdf25d22`
+(`build/tier-runs/20261218-155047-cdf25d22`, 3 h 15 wall). The host was
+quiet at the start (load 2.35 on 16 threads).
+
+**Result.**
+- 475 of 475 roster gates finished, 480 executed, 0 failed.
+- 8 soft-skips, all for missing assets: this host's `disks35/` has no
+  `Disk605.moof`, no `System 6.0.8 - System Startup.img` and no 1.44 MB HFS
+  image. These are the `moof` boots and media state, the Mac II FDHD
+  floppy boots and `lcii_floppy144_etalon`.
+- 13 roster gates never ran: the union's JIT gates that cannot register on
+  x86-64 (the fork's data-cache and A64 sets, `STATUS.md`).
+- `asset-none` before it: 205 of 205.
+
+**Against the release tier of 2026-12-16** (`7701c1ef`, `run_tier.py diff`):
+- 479 verdicts equal.
+- Three reds of that day now green: `iifx_persist_etalon`,
+  `pb180c_external_video_etalon` and
+  `interp_pb180c_external_video_etalon`. Their probes were corrected on
+  2026-12-15 and 2026-12-16.
+- Six gates registered since run green: the Duo 280 and Quadra 700
+  `direct040` locksteps, and the `atcset`, `overlay`, `overlaynow` and
+  `pagecross` fuzz sets.
+- The median time is x0.89. `interp_pb160_boot_etalon` took 134 s against
+  66 s on 2026-12-16 (flagged SLOW by `run_tier.py`); its verdict is
+  unchanged.
 
 ---
 

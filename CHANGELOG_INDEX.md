@@ -1,6 +1,6 @@
 # CHANGELOG — index by subsystem
 
-**Generated** by `tools/changelog_index.py` from the 951 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
+**Generated** by `tools/changelog_index.py` from the 952 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
 
 `CHANGELOG.md` carries two indexes of its own — [by date](CHANGELOG.md#index-by-date), newest first, and [by topic](CHANGELOG.md#index-by-topic), phrased as the question a reader arrives with. This third one answers a different question: *everything that ever happened to one subsystem*.
 
@@ -8,7 +8,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 
 | Subsystem | Entries |
 |---|---:|
-| [JIT — the second execution engine](#jit--the-second-execution-engine) | 132 |
+| [JIT — the second execution engine](#jit--the-second-execution-engine) | 133 |
 | [CPU cores, MMU, FPU and the WinUAE oracle](#cpu-cores-mmu-fpu-and-the-winuae-oracle) | 196 |
 | [MCU firmware LLE — Egret, Cuda, PIC, PG&E](#mcu-firmware-lle--egret-cuda-pic-pge) | 38 |
 | [Storage — SCSI, IWM, SWIM, media](#storage--scsi-iwm-swim-media) | 106 |
@@ -158,6 +158,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 - **2026-12-16 (evening)** — [Branch `jit/open-items` merged after its release-configuration tier on the M4 (472 gates, only `docs_test` red, for the registry it adds); `direct040` 6.4 % faster on the merged tree, −32 to −34 % against the interpreter on the M4](CHANGELOG.md#2026-12-16-open-items-merged)
 - **2026-12-16 (night)** — [The Duo 280 never opened the 68040 fetch window, so `direct040` ran none of its instructions and the default JIT booted it slower than the interpreter; armed, its boot to the Finder takes 15.7 s instead of 40 s; its first lockstep finds a `direct040` defect: a MOVE memory-to-memory whose source misses the data ATC wrote through a destination the miss had evicted](CHANGELOG.md#2026-12-16-duo280-window)
 - **2026-12-17 (later)** — [Why no Quadra lockstep met `runMoveMM`'s evicted destination: the registered ones stop at 394 M cycles, before the case; with jittered checkpoints the Quadra 700 fails on the code before the fix too, and gets its own gate](CHANGELOG.md#2026-12-17-q700-lockstep)
+- **2026-12-18 (fourth)** — [The release machine tier on the real x86-64 host, on `cdf25d22`: 480 gates executed, none red; against 2026-12-16, 479 verdicts equal and that day's three reds green](CHANGELOG.md#2026-12-18-x64-release-tier)
 
 ## CPU cores, MMU, FPU and the WinUAE oracle
 
