@@ -32,6 +32,15 @@ if(POM68K_JIT_NATIVE040)
     # 900 s beside a second ctest: twice the worst seen
     set_tests_properties(jit_program_fuzz_040_native040_test jit_program_fuzz_040_native040_modes_test
                          PROPERTIES TIMEOUT 1800)
+    # --debt: a cycle debt set at slice boundaries, so a run's charge takes
+    # its stalled path (chargeSlow()), which no 68040 charge reaches alone;
+    # the set fails unless a run took it. --irq-timed: its deadline verdict.
+    # 100 seeds: alone 28 s, but each slice boundary compares two 16 MB
+    # memories, and 300 seeds went past 600 s beside asset-none at -j6
+    add_test(NAME jit_program_fuzz_040_native040_debt_test COMMAND jit_program_fuzz --model 40 --batch --debt
+             --irq-timed --slices 200 --seeds 100)
+    set_tests_properties(jit_program_fuzz_040_native040_debt_test PROPERTIES LABELS "jit;unit" TIMEOUT 600
+                         ENVIRONMENT "POM68K_JIT_BACKEND=native040;POM68K_JIT_HOT=1")
     add_test(NAME jit_lockstep_native040_test COMMAND jit_lockstep_test WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
     set_tests_properties(jit_lockstep_native040_test PROPERTIES ENVIRONMENT "POM68K_JIT_BACKEND=native040" TIMEOUT 1800)
     foreach(board IN ITEMS duo280 q700)
@@ -47,6 +56,7 @@ else()
         "jit_program_fuzz_040_native040_test\tunit,jit,asset-none,host-native,scope-engine,tier-daily\n"
         "jit_program_fuzz_040_native040_smc_test\tunit,jit,asset-none,host-native,scope-engine,tier-daily\n"
         "jit_program_fuzz_040_native040_modes_test\tunit,jit,asset-none,host-native,scope-engine,tier-daily\n"
+        "jit_program_fuzz_040_native040_debt_test\tunit,jit,asset-none,host-native,scope-engine,tier-daily\n"
         "jit_lockstep_native040_test\tunit,jit,asset-required,host-native,scope-engine,tier-full\n"
         "jit_lockstep_board_duo280_native040_test\tunit,jit,m040,asset-required,host-native,scope-engine,tier-full\n"
         "jit_lockstep_board_q700_native040_test\tunit,jit,m040,asset-required,host-native,scope-engine,tier-full\n")

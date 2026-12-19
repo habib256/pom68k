@@ -29,7 +29,7 @@
 //   jit_program_fuzz [--model 0|20|30|40] [--seeds N] [--first S] [--extra S,S..]
 //                    [--len N] [--raw PERMILLE] [--slices N] [--budget CYCLES]
 //                    [-v] [--trace] [--shrink] [--bisect] [--watch-jit]
-//                    [--patch ADDR=WORD] [--progress] [--smc] [--irq] [--irq-timed] [--fpu] [--ext] [--ext2] [--lc040] [--sys] [--fpexc] [--savestate] [--dcache] [--mmu] [--mmuprot] [--mmutt] [--mmupage] [--tcflip] [--vmrte] [--devport] [--overlay] [--overlaynow] [--pagecross] [--atcset]
+//                    [--patch ADDR=WORD] [--progress] [--smc] [--irq] [--irq-timed] [--fpu] [--ext] [--ext2] [--lc040] [--sys] [--fpexc] [--savestate] [--dcache] [--mmu] [--mmuprot] [--mmutt] [--mmupage] [--tcflip] [--vmrte] [--devport] [--overlay] [--overlaynow] [--pagecross] [--atcset] [--debt]
 //
 // A failure prints the seed; `--first S --seeds 1 -v` replays it alone.
 // `--shrink` turns body instructions into NOPs while a divergence remains,
@@ -224,6 +224,10 @@ public:
             deadline = INT64_MAX;
         }
     }
+    void setDebt(int accumulated, int stalled) {
+        budget.accumulated = accumulated;
+        budget.stalled = stalled;
+    }
     void sync(int cycles) override {
         clock += cycles;
         if (clock >= deadline) serviceEvents();
@@ -392,6 +396,13 @@ bool gMmu = false;      // --mmu: identity translation through real tables (6803
 bool gMmuProt = false;  // --mmuprot: with --mmu, random data pages write-protected / supervisor-only
 bool gMmuTt = false;    // --mmutt: with --mmu, random transparent-translation registers
 bool gMmuPage = false;  // --mmupage: with --mmu, a seeded page size (030 256 B-32 KB, 040 4/8 KB)
+// --debt: the cycle budget is set at a program's start and at slice
+// boundaries, identically on both cores, to a debt (budget.accumulated in
+// [-454, 1], Moira's syncCyclePenalty() bound) and a stalled count, so that
+// the instructions after it take the stalled branch of the charge: a 68040
+// charge is never below 2 (no cache discount on Dirk's core), so nothing
+// else reaches native040's chargeSlow() (TODO, S5)
+bool gDebt = false;
 bool gTcFlip = false;   // --tcflip: with --mmu (68040), TC's page size flips at slice boundaries, no PFLUSH
 bool gVmRte = false;    // --vmrte: with --mmuprot, the bus-error handler repairs and RTEs
 bool gTraceBit = false; // --tracebit: SR.T1 or T0 set at slice boundaries; vector 9 counts and RTEs
@@ -1405,6 +1416,7 @@ int main(int argc, char** argv) {
         else if (a == "--mmupage") gMmu = gMmuPage = true;
         else if (a == "--atcset") gMmu = gAtcSet = true;
         else if (a == "--tcflip") gMmu = gTcFlip = true;
+        else if (a == "--debt") gDebt = true;
         else if (a == "--vmrte") gMmu = gMmuProt = gVmRte = true;
         else if (a == "--tracebit") gTraceBit = true;
         else if (a == "--t0only") gTraceBit = gT0Only = true;
@@ -1505,6 +1517,7 @@ int main(int argc, char** argv) {
     moira::i64 c0 = 0, target = 0;
     uint64_t saves = 0;          // --savestate: round trips taken
     uint64_t overlayRaises = 0;  // --overlay: re-arms at slice boundaries
+    uint64_t debts = 0;          // --debt: budgets set
     Totals retired;              // counters of engines replaced by --savestate
     long long fixedTarget = 0;   // --bisect: one slice to exactly c0 + this
     auto attempt = [&](const Program& p, uint64_t s, std::string& why) {
@@ -1524,6 +1537,14 @@ int main(int argc, char** argv) {
         }
         c0 = ref->getClock();
         nat->setClock(c0);
+        Rng debtR{s * 0xBF58476D1CE4E5B9ull + 13};
+        auto debt = [&] {
+            const int acc = 1 - int(debtR.below(456)), stalled = int(debtR.below(4));
+            ref->setDebt(acc, stalled);
+            nat->setDebt(acc, stalled);
+            debts++;
+        };
+        if (gDebt) debt();
         Rng r{s ^ 0xC0FFEEull};
         bool ok = true;
         target = c0;
@@ -1662,6 +1683,7 @@ int main(int argc, char** argv) {
                 nat->raiseOverlay();
                 overlayRaises++;
             }
+            if (ok && gDebt && debtR.chance(300)) debt();
             if (ok && gIrq && !gIrqTimed) {
                 uint8_t level = 0;
                 if (!asserted && irqR.chance(500)) level = uint8_t(1 + irqR.below(7));
@@ -1889,6 +1911,17 @@ int main(int argc, char** argv) {
                 std::printf("[jit_program_fuzz] FAIL: no access moved the overlay\n");
                 return 1;
             }
+        }
+    }
+    // --debt proves something about native040 only if a run took its
+    // stalled charge (the counter lives on the core: a --savestate run
+    // keeps only the last core's)
+    if (gDebt) {
+        std::printf("[jit_program_fuzz] debt: budgets set %llu, native stalled charges %llu\n",
+                    (unsigned long long)debts, (unsigned long long)nat->pomNativeStalls);
+        if (debts == 0 || (std::string(engine->backendName()) == "native040" && nat->pomNativeStalls == 0)) {
+            std::printf("[jit_program_fuzz] FAIL: no native run took the stalled charge\n");
+            return 1;
         }
     }
     // POM68K_JIT_REQUIRE_NATIVE (the jit-fast contract, as in

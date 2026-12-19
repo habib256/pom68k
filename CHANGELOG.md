@@ -1522,6 +1522,89 @@ Newest first.
 
 ---
 
+<a id="2026-12-19-debt"></a>
+## 2026-12-19 — The stalled branch of the direct charge, which no gate reached on either backend, is exercised: `jit_program_fuzz --debt` sets a cycle debt at slice boundaries; `native040` takes `chargeSlow()` about 200 000 times on 300 programs, four mutations of its x86-64 path caught, and two gates register
+
+`TODO.md` carried an [F]: no gate and no bench ever called `native040`'s
+stalled charge, `chargeSlow()` (`CpuSeam::pomDirectChargeStalled()`, the
+branch of `pomDirectCharge()` taken when `budget.accumulated` stays below
+2 after an instruction's cycles are added). This was established on both
+hosts (`CHANGELOG.md` 2026-12-18 (fifth)).
+
+**Why nothing reaches it.** On Dirk's core `budget.accumulated` only goes
+negative through a cache discount. `Moira.h` says this of
+`syncCyclePenalty()`: the 68020/68030 instruction cache makes a fetch
+cheaper. The 68040 has no cache model on `main`, and every 68040
+instruction charges at least 2 cycles. So after a whole-cycle step the
+balance is 0 or 1, and the next charge takes it back to 2 or more. The
+branch is therefore not reachable from a 68040 program. It is still part
+of the contract the runs reproduce (`syncCyclePenalty()`'s arithmetic, kept
+for the day a 68040 charge can be cheaper). The same holds for `direct040`'s own copy of the branch,
+inline in `pomDirectCharge()`: no `direct040` gate runs with `--batch`,
+and no 68040 program reaches it either.
+
+**The template.** `jit_program_fuzz --debt` sets `budget.accumulated` to a
+value in [−454, 1] and `budget.stalled` to 0–3. Here −454 is Moira's
+bound. The values are set identically on both cores, at a program's start
+and at 30 % of slice boundaries. The instructions that follow then charge
+through the stalled branch until the debt is paid. The core checksum
+compares the budget, as it always did. On the translated side a counter,
+`CpuSeam::pomNativeStalls`, counts `pomDirectChargeStalled()`'s calls,
+which come only from native runs. The set fails if the backend is
+`native040` and the counter stayed at 0.
+
+Run with `--batch --irq-timed --slices 200`, over 300 seeds:
+- `native040`: 197 946 stalled charges taken by runs, green.
+- `direct040`: green.
+
+**Mutations** (x86-64 host, release, 100 seeds each). Caught:
+- the accumulator not reloaded after the call;
+- the clock not reloaded after the call;
+- the deadline verdict taken as the slice's end. This one is reached
+  through `--irq-timed`;
+- `maxStalled` off by one in `pomDirectChargeStalled()`.
+
+Two mutations are equivalent:
+- The slice-end verdict ignored. The stub's continuation compares the
+  clock with the slice's target right after, so verdict 1 repeats a test
+  the run makes anyway.
+- The −454 bound removed. With charges of 2 or more, the balance never
+  falls under it.
+
+For `direct040`, the same off-by-one in the inline branch of
+`pomDirectCharge()` passes 100 seeds without `--debt` and fails 20 with it.
+
+**Gates.**
+- `jit_program_fuzz_040_debt_test` (`direct040`, any host, stage S4b).
+- `jit_program_fuzz_040_native040_debt_test` (S5, host-native).
+
+Both run `--batch --debt --irq-timed --slices 200 --seeds 100`, the
+mutations' setting; at 100 seeds `native040` takes 66 836 stalled charges.
+At 300 seeds the set took 85 s alone, 172 s each with the two side by
+side, and more than 600 s, its timeout, beside the rest of `asset-none` at
+`ctest -j6`. Doubling with two copies on a 16-thread host points at
+memory rather than the CPU: each slice boundary compares the two cores'
+16 MB memories. This is not measured further; the native040 plain set
+(`--slices 200`, 1 000 seeds) shows the same spread, 375 s in the release build on
+2026-12-18 and 1 249 s in this run. `STATUS.md` is
+regenerated: 700 gates on x86_64. The aarch64 section is patched by hand
+the same way, since the M4 registers the same two gates.
+
+The A64 emitter's stalled path (`kSlowIdx`) runs under the same gate on
+the M4, owed with its other six gates (`TODO.md`).
+
+`tools/file_size_budget.txt`: `cmake/Pom68kJitFuzzGates.cmake` 294 → 297
+lines (the gate's three).
+
+**Validation** (x86-64 host, release):
+- `asset-none`: 210 of 210 at `ctest -j6` (the two sets 205 s and 207 s).
+  The first pass, with 300 seeds, had three reds: the two sets past their
+  timeout, and `file_size_budget_test`.
+- The CI's configuration (Release, `-Werror`, no LTO, JIT on): `pom68k_core`
+  and `jit_program_fuzz` build clean.
+
+---
+
 <a id="2026-12-18-gcc-inline"></a>
 ## 2026-12-18 (sixth) — GCC left three per-instruction helpers of the direct step out of line (95 calls in the release `jit_bench`); forced inline under GCC: −4.1 % for `direct040` on the x86-64 host, `native040` unchanged
 

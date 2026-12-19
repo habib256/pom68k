@@ -341,6 +341,7 @@ public:
     // end, else 0.
     int pomDirectChargeStalled() {
         constexpr int maxStalled = 4, minAccum = -454;
+        pomNativeStalls++;
         if (++budget.stalled >= maxStalled) {
             budget.stalled = 0;
             budget.accumulated -= 2;
@@ -350,6 +351,9 @@ public:
         }
         return clock >= pomDirectTarget ? 1 : 0;
     }
+    // pomDirectChargeStalled()'s calls, all from native runs: proof for
+    // jit_program_fuzz --debt that a run took its stalled charge
+    uint64_t pomNativeStalls = 0;
     // The end of the engine's current slice (Engine::runDirectWindow): a
     // run of several instructions stops where the window loop would have.
     i64 pomDirectTarget = 0;

@@ -1,6 +1,6 @@
 # CHANGELOG — index by subsystem
 
-**Generated** by `tools/changelog_index.py` from the 954 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
+**Generated** by `tools/changelog_index.py` from the 955 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
 
 `CHANGELOG.md` carries two indexes of its own — [by date](CHANGELOG.md#index-by-date), newest first, and [by topic](CHANGELOG.md#index-by-topic), phrased as the question a reader arrives with. This third one answers a different question: *everything that ever happened to one subsystem*.
 
@@ -8,7 +8,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 
 | Subsystem | Entries |
 |---|---:|
-| [JIT — the second execution engine](#jit--the-second-execution-engine) | 135 |
+| [JIT — the second execution engine](#jit--the-second-execution-engine) | 136 |
 | [CPU cores, MMU, FPU and the WinUAE oracle](#cpu-cores-mmu-fpu-and-the-winuae-oracle) | 196 |
 | [MCU firmware LLE — Egret, Cuda, PIC, PG&E](#mcu-firmware-lle--egret-cuda-pic-pge) | 38 |
 | [Storage — SCSI, IWM, SWIM, media](#storage--scsi-iwm-swim-media) | 106 |
@@ -161,6 +161,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 - **2026-12-18 (fifth)** — [`native040` on x86-64: the run machinery is shared, each host has its emitter; on the x86-64 host the Quadra 605 bench runs −66.1 % against `direct040` at 3 000 frames and −38.0 % at 8 000, fingerprints the interpreter's. Its six gates register on both hosts](CHANGELOG.md#2026-12-18-native040-x64)
 - **2026-12-18 (fourth)** — [The release machine tier on the real x86-64 host, on `cdf25d22`: 480 gates executed, none red; against 2026-12-16, 479 verdicts equal and that day's three reds green](CHANGELOG.md#2026-12-18-x64-release-tier)
 - **2026-12-18 (sixth)** — [GCC left three per-instruction helpers of the direct step out of line (95 calls in the release `jit_bench`); forced inline under GCC: −4.1 % for `direct040` on the x86-64 host, `native040` unchanged](CHANGELOG.md#2026-12-18-gcc-inline)
+- **2026-12-19** — [The stalled branch of the direct charge, which no gate reached on either backend, is exercised: `jit_program_fuzz --debt` sets a cycle debt at slice boundaries; `native040` takes `chargeSlow()` about 200 000 times on 300 programs, four mutations of its x86-64 path caught, and two gates register](CHANGELOG.md#2026-12-19-debt)
 
 ## CPU cores, MMU, FPU and the WinUAE oracle
 
