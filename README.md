@@ -22,7 +22,8 @@ English UI labels.*
 ![A Quadra 950 running DOOM II at 640×480 in 8-bit color in POM68K](docs/images/quadra950-doom2.png)
 
 *Quadra 950, 68040 at 33 MHz: DOOM II at 640×480 in 8-bit color through the
-accelerated engine, the DAFB frame buffer and the 53C96 SCSI chain.*
+accelerated engine, the DAFB frame buffer and the 53C96 SCSI chain. The
+capture dates from POM68K 0.2, on the previous CPU core and its JIT.*
 
 ## Contents
 
@@ -41,10 +42,13 @@ accelerated engine, the DAFB frame buffer and the 53C96 SCSI chain.*
 ## Highlights
 
 - Macintosh 68000, 68020, 68030 and 68040 families, including compact Macs,
-  desktop systems, towers, all-in-ones and the PowerBook Duo 210, 230, 250, 270c, 280 and 280c, plus the PowerBook 150.
-- Moira interpreter as the accuracy oracle, plus a conformant accelerated
-  engine with portable threaded execution and native AArch64/x86-64 code
-  generators where their measured policy allows them.
+  desktop systems, towers, all-in-ones, the Macintosh Portable, the
+  PowerBook 100, 140, 145, 145B, 150, 160, 165, 165c, 170, 180 and 180c, and
+  the PowerBook Duo 210, 230, 250, 270c, 280 and 280c.
+- Dirk Hoffmann's Moira interpreter, with a short queue of local patches, as
+  the accuracy reference. On 68040 Macs an accelerated engine, `direct040`,
+  runs by default; every other family runs the interpreter (see
+  [CPU engines and JIT policy](#cpu-engines-and-jit-policy)).
 - IWM, SWIM1 and SWIM2 floppy support; SCSI disks and CDs; writable DiskCopy
   4.2, DART, MOOF and raw floppy images; persistent PRAM and save states.
 - Built-in AppleTalk services: AppleShare, LaserWriter spooling and MacIP
@@ -79,11 +83,66 @@ accelerated engine, the DAFB frame buffer and the 53C96 SCSI chain.*
   chip, with its DFAC2 answering as the hardware does.
 - **The Macintosh 128K and 512K launch an application**, and the Plus boots
   System 3.3 from an 800 K floppy in either drive.
-- The bare Macintosh LC II boots without a 68882: its ROM detects the
-  empty coprocessor socket through CPU space. `POM68K_NOFPU=1` selects it;
-  the regular configuration still fits the optional 68882.
 - Save states are format v18; the CD transport and the ATA task file travel
   with them.
+
+### New in 0.3.6
+
+- **Seventeen more profiles, 58 in all on 16 hardware platforms**: the
+  PowerBook Duo 210, 250, 270c, 280 and 280c; the PowerBook 140, 145, 145B,
+  150, 160, 165, 165c, 170, 180 and 180c; the Macintosh Portable and the
+  PowerBook 100. The PowerBook 140, 145, 145B, 160, 165, 165c, 170, 180 and
+  180c, the Portable and the PowerBook 100 run their real M50753 Power
+  Manager firmware and do not start without it; the 165c and 180c also
+  need their video declaration ROM (see
+  [Additional firmware](#additional-firmware)).
+- **Sleep and wake** on the Duos: **Machine → Close lid** lets Mac OS sleep,
+  and a key wakes the machine. On the Portable and the PowerBook 100, sleep
+  from the Finder's **Special → Sleep** and wake with a key.
+- **External monitor on the PowerBook 160, 165, 180, 165c and 180c**: a
+  13-inch RGB display, 640×480 in 256 colors, alongside the built-in panel.
+  Choose it from the Dashboard or with `POM68K_MONITOR=640`.
+- **Display Card 8•24** in the Mac II, II FDHD, IIx and IIcx
+  (`POM68K_VIDEO_CARD=8-24`), with 12- to 21-inch color monitors. The Mac II
+  family's pointer now moves under System 7, which it never did before.
+- **ROM Status** (**Machine → ROM Status…**) checks every ROM and firmware
+  dump by SHA-256. It downloads missing ones when you click, from POM68K's
+  archive.org item or RetroBIOS, and imports files, folders or zips such as
+  MAME romsets. A profile now starts from any ROM revision catalogued for
+  it. **Peripherals → Abstraction levels…** shows what runs at low or high
+  level. The bare LC II, with no 68882 (`POM68K_NOFPU=1`), boots.
+- **A new CPU core**: Dirk Hoffmann's upstream Moira, plus a short queue of
+  local patches (`extern/moira/patches/`). Many of POM68K's fixes have been
+  merged upstream. The interpreter is still the accuracy reference.
+- **Accelerated execution is being rebuilt on that core.** On 68040 Macs
+  the portable `direct040` engine is the default. In the release
+  configuration it took 14 to 34 % less time than the interpreter on the
+  Quadra 605 bench, depending on host and run length (measured from 16 to
+  18 December 2026); it has since learned more instructions (MULU.W/MULS.W,
+  the 68020 full-format indexed operands, memory-indirect JSR, MOVE of an
+  immediate to `-(An)` and `(d16,An)`), with no further gain measured.
+  `POM68K_CPU_ENGINE=jit POM68K_JIT_BACKEND=native040` compiles that 68040
+  code to host code and is faster still, but it is not yet the default. It
+  is compiled only for a single AArch64 or x86-64 target outside Windows:
+  the Linux packages and such source builds include it; the Windows package
+  and the Universal macOS package do not.
+- **68030 Macs run on the interpreter**, like the 68000 and 68020 Macs.
+  The `a64` and `x64` code generators that 0.3.5 used for them outside
+  Windows are gone (0.3.5 ran the portable `threaded` engine on Windows).
+  Expect every 68030 Mac (the IIx, IIcx and SE/30, the IIci, IIsi, IIvx and
+  IIfx, the LC II, LC III and LC 520 families, the 68030 PowerBooks and
+  Duos) to run slower than in 0.3.5 on Linux and macOS; no same-process
+  comparison with 0.3.5 has been made. On the project's x86-64 host, the LC II bench ran at 6.22× real
+  time under the old `x64` generator (2 September 2026) and at 2.04× under
+  the interpreter (29 November 2026); these are separate measurements on
+  different trees and workloads, not a comparison.
+- **Session files** may name `backend = direct040` or `native040`; a 0.3.5
+  session naming `a64` or `x64` still opens and falls back to `auto`.
+- **Strict AArch64 LLE mode (`--lle-aarch64`) is not usable in this
+  release**: its qualification still requires 0.3.5's native AArch64
+  generator (see [Strict AArch64 LLE mode](#strict-aarch64-lle-mode)).
+- **Save states are format v45.** States saved by 0.3.5 (v28) are refused:
+  finish those sessions in 0.3.5, or start them again.
 
 ### New in 0.3.5
 
@@ -92,12 +151,8 @@ accelerated engine, the DAFB frame buffer and the 53C96 SCSI chain.*
 - **Save states include disk content**: format v28 records each writable
   SCSI and IDE disk's content through `DiskTimeline`, and restoring a state
   rewinds the disk to it. Older formats are refused.
-- **Additional profiles**: the Macintosh 512Ke, Macintosh II FDHD and
-  PowerBook Duo 270c, 280 and 280c, each with its own save-state identity. The 270c
-  boots System 7.5.5 on its 640×480 color CSC panel with a 68882.
-  The 280/280c use a 68LC040 with 640×400 grayscale / 640×480 color panels.
-  PowerBook 140/145/145B/170 add a 640×400 monochrome panel and the M50753 Power Manager.
-  PowerBook 150 adds a 640×480 four-gray LCD, internal IDE and SuperDrive.
+- **Two more profiles**: the Macintosh 512Ke and the Macintosh II FDHD,
+  each with its own save-state identity.
 - **Floppy media**: MOOF bitstream and flux images, DART import and
   write-back, and GCR sector tags kept through DiskCopy 4.2 images and
   save states.
@@ -114,9 +169,11 @@ accelerated engine, the DAFB frame buffer and the 53C96 SCSI chain.*
 - A pressed CD with a cue sheet mounts with its audio tracks; the
   LaserWriter prints to a chosen CUPS queue and reports its live status.
 
-POM68K uses the [Moira](https://github.com/dirkwhoffmann/Moira) CPU core,
-vendored through NeoST. The local fork and its provenance are documented in
-[`extern/moira/POM68K_VENDOR.md`](extern/moira/POM68K_VENDOR.md).
+POM68K uses Dirk Hoffmann's [Moira](https://github.com/dirkwhoffmann/Moira)
+CPU core: his `master` at the commit recorded in `extern/moira/patches/BASE`,
+plus a queue of local patches, one commit each, written for upstream pull
+requests ([`extern/moira/patches/`](extern/moira/patches/); inventory and
+history in [`extern/moira/POM68K_VENDOR.md`](extern/moira/POM68K_VENDOR.md)).
 
 ## Quick start
 
@@ -137,7 +194,8 @@ Tagged releases build those four packages. The **Raspberry Pi package
 (-mcpu)** workflow can additionally create a board-specific AppImage and a
 `tar.gz` for Pi OS Lite or kiosk installations. The generic release AppImage
 is normally preferable on Pi 4/400; see
-[`docs/RASPBERRY_PI.md`](docs/RASPBERRY_PI.md) for the measured comparison.
+[`docs/RASPBERRY_PI.md`](docs/RASPBERRY_PI.md) for the comparison (its figures
+predate the current CPU core and have not been re-measured on it).
 
 No package contains a ROM. If no usable ROM is loaded, **Set Up a
 Macintosh** opens above the built-in 68000 demo. Choose a model, browse to
@@ -318,8 +376,9 @@ RAM and saved states have separate `.portable` / `.pb100` suffixes.
 PowerBook 165c/180c additionally require the shared 32,768-byte video declaration ROM at
 `roms/pbvideo/pb180c.bin` or `--firmware-override=pbvideo:lle:<path>`. Select
 `--machine-profile=pb165c` or `--machine-profile=pb180c` with the shared
-E33B2724 ROM; automatic detection selects PB160. The color LCD is 640×400 on 165c and 640×480 on 180c; an external
-display is not supported.
+E33B2724 ROM; automatic detection selects PB160. The color LCD is 640×400 on
+165c and 640×480 on 180c; a 13-inch RGB monitor can be attached as on the
+PowerBook 160/165/180 (see [Controls and menus](#controls-and-menus)).
 
 The SE/30 additionally uses `roms/se30/se30vrom.uk6` for its video declaration
 ROM. The Duo firmware is required for the PMU handshake; without it, that
@@ -440,9 +499,13 @@ modified or included in the repository.
 
 PRAM is stored beside the boot volume as `<disk>.<profile>.pram`. Save states
 use `<disk>.<profile>.pomss`; incompatible profile, ROM or RAM configurations
-are refused without modifying the running machine. Current format v30 also
-preserves 68040 instruction/data cache contents, including dirty copyback
-bytes; older formats are refused. A state also records its
+are refused without modifying the running machine. The current format is
+v45: the CPU travels through Moira's own serializer, including the 68020/68030
+cache contents and the translation caches of both MMUs (the 68040's caches are
+not emulated by this core). Any other format is refused, including the v28
+states written by POM68K 0.3.5. A state saved with another FPU option of the
+same model loads into the session's configuration; another CPU model is
+refused. A state also records its
 hard disks' content: restoring it rewinds a writable SCSI or IDE image to that
 content, even after quitting, using the `<image>.pomundo` journal kept beside
 the image. If the image changed in a way the journal cannot undo (edited
@@ -512,7 +575,10 @@ large inputs are split at 1,900 MB by default. Run
   With a card attached, **Capture PCAP** records both Ethernet directions;
   enter a new output filename in an existing folder, then start/stop capture.
   **LLE / HLE controllers** shows each controller's provenance and stages
-  firmware or fallback policy.
+  firmware or fallback policy. **Abstraction levels** lists the emulated
+  components with their abstraction class (pure LLE, simplified LLE, HLE
+  replacement, HLE hack, host convenience) and what the running session
+  actually uses.
   The network window puts file sharing and its folder first; printing,
   MacIP, activity counters and protocol diagnostics expand on demand.
   The disk window keeps the boot disk and restart controls above the media
@@ -522,8 +588,10 @@ large inputs are split at 1,900 MB by default. Run
   dropped onto the Disk Library. The added image then appears in drive pickers.
   Network service settings apply immediately through
   **Apply**, with the interrupted connections explained beside the button.
-- **CPU:** measured speed relative to the emulated machine, interpreter or
-  accelerated engine, and the engine statistics window.
+- **CPU:** measured speed relative to the emulated machine, the choice
+  between the interpreter and the accelerated engine (greyed on 68000 and
+  68020 machines, which run the interpreter only), and the engine statistics
+  window.
 - **Windows:** show or hide every secondary window — the **Dashboard**
   (CPU status lines plus the same run controls as buttons), the disk library,
   the network and controller windows, the engine statistics, the serial
@@ -550,25 +618,33 @@ physical clicks and can make double-clicking unreliable.
 
 ## CPU engines and JIT policy
 
-The Moira interpreter remains the reference for conformance. The accelerated
-engine is the default for 68030 and 68040 guests; 68000 and 68020 guests start
-on the interpreter because their measured gain is small. The accelerated
-engine always has the portable `threaded` backend, even when executable memory
-or a native generator is unavailable.
+The Moira interpreter is the reference for conformance. The accelerated
+engine is being rebuilt on Dirk Hoffmann's core one stage at a time
+([`src/jit/POM68K_JIT.md`](src/jit/POM68K_JIT.md), `TODO.md`), and runs a CPU
+family by default only where a backend measured faster than the interpreter
+and that family's gates are green under it. Today that is the 68040 alone.
 
-`auto` distinguishes **backend correctness** from **measured default policy**:
+| Guest | Default engine | `auto` backend when the JIT runs | Also selectable |
+|---|---|---|---|
+| 68000 / 68020 | interpreter | none: the engine does not execute these families | — |
+| 68030 | interpreter | `threaded` (measured slower than the interpreter) | — |
+| 68040 | JIT | `direct040`, on every host | `native040` on AArch64 and x86-64 builds outside Windows; `threaded` |
 
-| Guest | Default engine | AArch64 `auto` | x86-64 Unix-like `auto` | Windows x64 `auto` |
-|---|---|---|---|---|
-| 68000 / 68020 | interpreter | `threaded` if JIT is forced | `threaded` if JIT is forced | `threaded` if JIT is forced |
-| 68030 | JIT | native `a64` | native `x64` | `threaded` |
-| 68040 | JIT | native `a64` | native `x64` | `threaded` |
+`direct040` executes the 68040 instructions it knows directly against the
+interpreter's state, with the interpreter's cycle accounting, and hands every
+other instruction to Moira. `native040` compiles the runs of instructions
+`direct040` executes to host code. On the Quadra 605 bench, in the release
+configuration (December 2026), `native040` took 62 to 66 % less time than
+`direct040` over 3 000 frames and 36 to 38 % less over 8 000; it is not yet
+`auto`'s choice. It is not compiled into the Windows package or the Universal
+macOS package, and an explicit request for it there prints a warning and
+falls back to `auto`. `threaded` is the portable floor, always compiled in.
 
-The x64 generator remains explicitly available and conformance-gated for a
-68030 on supported non-Windows x86-64 builds, and since 2026-09-06 `auto`
-selects it there for a 68030 again, on the whole-tier gate and lockstep
-evidence its 2026-08-29 withdrawal demanded. Windows does not compile the
-System V x64 emitter in the automatic configuration.
+POM68K 0.3.5 ran 68030 and 68040 guests through native `a64` (AArch64) and
+`x64` (x86-64) code generators written for the previous CPU core, and
+`threaded` on Windows. Those generators are not part of this release: an
+explicit `POM68K_JIT_BACKEND=a64` or `x64` prints a warning and falls back to
+`auto`.
 
 Useful overrides:
 
@@ -576,13 +652,13 @@ Useful overrides:
 POM68K_CPU_ENGINE=interp ./build/POM68K
 POM68K_CPU_ENGINE=jit POM68K_JIT_BACKEND=auto ./build/POM68K
 POM68K_CPU_ENGINE=jit POM68K_JIT_BACKEND=threaded ./build/POM68K
-POM68K_CPU_ENGINE=jit POM68K_JIT_BACKEND=a64 ./build/POM68K
-POM68K_CPU_ENGINE=jit POM68K_JIT_BACKEND=x64 ./build/POM68K
+POM68K_CPU_ENGINE=jit POM68K_JIT_BACKEND=native040 ./build/POM68K
 ```
 
-The detailed design, measured speedups, profiles and diagnostic knobs live in
-[`src/jit/POM68K_JIT.md`](src/jit/POM68K_JIT.md). The GUI can switch engine
-and backend without changing emulated timing.
+The detailed design, measurements and diagnostic knobs live in
+[`src/jit/POM68K_JIT.md`](src/jit/POM68K_JIT.md). The **CPU** menu switches
+between the interpreter and the accelerated engine without changing emulated
+timing; the backend is chosen at startup.
 
 ## AppleTalk and host file exchange
 
@@ -676,9 +752,10 @@ python3 tools/verify_assets.py
 python3 tools/verify_assets.py --strict   # require the complete private set
 ```
 
-Profile-guided optimization is optional. On the recorded Quadra 605 workload,
+Profile-guided optimization is optional. On the recorded Quadra 605 workload
 it reduced interpreter time by 33% and JIT time by 18% without changing the
-emulated state:
+emulated state; those figures were measured on the previous CPU core and its
+JIT, and have not been re-measured on the current one:
 
 ```bash
 tools/pgo_train.sh build-pgo
@@ -703,17 +780,22 @@ Two small headless utilities are also available:
 ## Strict AArch64 LLE mode
 
 `--lle-aarch64` requests a qualified all-LLE AArch64 session. It forces the
-JIT engine and `a64` backend, validates the required firmware by size and
-SHA-256 before opening the session, and refuses any qualified claim as soon as
-an HLE fallback activates. Save states record that provenance.
+JIT engine (with the `auto` backend), validates the required firmware by size
+and SHA-256 before opening the session, and refuses any qualified claim as
+soon as an HLE fallback activates. Save states record that provenance.
+
+> **Not usable in 0.3.6.** The qualification still requires the native
+> AArch64 code generator of POM68K 0.3.5, which is not part of this release,
+> so every `--lle-aarch64` and `--lle-aarch64-check` session is currently
+> refused with status 2.
 
 ```bash
 ./build/POM68K --lle-aarch64-check roms/quadra605.rom
 ./build/POM68K --lle-aarch64 roms/quadra605.rom hdv/MacOS-8.1-boot.vhd
 ```
 
-`--lle-aarch64-check` performs only the preflight. A missing backend, firmware
-dump, qualified 68040 profile, or a forced HLE fallback exits with status 2
+`--lle-aarch64-check` performs only the preflight. A missing native backend,
+firmware dump, qualified 68040 profile, or a forced HLE fallback exits with status 2
 and a `REJECTED` diagnostic. See
 [`docs/LLE_VS_HLE.md`](docs/LLE_VS_HLE.md) for the qualification contract and
 supported platform/firmware combinations.
