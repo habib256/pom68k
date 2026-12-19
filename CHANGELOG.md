@@ -1639,6 +1639,15 @@ The first two touch both emitters. The aarch64 nightly runs the
 `native040` fuzz sets (208 of 208 on `cdf25d22`), but not the locksteps,
 which need assets.
 
+**The A64 emitter in CI.** The aarch64 leg of the nightly on `3f55674c`
+(run 50467912618) is the first execution of the moved emitter. It ran
+`asset-none`, 210 of 210, including the four `native040` fuzz sets:
+`jit_program_fuzz_040_native040_debt_test` in 17.7 s, and the plain set
+in 155 s. The `--debt` set fails unless a run took the stalled charge, so
+`kSlowIdx`'s path ran there and matched the interpreter. The M4 still owes
+the three `native040` locksteps, which need assets, and an `m040` tier
+under `native040`.
+
 **Validation** (x86-64 host, release):
 - `asset-none`: 210 of 210 at `ctest -j6`. The `--debt` sets took 203 s
   each: 68 685 stalled charges in `direct040`'s steps, and 66 836 in

@@ -66,9 +66,11 @@ Le 2026-12-18 sur l'hôte x86-64 (`CHANGELOG.md` 2026-12-18 (fourth) à
 rouge ; `native040` porté sur x86-64 (machinerie commune, un émetteur par
 hôte), paliers `m040` sous `native040` 114/114 ; trois fonctions du pas
 direct forcées en ligne sous GCC (−4,1 % pour `direct040`). **Dû sur le
-M4** : l'émetteur AArch64 de `native040`, déplacé sans changement, n'a pas
-tourné depuis — ses sept gates (dont `jit_program_fuzz_040_native040_debt_test`,
-son chemin de charge bloquée, 2026-12-19) et un palier `m040` sous `native040`.
+M4** : l'émetteur AArch64 de `native040`, déplacé sans changement, a passé
+ses quatre jeux de fuzz dans la nightly aarch64 du 2026-12-19 (`3f55674c`,
+dont `jit_program_fuzz_040_native040_debt_test` : son chemin de charge
+bloquée a tourné) ; restent ses trois locksteps (assets) et un palier
+`m040` sous `native040`.
 La base de Moira est `990e3d5` depuis le 2026-12-15 (`CHANGELOG.md`
 2026-12-15) avec 23 correctifs locaux : Dirk a fusionné cinq PR 68030 du
 fork du propriétaire (#63-#67 : temps de CMP/CMPA, de JSR/BSR/RTS et de
@@ -290,8 +292,9 @@ son palier complet et se compare au précédent par `run_tier.py diff`
      générateur x86-64 est fait le 2026-12-18 (`CHANGELOG.md` 2026-12-18
      (fifth)) : la machinerie des suites est commune
      (`JitBackendNative040.inl`), un émetteur par hôte ; l'émetteur AArch64
-     y a été déplacé sans changement mais n'a pas tourné depuis : dû sur le
-     M4, les sept gates `native040` et un palier `m040` sous `native040`.
+     y a été déplacé sans changement ; ses jeux de fuzz sont verts dans la
+     nightly aarch64 du 2026-12-19 ; dû sur le M4 : les trois locksteps
+     `native040` et un palier `m040` sous `native040`.
      Sur l'hôte x86-64 : −66,1 % contre `direct040` sur 3 000 trames,
      −38,0 % sur 8 000 (release, empreintes de l'interpréteur) ; palier
      `m040` sous `native040` 114/114 (build sans LTO, puis en release sur
