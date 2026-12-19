@@ -248,13 +248,13 @@ public:
             step = budget.accumulated & ~1;
             budget.accumulated -= step;
             budget.stalled = 0;
-        } else if (++budget.stalled >= maxStalled) {
+        } else {
+            pomDirectStalls++;
+            if (++budget.stalled < maxStalled) return;
             budget.stalled = 0;
             budget.accumulated -= 2;
             if (budget.accumulated < minAccum) budget.accumulated = minAccum;
             step = 2;
-        } else {
-            return;
         }
         clock += step;
         if (clock >= *pomBatchDeadline) pomBatchDue(this);
@@ -351,9 +351,10 @@ public:
         }
         return clock >= pomDirectTarget ? 1 : 0;
     }
-    // pomDirectChargeStalled()'s calls, all from native runs: proof for
-    // jit_program_fuzz --debt that a run took its stalled charge
-    uint64_t pomNativeStalls = 0;
+    // The stalled branch taken, by pomDirectCharge() (direct040's steps) and
+    // by pomDirectChargeStalled() (native runs only): jit_program_fuzz
+    // --debt's proof that the backend it judges took it
+    uint64_t pomDirectStalls = 0, pomNativeStalls = 0;
     // The end of the engine's current slice (Engine::runDirectWindow): a
     // run of several instructions stops where the window loop would have.
     i64 pomDirectTarget = 0;

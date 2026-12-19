@@ -1522,6 +1522,137 @@ Newest first.
 
 ---
 
+<a id="2026-12-19-native040-census"></a>
+## 2026-12-19 (second) — Where `native040` spends the bench's late frames: not coverage, not the code buffer, but run entries and exits under a churning data ATC; runs that keep retiring nothing are skipped with a backoff, and MULU.W/MULS.W on Dn or #imm join `direct040` (−1.4 % for `native040` at 3 000 frames, within noise at 8 000); the `--debt` gates prove `direct040`'s branch too
+
+**Census.** The bench (`jit_bench`, Quadra 605, `native040`) loses its
+lead past frame 3 000. `TODO.md` named two rival causes: instructions
+`direct040` and the runs do not take, and the cost of entering a run (5.7
+instructions per entry). The census measures both, on the x86-64 host,
+in a scratch worktree off `3f55674c`.
+
+Setup: a build without LTO (`-O3 -g`) and the backend's development
+counters (`kStats`). "Late" means an 8 000-frame run minus a 3 000-frame
+run. The profile comes from a SIGPROF sampler inside `jit_bench`, one
+sample per millisecond of CPU time; `perf` is closed on this host. The
+sampler was never committed.
+
+- **Coverage is not the lever.** Runs execute 575 M of the 658 M late
+  instructions (87 %), 5.8 per entry. The bench counts 96.4 % of all
+  instructions as native.
+- **The code buffer is not the lever either.**
+  - Late, 75 000 runs are compiled into 207 MB of code, about 2.7 KB a
+    run. The 32 MB buffer is dropped 6 times.
+  - At 128 MB nothing is dropped and 40 000 runs are compiled, still
+    112 MB.
+  - The time does not move: 30.51 and 30.91 s at 32 MB, against 30.82
+    and 31.01 s at 128 MB, over 8 000 frames, ABBA, the release build
+    running beside.
+- **Where the late time goes** (26 590 samples):
+  - 31 % in the run machinery: lookup, the data TLB's key compared at
+    every entry (`PomNativeDataKey::operator==` alone 2.9 %), the exits;
+  - 20.5 % in compiled code;
+  - 9.9 % in `direct040`'s step;
+  - 9.3 % in devices (28 % early);
+  - 8.9 % in instructions handed to Moira;
+  - 6.4 % in the MMU and its ATC (1.2 % early).
+
+  In these frames the data ATC churns. Each insertion moves
+  `MMU040::depoch` (queue patch 24), which empties the run's inline data
+  TLB.
+- **What follows a run's exit** (92.5 M late exits):
+  - In 62 % of exits the next instruction starts a run. Half of those are
+    memory operations, typically an operand the probe refused.
+  - In 38 % it does not: RTS (16.0 M), JSR (3.9 M), JMP (2.1 M), BSR
+    (1.6 M), and instructions handed to Moira (11.4 M).
+- **Instructions handed to Moira** (late, opcodes over 20 000 times):
+  - 68020 full-format indexed operands, for example `2F70 25A0`, MOVE.L
+    (bd16,ZA0,D2.W*4),-(SP), 7.1 M; and `D475 1320`, ADD.W
+    (bd16,A5,D1.W*2),D2, 1.0 M. `direct040` decodes the brief format
+    only (`briefOk`).
+  - Memory-indirect JSR (`4EB0 81E1`, `25A1`, `2591`), 4.4 M.
+  - A-line traps, 5.1 M.
+  - MOVE16, 3.1 M.
+  - MULU.W #imm, about 6 M.
+  - MOVE #imm,-(SP), 2.2 M.
+- **Entries that retire nothing:** 11.4 M late, 3.67 M of them at a
+  single ROM address (`$408BD3B2`). They start with a memory operation
+  the probe refuses every time.
+
+**The backoff.** `Native040Backend::tryRun` counts a run's consecutive
+entries that retired nothing. After 64 it steps through the run without
+entering for 256 visits, doubling up to 6 times. One productive entry
+resets the count. Not entering is exact, since `direct040` steps the
+instruction just as it does after such an exit. The code is the
+backend's shared C++; neither emitter changed.
+
+**MULU.W/MULS.W on Dn or #imm** join `direct040` as `Op::MulW`. They
+follow `execMulWord`: `readOp` (`readI` for #imm), the product, the
+prefetch, then Dx. N and Z come from the 32-bit product; V and C are
+cleared; X is left alone. Cycles are Moira's 68020 column: `CYCLES_DN`
+27, `CYCLES_IM` 29. `native040` does not claim the operation; its
+startable table now covers every `Op` (`kNativeOps`), since `nativeStep`
+indexes it by any decoded operation. The fuzzer's multiply template
+(case 18) reaches the new handler. Mutations of the `direct040` set
+(400 seeds):
+- MULS computed unsigned: 14 failures.
+- 26 cycles instead of 27 for Dn: 20 failures.
+
+**Measured** on the quiet x86-64 host. Both arms are builds of the
+scratch worktree without LTO, so the configuration is the same:
+`3f55674c` against the backoff and MUL. `jit_bench` is pinned to one core,
+ABBA, 6 runs an arm, every fingerprint the interpreter's (`ab22180f604bf087`,
+`fc197b1a5905735e`).
+
+| Backend, frames | `3f55674c` | backoff and MUL | |
+|---|---|---|---|
+| `native040`, 3 000 | 2.938 s (2.930–2.968) | 2.896 s (2.893–2.914) | −1.4 % |
+| `native040`, 8 000 | 21.25 s (21.01–21.46) | 21.12 s (20.90–21.22) | −0.6 % |
+| `direct040`, 3 000 | 8.43 s (8.16–8.48) | 8.62 s (8.56–8.67) | +2.3 % |
+
+The `direct040` difference is the binary's layout, not the change. A
+build with the backoff alone, whose code `direct040` never runs, gives
+8.55 s (8.31–8.63) in the same interleaving. The backoff's gain is small;
+the 11.4 M late zero entries cost little. MUL is a coverage step: about
+6 M late instructions no longer go to Moira, at no measurable gain.
+
+A correction to this entry's own measurements: `jit_bench` is
+`EXCLUDE_FROM_ALL`. A first "release" ABBA compared two copies of a stale
+`build/jit_bench` that predates `native040` on x86-64. It printed
+`unknown backend 'native040'` and ran `direct040` in every arm, and is
+discarded.
+
+**The `--debt` gates** (2026-12-19). Both get 1 800 s, like their sibling
+sets. Tiers run at `ctest -j12`, and the set took 205 s at `-j6` against
+28 s alone. `CpuSeam::pomDirectStalls` now counts `pomDirectCharge()`'s
+stalled branch, so the `direct040` set fails if its own branch never ran.
+
+**Next levers, by the census:**
+1. Chain runs: a compiled exit jumps to the successor's code. This
+   touches both emitters.
+2. Follow BSR/JSR/RTS in a run. This touches both emitters.
+3. Keep the data TLB across ATC insertions that evict nothing it holds.
+   This touches queue patch 24.
+4. The 68020 full format in `direct040`: shared, no emitter change.
+
+The first two touch both emitters. The aarch64 nightly runs the
+`native040` fuzz sets (208 of 208 on `cdf25d22`), but not the locksteps,
+which need assets.
+
+**Validation** (x86-64 host, release):
+- `asset-none`: 210 of 210 at `ctest -j6`. The `--debt` sets took 203 s
+  each: 68 685 stalled charges in `direct040`'s steps, and 66 836 in
+  `native040`'s runs.
+- `jit_backend_test` passes. The CI's configuration (Release, `-Werror`,
+  no LTO) builds `pom68k_core`, `jit_program_fuzz` and `jit_backend_test`
+  clean.
+- MULU.W/MULS.W now run in `direct040`, the 68040's default backend, so
+  the `m040` tier was run under it, in the release configuration on this
+  tree (`build/tier-runs/20261219-134538-3f55674c`, `STATUS.md`): 114 of
+  114 executed, none skipped, none red.
+
+---
+
 <a id="2026-12-19-debt"></a>
 ## 2026-12-19 — The stalled branch of the direct charge, which no gate reached on either backend, is exercised: `jit_program_fuzz --debt` sets a cycle debt at slice boundaries; `native040` takes `chargeSlow()` about 200 000 times on 300 programs, four mutations of its x86-64 path caught, and two gates register
 

@@ -1,6 +1,6 @@
 # CHANGELOG — index by subsystem
 
-**Generated** by `tools/changelog_index.py` from the 955 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
+**Generated** by `tools/changelog_index.py` from the 956 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
 
 `CHANGELOG.md` carries two indexes of its own — [by date](CHANGELOG.md#index-by-date), newest first, and [by topic](CHANGELOG.md#index-by-topic), phrased as the question a reader arrives with. This third one answers a different question: *everything that ever happened to one subsystem*.
 
@@ -9,7 +9,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 | Subsystem | Entries |
 |---|---:|
 | [JIT — the second execution engine](#jit--the-second-execution-engine) | 136 |
-| [CPU cores, MMU, FPU and the WinUAE oracle](#cpu-cores-mmu-fpu-and-the-winuae-oracle) | 196 |
+| [CPU cores, MMU, FPU and the WinUAE oracle](#cpu-cores-mmu-fpu-and-the-winuae-oracle) | 197 |
 | [MCU firmware LLE — Egret, Cuda, PIC, PG&E](#mcu-firmware-lle--egret-cuda-pic-pge) | 38 |
 | [Storage — SCSI, IWM, SWIM, media](#storage--scsi-iwm-swim-media) | 106 |
 | [Video — decoders, the raster beam, DAFB](#video--decoders-the-raster-beam-dafb) | 32 |
@@ -361,6 +361,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 - **2026-12-15** — [Moira rebased on 990e3d5: PR #65 replaces queue patch 18, four more 68030 pull requests change CMP, JSR, BSR, RTS and MOVEP timing and the data cache's partial write; where `direct040`'s time goes on the Quadra 605 bench](CHANGELOG.md#2026-12-15-moira-990e3d5)
 - **2026-12-18 (later)** — [Past frame 3 000, `native040` measured only −31.9 % on the bench: short runs, and `direct040` leaving 8.4 % to Moira. Shifts, ADDA/CMPA #imm, BSR.L and JMP through a register join `direct040`; BRA is followed in a run; exits shrink to a record and a common C++ exit (code 3.6× smaller), −36.5 % on 8 000 frames](CHANGELOG.md#2026-12-18-native040-late)
 - **2026-12-18 (third)** — [BFxxx on Dn joins `direct040` and the runs; RTD and MOVE16 stay with Moira (the shared IR describes neither). `execBitFieldDn` charges its cycles before its last prefetch: on the Quadra 605, the deadline handler then runs before the IPL is sampled. Three native040 gates rearranged after mutations they missed](CHANGELOG.md#2026-12-18-bitfield-move16)
+- **2026-12-19 (second)** — [Where `native040` spends the bench's late frames: not coverage, not the code buffer, but run entries and exits under a churning data ATC; runs that keep retiring nothing are skipped with a backoff, and MULU.W/MULS.W on Dn or #imm join `direct040` (−1.4 % for `native040` at 3 000 frames, within noise at 8 000); the `--debt` gates prove `direct040`'s branch too](CHANGELOG.md#2026-12-19-native040-census)
 
 ## MCU firmware LLE — Egret, Cuda, PIC, PG&E
 

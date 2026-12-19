@@ -270,7 +270,23 @@ son palier complet et se compare au précédent par `run_tier.py diff`
      non revendiqués tant que l'IR partagée ne les décrit pas) ; JSR/JMP
      indexés, MOVE.L (d16,PC),-(SP), ORI/MOVE vers SR, MOVE SR,-(SP), CMPM,
      BCLR #n mémoire (gabarits du fuzzer à la clé) ; le coût d'entrée d'une
-     suite (5,7 instructions par entrée après la trame 3 000). Le
+     suite. Recensement du 2026-12-19 (`CHANGELOG.md` 2026-12-19 (second),
+     hôte x86-64) sur les trames 3 000-8 000 du banc : la couverture (87 %
+     des instructions dans les suites) et le tampon de code (vidé 6 fois,
+     sans effet mesurable à 128 Mo) ne sont pas le levier ; le temps est
+     dans la machinerie d'entrée et de sortie (≈ 31 %, la clé du TLB de
+     données comparée à chaque entrée), sous un ATC de données qui se
+     renouvelle (`depoch` vide le TLB des suites à chaque insertion). Leviers,
+     par ordre : chaîner les suites (une sortie compilée saute au code du
+     successeur : 62 % des sorties sont suivies d'un début de suite) ; suivre
+     BSR/JSR/RTS dans une suite (23,6 M sorties sur 92,5 M) ; garder le TLB
+     des suites à une insertion qui n'évince rien de ce qu'il tient
+     (correctif de file 24) ; le format complet 68020 des modes indexés dans
+     `direct040` (MOVE.L (bd16,ZA0,D2.W*4),-(SP), JSR mémoire-indirect).
+     Les deux premiers touchent les deux émetteurs : la nightly aarch64
+     joue les fuzz `native040`, pas les locksteps. Faits le 2026-12-19 : un
+     recul exponentiel sur les suites qui ne retirent rien, et
+     MULU.W/MULS.W sur Dn ou #imm dans `direct040`. Le
      générateur x86-64 est fait le 2026-12-18 (`CHANGELOG.md` 2026-12-18
      (fifth)) : la machinerie des suites est commune
      (`JitBackendNative040.inl`), un émetteur par hôte ; l'émetteur AArch64

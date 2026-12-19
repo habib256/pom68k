@@ -1913,14 +1913,17 @@ int main(int argc, char** argv) {
             }
         }
     }
-    // --debt proves something about native040 only if a run took its
-    // stalled charge (the counter lives on the core: a --savestate run
-    // keeps only the last core's)
+    // --debt proves something only if the backend it judges took the
+    // stalled charge: native040 in a run, direct040 in its step (the
+    // counters live on the core: a --savestate run keeps only the last core's)
     if (gDebt) {
-        std::printf("[jit_program_fuzz] debt: budgets set %llu, native stalled charges %llu\n",
-                    (unsigned long long)debts, (unsigned long long)nat->pomNativeStalls);
-        if (debts == 0 || (std::string(engine->backendName()) == "native040" && nat->pomNativeStalls == 0)) {
-            std::printf("[jit_program_fuzz] FAIL: no native run took the stalled charge\n");
+        const std::string be = engine->backendName();
+        std::printf("[jit_program_fuzz] debt: budgets set %llu, stalled charges: direct steps %llu, native runs %llu\n",
+                    (unsigned long long)debts, (unsigned long long)nat->pomDirectStalls,
+                    (unsigned long long)nat->pomNativeStalls);
+        if (debts == 0 || (be == "native040" && nat->pomNativeStalls == 0) ||
+            (be == "direct040" && nat->pomDirectStalls == 0)) {
+            std::printf("[jit_program_fuzz] FAIL: the %s backend never took the stalled charge\n", be.c_str());
             return 1;
         }
     }

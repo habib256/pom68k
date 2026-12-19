@@ -76,7 +76,9 @@ enum class Op : uint8_t {
     // RTD #d; BSR with a 32-bit displacement
     Rtd, BsrL,
     // BFTST/BFEXTU/BFCHG/BFEXTS/BFCLR/BFFFO/BFSET/BFINS on Dn; MOVE16 (Ax)+,(Ay)+
-    BitFieldD, Move16
+    BitFieldD, Move16,
+    // MULU.W/MULS.W on Dn or #imm (not a run's: native040 does not claim it)
+    MulW
 };
 
 struct DirectInstr;
@@ -318,6 +320,14 @@ DirectInstr decode(uint16_t op) {
     // ASL/ASR/LSL/LSR/ROXL/ROXR/ROL/ROR on Dn — execShiftIm, execShiftRg:
     // the cycles are shiftD()'s (a count in Dx makes them dynamic)
     if ((op & 0xF000) == 0xE000 && ((op >> 6) & 3) != 3) { d.op = Op::ShiftD; return d; }
+    // MULU.W/MULS.W Dy or #imm,Dx — execMulu, execMuls, execMulWord: readOp
+    // (readI for #imm), the product, prefetch<POLL>, Dx written; SYNC is
+    // the 68000's; CYCLES_DN 20: 27, CYCLES_IM 29 (sub: bit 0 MULS, bit 1 #imm)
+    if ((op & 0xF0C0) == 0xC0C0 && ((op & 0x38) == 0 || (op & 0x3F) == 0x3C)) {
+        const bool imm = (op & 0x38) != 0;
+        d.op = Op::MulW; d.sub = uint8_t(((op >> 8) & 1) | (imm ? 2 : 0));
+        d.words = imm ? 2 : 1; d.cycles = imm ? 29 : 27; return d;
+    }
     // MOVEQ #i,Dn — execMoveq, CYCLES_IM .l 20: 2
     if ((op & 0xF100) == 0x7000) { d.op = Op::Moveq; d.imm = int8_t(op & 0xFF); d.cycles = 2; return d; }
     // MOVE.{B,W,L} Dy,Dx and MOVE.{W,L} Ay,Dx — execMove0, CYCLES_DN/AN 20: 2
@@ -1419,6 +1429,7 @@ private:
             case Op::ShiftD: return &runShift;
             case Op::BitFieldD: return &runBitField;
             case Op::Move16: return &runMove16;
+            case Op::MulW: return &runReg<Op::MulW>;
         }
         return &refuse;
     }
@@ -1678,6 +1689,16 @@ private:
                 break;
             }
             case Op::MoveSrD: writeD(r, d.ry, 2, cpu.getSR()); break;
+            case Op::MulW: {
+                // readOp<Word>: Dy's low word, or readI (irc, readBuffer)
+                uint32_t src = r.d[d.ry] & 0xFFFF;
+                if (d.sub & 2) { src = cpu.getIRC(); cpu.pomDirectReadExt(); cpu.pomDirectSetReadBuffer(); }
+                const uint32_t f = r.d[d.rx] & 0xFFFF;
+                const uint32_t v = (d.sub & 1) ? uint32_t(int32_t(int16_t(src)) * int32_t(int16_t(f))) : src * f;
+                r.sr.n = (v >> 31) != 0; r.sr.z = v == 0; r.sr.v = false; r.sr.c = false;
+                r.d[d.rx] = v;
+                break;
+            }
             case Op::MoveImm: {
                 // readI<S>: irc (two words for .l), readBuffer = irc; MOVE sets
                 // N and Z, MOVEA sign-extends a word and leaves the flags

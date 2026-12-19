@@ -96,7 +96,7 @@ constexpr bool nativeCall(Op o) {
     return o == Op::BsrB || o == Op::BsrW || o == Op::BsrL || o == Op::Rts || o == Op::Rtd ||
            o == Op::Jsr || o == Op::Jmp;
 }
-constexpr size_t kNativeOps = size_t(Op::Move16) + 1;
+constexpr size_t kNativeOps = size_t(Op::MulW) + 1;   // every Op: nativeStep indexes the table by any
 constexpr std::array<bool, kNativeOps> nativeStartableTable() {
     std::array<bool, kNativeOps> t{};
     for (size_t i = 0; i < kNativeOps; i++) t[i] = nativeCompilable(Op(i)) || nativeTerminator(Op(i));
@@ -136,6 +136,9 @@ private:
     static constexpr int kSlots = 32768;
     static constexpr uint16_t kHot = 16;
     static constexpr size_t kMinItems = 2;
+    static constexpr uint16_t kZeroLimit = 64;
+    static constexpr uint32_t kZeroSkip = 256;
+    static constexpr uint8_t kZeroLevels = 6;
     // Development counters (an A/B switch, off: no cost)
     static constexpr bool kStats = false;
     static inline uint64_t opsLeft_[80] = {};
@@ -180,6 +183,15 @@ private:
     struct RunRec {
         int (*code)(CpuSeam*) = nullptr;
         bool refused = false;        // nothing worth a run starts here
+        // A run whose entries keep retiring nothing (its first instruction
+        // refused every time, a device register's address): after kZeroLimit
+        // such entries in a row it is stepped through without entering for
+        // kZeroSkip visits, doubled up to kZeroLevels times; one entry that
+        // retires an instruction resets both. Not entering is always exact:
+        // direct040 steps that instruction as it does after the exit.
+        uint8_t level = 0;
+        uint16_t zeros = 0;
+        uint32_t skip = 0;
         Snap snap;
         std::vector<PostRec> posts;  // the exits of its code
     };
@@ -308,6 +320,7 @@ private:
             }
             if constexpr (kStats) st_.compiled++;
         }
+        if (rec->skip) [[unlikely]] { rec->skip--; return 0; }
         const Snap& sn = rec->snap;
         tlbSync(cpu);
         if (!enterable(cpu, pc0, sn)) {
@@ -317,6 +330,12 @@ private:
             return 0;
         }
         const int k = rec->code(&cpu);
+        if (k) [[likely]] { rec->zeros = 0; rec->level = 0; }
+        else if (++rec->zeros >= kZeroLimit) {
+            rec->zeros = 0;
+            rec->skip = kZeroSkip << rec->level;
+            if (rec->level < kZeroLevels) rec->level++;
+        }
         if constexpr (kStats) { st_.entered++; st_.instrs += unsigned(k); if (!k) { st_.zero++; opsZero_[size_t(decoded_[cpu.getIRD()].op)]++; zeroPc_[pc0]++; } }
         return k;
     }

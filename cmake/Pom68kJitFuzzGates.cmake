@@ -48,7 +48,7 @@ add_test(NAME jit_program_fuzz_040_atcset_test COMMAND jit_program_fuzz --model 
 set_tests_properties(jit_program_fuzz_040_atcset_test PROPERTIES LABELS "jit;unit" TIMEOUT 300 ENVIRONMENT "POM68K_JIT_BACKEND=direct040")
 # --batch --debt: the engine charges direct instructions itself (pomDirectCharge), from a cycle debt set at slice boundaries, so its stalled branch runs: a 68040 charge alone never reaches it (CHANGELOG 2026-12-19).
 add_test(NAME jit_program_fuzz_040_debt_test COMMAND jit_program_fuzz --model 40 --batch --debt --irq-timed --slices 200 --seeds 100)
-set_tests_properties(jit_program_fuzz_040_debt_test PROPERTIES LABELS "jit;unit" TIMEOUT 600 ENVIRONMENT "POM68K_JIT_BACKEND=direct040")
+set_tests_properties(jit_program_fuzz_040_debt_test PROPERTIES LABELS "jit;unit" TIMEOUT 1800 ENVIRONMENT "POM68K_JIT_BACKEND=direct040")
 # 187 s alone on the x86-64 host, 300 s reached beside five other gates (2026-12-15)
 set_tests_properties(jit_program_fuzz_040_fine_test PROPERTIES TIMEOUT 900)
 set_tests_properties(jit_program_fuzz_040_direct040_test PROPERTIES
