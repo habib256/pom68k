@@ -29,7 +29,7 @@
 //   jit_program_fuzz [--model 0|20|30|40] [--seeds N] [--first S] [--extra S,S..]
 //                    [--len N] [--raw PERMILLE] [--slices N] [--budget CYCLES]
 //                    [-v] [--trace] [--shrink] [--bisect] [--watch-jit]
-//                    [--patch ADDR=WORD] [--progress] [--smc] [--irq] [--irq-timed] [--fpu] [--ext] [--ext2] [--lc040] [--sys] [--fpexc] [--savestate] [--dcache] [--mmu] [--mmuprot] [--mmutt] [--mmupage] [--tcflip] [--vmrte] [--devport] [--overlay] [--overlaynow] [--pagecross] [--atcset] [--debt]
+//                    [--patch ADDR=WORD] [--progress] [--smc] [--irq] [--irq-timed] [--fpu] [--ext] [--ext2] [--lc040] [--sys] [--fpexc] [--savestate] [--dcache] [--mmu] [--mmuprot] [--mmutt] [--mmupage] [--tcflip] [--vmrte] [--devport] [--overlay] [--overlaynow] [--pagecross] [--atcset] [--debt] [--fullext]
 //
 // A failure prints the seed; `--first S --seeds 1 -v` replays it alone.
 // `--shrink` turns body instructions into NOPs while a divergence remains,
@@ -405,6 +405,11 @@ bool gMmuPage = false;  // --mmupage: with --mmu, a seeded page size (030 256 B-
 // charge is never below 2 (no cache discount on Dirk's core), so nothing
 // else reaches native040's chargeSlow() (TODO, S5)
 bool gDebt = false;
+// --fullext: indexed operands also in the 68020's full format (base and
+// index suppressed or not, base displacement null, word or long, memory
+// indirect), the PC-relative form in LEA/PEA, full-format JSR in --ext's
+// indexed call; draws randoms only when set
+bool gFullExt = false;
 bool gTcFlip = false;   // --tcflip: with --mmu (68040), TC's page size flips at slice boundaries, no PFLUSH
 bool gVmRte = false;    // --vmrte: with --mmuprot, the bus-error handler repairs and RTEs
 bool gTraceBit = false; // --tracebit: SR.T1 or T0 set at slice boundaries; vector 9 counts and RTEs
@@ -437,6 +442,7 @@ public:
                 ext.push_back(uint16_t(int16_t(r_.below(0x400)) - 0x200));
                 return uint16_t(0x28 | reg);                  // d16(An)
             case 7: case 8: {
+                if (gFullExt && r_.chance(600)) { fullIndex(ext); return uint16_t(0x30 | reg); }
                 // Brief format: D/A, Xn, W/L, scale (020+), disp8.
                 const uint16_t xn = uint16_t(r_.below(16));
                 ext.push_back(uint16_t(xn << 12 | (r_.below(2) << 11) |
@@ -448,6 +454,35 @@ public:
                 else ext.push_back(size == 0 ? uint16_t(r_.w() & 0xFF) : r_.w());
                 return 0x3C;
             }
+        }
+    }
+
+    // --fullext: a full-format extension word and its displacements. Most
+    // are the forms without memory indirection (I/IS 000), with a
+    // suppressed base given a long displacement into the data area so the
+    // operand lands in plain memory; the rest are memory indirect (pre- and
+    // post-indexed, outer displacement null, word, long) or BD SIZE 00,
+    // reserved.
+    void fullIndex(std::vector<uint16_t>& ext) {
+        const uint16_t xn = uint16_t(r_.below(16));
+        uint16_t w = uint16_t(xn << 12 | r_.below(2) << 11 | r_.below(4) << 9 | 0x100);
+        const bool bs = r_.chance(300), is = r_.chance(400);
+        if (bs) w |= 0x80;
+        if (is) w |= 0x40;
+        const uint32_t form = r_.below(1000);
+        unsigned bdSize, iis = 0;
+        if (form < 150) { bdSize = 1 + r_.below(3); iis = is ? 1 + r_.below(3) : (r_.chance(500) ? 1 + r_.below(3) : 5 + r_.below(3)); }
+        else if (form < 180) bdSize = 0;
+        else bdSize = bs ? (r_.chance(800) ? 3 : 1 + r_.below(2)) : 1 + r_.below(3);
+        w |= uint16_t(bdSize << 4 | iis);
+        ext.push_back(w);
+        const uint32_t bd = bs ? kData + r_.below(0x20000) : uint32_t(int32_t(r_.below(0x400)) - 0x200);
+        if (bdSize == 2) ext.push_back(uint16_t(bd));
+        if (bdSize == 3) { ext.push_back(uint16_t(bd >> 16)); ext.push_back(uint16_t(bd)); }
+        if (iis & 3) {
+            const uint32_t od = uint32_t(int32_t(r_.below(0x400)) - 0x200);
+            if ((iis & 3) == 2) ext.push_back(uint16_t(od));
+            if ((iis & 3) == 3) { ext.push_back(uint16_t(od >> 16)); ext.push_back(uint16_t(od)); }
         }
     }
 
@@ -552,7 +587,8 @@ public:
             break;
         }
         case 17: {                  // LEA / PEA
-            const uint16_t m = control(e1);
+            // --fullext: (bd,PC,Xn) too, in the full format
+            const uint16_t m = gFullExt && r_.chance(300) ? (fullIndex(e1), uint16_t(0x3B)) : control(e1);
             if (r_.chance(800)) emit(uint16_t(0x41C0 | r_.below(7) << 9 | m), e1);
             else emit(uint16_t(0x4840 | m), e1);
             break;
@@ -810,6 +846,47 @@ public:
                 // JSR through an index: Dk = 2, (d8,PC,Dk.W) -> the sub past the BRA.S
                 const uint16_t dk = uint16_t(r_.below(8));
                 emit(uint16_t(0x7002 | dk << 9));           // MOVEQ #2,Dk
+                if (gFullExt && r_.chance(400)) {
+                    // the full format, memory indirect: An saved, pointed at
+                    // the sub, pushed; JSR through the pointer at (A7):
+                    // ([A7]), ([0.W,A7]), ([0.L,A7]), ([A7,Dk.L]) with Dk 0,
+                    // and ([0.W,A7],0.W) (an outer displacement); the
+                    // pointer dropped, An restored
+                    const unsigned f = r_.below(5);
+                    std::vector<uint16_t> jx;
+                    switch (f) {
+                    case 0: jx = {0x0151}; break;
+                    case 1: jx = {0x0161, 0x0000}; break;
+                    case 2: jx = {0x0171, 0x0000, 0x0000}; break;
+                    case 3: jx = {uint16_t(dk << 12 | 0x0911)}; break;
+                    default: jx = {0x0162, 0x0000, 0x0000}; break;
+                    }
+                    const uint16_t a = uint16_t(r_.below(7));
+                    // LEA's displacement from its extension word to the sub
+                    const uint16_t d16 = uint16_t(2 + 2 + (f == 3 ? 2 : 0) + 2 * (1 + jx.size()) + 2);
+                    emit(uint16_t(0x2F08 | a));                 // MOVE.L An,-(A7)
+                    emit(uint16_t(0x41FA | a << 9), {d16});     // LEA sub(PC),An
+                    emit(uint16_t(0x2F08 | a));                 // MOVE.L An,-(A7): the pointer
+                    if (f == 3) emit(uint16_t(0x7000 | dk << 9)); // MOVEQ #0,Dk
+                    emit(0x4EB7, jx);                           // JSR ([...,A7...])
+                    emit(0x6004);                               // BRA.S +4
+                    emit(uint16_t(0x5080 | r_.below(8) << 9 | dn)); // sub: ADDQ.L #q,Dn
+                    emit(0x4E75);                               // RTS
+                    emit(0x588F);                               // ADDQ.L #4,A7
+                    emit(uint16_t(0x205F | a << 9));            // MOVEA.L (A7)+,An
+                    break;
+                }
+                if (gFullExt && r_.chance(700)) {
+                    // the full format, its target the same sub: (bd.W 4,PC,Dk.W),
+                    // (bd.L 6,PC,Dk.W), (PC,Dk.W*2) with a null bd, (bd.W 6,PC)
+                    // with the index suppressed
+                    switch (r_.below(4)) {
+                    case 0: emit(0x4EBB, {uint16_t(dk << 12 | 0x0120), 0x0004}); break;
+                    case 1: emit(0x4EBB, {uint16_t(dk << 12 | 0x0130), 0x0000, 0x0006}); break;
+                    case 2: emit(0x4EBB, {uint16_t(dk << 12 | 0x0310)}); break;
+                    default: emit(0x4EBB, {uint16_t(0x0160), 0x0006}); break;
+                    }
+                } else
                 emit(0x4EBB, {uint16_t(dk << 12 | 0x0002)});// JSR (2,PC,Dk.W) -> +6
                 emit(0x6004);                               // BRA.S +4
                 emit(uint16_t(0x5080 | r_.below(8) << 9 | dn)); // ADDQ.L #q,Dn
@@ -1419,6 +1496,7 @@ int main(int argc, char** argv) {
         else if (a == "--atcset") gMmu = gAtcSet = true;
         else if (a == "--tcflip") gMmu = gTcFlip = true;
         else if (a == "--debt") gDebt = true;
+        else if (a == "--fullext") gFullExt = true;
         else if (a == "--vmrte") gMmu = gMmuProt = gVmRte = true;
         else if (a == "--tracebit") gTraceBit = true;
         else if (a == "--t0only") gTraceBit = gT0Only = true;
@@ -1602,6 +1680,7 @@ int main(int argc, char** argv) {
                 fresh->overlayDowns = nat->overlayDowns;
                 fresh->overlayNowMoves = nat->overlayNowMoves;
                 fresh->overlaySpans = nat->overlaySpans;
+                fresh->pomDirectFullExt = nat->pomDirectFullExt;   // --fullext's proof counter
                 fresh->setModel(m);
                 fresh->setFPUModel(fpuModelFor(m));
                 sav::Reader rd(blob.data(), blob.size());
@@ -1928,6 +2007,17 @@ int main(int argc, char** argv) {
         if (debts == 0 || (be == "native040" && nat->pomNativeStalls == 0) ||
             (be == "direct040" && nat->pomDirectStalls == 0)) {
             std::printf("[jit_program_fuzz] FAIL: the %s backend never took the stalled charge\n", be.c_str());
+            return 1;
+        }
+    }
+    // --fullext proves something only if direct040 formed full-format
+    // operands itself (native040 refuses them and steps through it)
+    if (gFullExt) {
+        const std::string be = engine->backendName();
+        std::printf("[jit_program_fuzz] fullext: full-format operands formed by direct040 %llu\n",
+                    (unsigned long long)nat->pomDirectFullExt);
+        if ((be == "native040" || be == "direct040") && nat->pomDirectFullExt == 0) {
+            std::printf("[jit_program_fuzz] FAIL: the %s backend never formed a full-format operand\n", be.c_str());
             return 1;
         }
     }

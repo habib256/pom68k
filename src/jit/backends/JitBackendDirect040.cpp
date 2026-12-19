@@ -122,7 +122,8 @@ uint8_t eaCode(unsigned mode, unsigned reg) {
     return 0xFF;
 }
 // Extension words computeEA reads for a code (6 and 10: the brief format;
-// the 68020 full format is refused when the instruction runs, briefOk)
+// the 68020 full format's extra words are counted when the instruction
+// runs, idxWords)
 int eaExt(uint8_t c) { return c == 8 ? 2 : (c == 5 || c == 6 || c == 7 || c == 9 || c == 10) ? 1 : 0; }
 // A data operand in data space (not PC-relative, which reads program space)
 bool eaMem(uint8_t c) { return (c >= 2 && c <= 8); }
@@ -175,8 +176,8 @@ DirectInstr decodeMemory(uint16_t op) {
         return d;
     }
     // JSR <ea> — execJsr: (An) 4, (d16,An) 5, (d8,An,Xn) 7, abs.W 4, abs.L 4,
-    // (d16,PC) 5, (d8,PC,Xn) 7 (an index in the full format stays with
-    // Moira: briefOk)
+    // (d16,PC) 5, (d8,PC,Xn) 7 (an index in the full format: the same, plus
+    // its penalty, idxWords; execJsr's fullIndex branch is the 68030's)
     if ((op & 0xFFC0) == 0x4E80 && eaCtl(sc)) {
         d.op = Op::Jsr; d.mode = sc; d.an = uint8_t(sreg); d.words = uint8_t(1 + eaExt(sc));
         d.cycles = uint8_t((sc == 5 || sc == 9) ? 5 : (sc == 6 || sc == 10) ? 7 : 4);
@@ -791,15 +792,50 @@ private:
                 const uint32_t x = cpu.pomReg().r[ext >> 12];
                 const uint32_t xn = ((ext & 0x800) ? x : sext16(uint16_t(x))) << ((ext >> 9) & 3);
                 const uint32_t base = code == 6 ? an : cpu.pomReg().pc + 2 * k;
-                return base + uint32_t(int32_t(int8_t(ext & 0xFF))) + xn;
+                if (!(ext & 0x100)) return base + uint32_t(int32_t(int8_t(ext & 0xFF))) + xn;
+                // computeEAfull (idxWords' forms): the base (0 when BS
+                // suppresses it, the PC included), the base displacement
+                // (null, word sign-extended, long), the index (0 when IS
+                // suppresses it); with I/IS 001, the pointer's address
+                // (runControl reads the pointer)
+                const int bw = bdWords(ext);
+                const uint32_t bd = bw == 2 ? uint32_t(extWord(cpu, k + 1)) << 16 | extWord(cpu, k + 2)
+                                  : bw == 1 ? sext16(extWord(cpu, k + 1)) : 0;
+                return ((ext & 0x80) ? 0 : base) + bd + ((ext & 0x40) ? 0 : xn);
             }
             default: return an;
         }
     }
-    // An indexed operand in the 68020's full format (bit 8 of its
-    // extension word) stays with Moira: refused before any change.
-    static bool briefOk(CpuSeam& cpu, uint8_t code, unsigned k) {
-        return (code != 6 && code != 10) || !(extWord(cpu, k) & 0x100);
+    // baseDispWords(ext): BD SIZE 10 one word, 11 two, 01 (null) none
+    static int bdWords(uint16_t ext) {
+        const unsigned s = (ext >> 4) & 3;
+        return s >= 2 ? int(s) - 1 : 0;
+    }
+    // The words an indexed operand whose extension word is word k adds to
+    // the brief format's one: 0 in the brief format; in the 68020's full
+    // format (bit 8) without memory indirection (I/IS 000, bit 3 clear) its
+    // base displacement's 0, 1 or 2; with `indirect` (JSR, runControl) also
+    // the memory-indirect pre-indexed form with a null outer displacement
+    // (I/IS 001) on an address register, ([bd,An,Xn]) and ([bd,An]); -1 for
+    // the full format's other forms (the other memory-indirect ones, BD
+    // SIZE 00), which stay with Moira. The caller has established that word
+    // k is in the window.
+    static int idxWords(CpuSeam& cpu, uint8_t code, unsigned k, bool indirect = false) {
+        if (code != 6 && code != 10) return 0;
+        const uint16_t ext = extWord(cpu, k);
+        if (!(ext & 0x100)) return 0;
+        if (indirect && code == 6 && (ext & 0x3F) != 0x01 && (ext & 0x0F) == 0x01) return bdWords(ext);
+        if ((ext & 0x0F) != 0 || (ext & 0x30) == 0) return -1;
+        return bdWords(ext);
+    }
+    // wordsCovered() of an instruction whose operand `code` has its
+    // extension word at word k: the words its full format adds, once they
+    // are in the window too; -1 refused, before any change.
+    static int extraWords(CpuSeam& cpu, const DirectInstr& d, uint8_t code, unsigned k, bool indirect = false) {
+        if (!wordsCovered(cpu, d)) return -1;
+        const int x = idxWords(cpu, code, k, indirect);
+        if (x > 0 && !wordsCovered(cpu, d, unsigned(x))) return -1;
+        return x;
     }
     // The index register of an indexed operand, or -1
     static int indexReg(CpuSeam& cpu, uint8_t code, unsigned k) {
@@ -823,20 +859,45 @@ private:
     static POM_DIRECT_INLINE void prefetchPoll(CpuSeam& cpu, Plain) { cpu.pomDirectPrefetchPoll(); }
     static POM_DIRECT_INLINE void prefetchPoll(CpuSeam& cpu, Bus) { cpu.pomDirectBusPrefetch(true); }
 
+    // computeEAfull's reads (idxWords' forms): readExt (the format word),
+    // then the base displacement by readI<Word|Long> (readExt per word,
+    // readBuffer = irc); SKIP_LAST_RD does not apply. I/IS 001: the
+    // pointer's readM<C, IX, Long> (a data cycle; the caller proved and
+    // read it). Then budget.penalty += penaltyCycles(ext): delay[ext & 0x3F]
+    // is 0, 2, 6 for a null, word, long base displacement with I/IS 000,
+    // 5, 7, 11 with I/IS 001.
+    template <class Via>
+    static void applyFull(CpuSeam& cpu, Via via) {
+        const bool indirect = cpu.getIRC() & 7;
+        const int bw = bdWords(cpu.getIRC());
+        readExt(cpu, via);
+        for (int i = 0; i < bw; i++) readExt(cpu, via);
+        if (bw) cpu.pomDirectSetReadBuffer();
+        if (indirect) {
+            cpu.pomDirectDataCycle();
+            cpu.pomDirectPenalty(bw == 2 ? 11 : bw == 1 ? 7 : 5);
+            cpu.pomDirectFullExt++;
+            return;
+        }
+        cpu.pomDirectPenalty(bw == 2 ? 6 : bw == 1 ? 2 : 0);
+        cpu.pomDirectFullExt++;
+    }
     template <class Via = Plain>
     static void applyEa(CpuSeam& cpu, uint8_t code, bool skipLast = false, Via via = {}) {
         auto last = [&] { if (skipLast) cpu.pomDirectSkipExt(); else readExt(cpu, via); };
         switch (code) {
-            case 5: case 6: case 9: case 10: last(); break;
+            case 5: case 9: last(); break;
+            case 6: case 10: if (cpu.getIRC() & 0x100) applyFull(cpu, via); else last(); break;
             case 7: cpu.pomDirectSetReadBuffer(); last(); break;
             case 8: readExt(cpu, via); cpu.pomDirectSetReadBuffer(); last(); break;
             default: break;
         }
     }
     // Every word the instruction reads after its opcode: its extension
-    // words, then the prefetch, pc + 2 to pc + 2 * words
-    static bool wordsCovered(CpuSeam& cpu, const DirectInstr& d) {
-        return cpu.pomDirectCoversSpan(cpu.pomReg().pc + 2, d.words);
+    // words, then the prefetch, pc + 2 to pc + 2 * words (with `extra`
+    // words of a full-format index, extraWords)
+    static bool wordsCovered(CpuSeam& cpu, const DirectInstr& d, unsigned extra = 0) {
+        return cpu.pomDirectCoversSpan(cpu.pomReg().pc + 2, d.words + extra);
     }
     // writeM's bytes and the write guard, as the board's write16 notes them
     static void storeN(CpuSeam& cpu, uint8_t* p, uint32_t phys, int size, uint32_t v) {
@@ -854,7 +915,7 @@ private:
         moira::Registers& r = cpu.pomReg();
         // Extension words before the address's: BTST #n's bit number, CMPI's immediate
         const unsigned k = d.op == Op::BtstImM ? 1 : d.op == Op::CmpiM ? (d.size == 4 ? 2 : 1) : 0;
-        if (!wordsCovered(cpu, d) || !briefOk(cpu, d.mode, k)) return false;
+        if (extraWords(cpu, d, d.mode, k) < 0) return false;
         const uint32_t ea = planEa(cpu, d.mode, d.an, d.size, k, r.a[d.an]);
         // (d16,PC) is read in program space: Moira's read<PROG>, never the probe
         const bool prog = d.mode == 9;
@@ -931,7 +992,7 @@ private:
     // the write guard.
     static bool runStore(CpuSeam& cpu, const DirectInstr& d) {
         moira::Registers& r = cpu.pomReg();
-        if (!wordsCovered(cpu, d) || !briefOk(cpu, d.mode, 0)) return false;
+        if (extraWords(cpu, d, d.mode, 0) < 0) return false;
         const uint32_t ea = planEa(cpu, d.mode, d.an, d.size, 0, r.a[d.an]);
         uint32_t phys;   // of the store, for the guard
         uint8_t* p = cpu.pomDirectProbe(ea, d.size, true, phys);
@@ -991,8 +1052,13 @@ private:
     // source's.
     static bool runMoveMM(CpuSeam& cpu, const DirectInstr& d) {
         moira::Registers& r = cpu.pomReg();
-        const unsigned dk = unsigned(eaExt(d.mode));
-        if (!wordsCovered(cpu, d) || !briefOk(cpu, d.mode, 0) || !briefOk(cpu, d.dm, dk)) return false;
+        // The destination's extension words follow the source's, whose
+        // full format moves them (extraWords)
+        const int xs = extraWords(cpu, d, d.mode, 0);
+        if (xs < 0) return false;
+        const unsigned dk = unsigned(eaExt(d.mode) + xs);
+        const int xd = idxWords(cpu, d.dm, dk);
+        if (xd < 0 || (xd > 0 && !wordsCovered(cpu, d, unsigned(xs + xd)))) return false;
         // An index register the source's (An)+ or -(An) moves: planned
         // from the old value, so left to Moira.
         if ((d.mode == 3 || d.mode == 4) && indexReg(cpu, d.dm, dk) == 8 + d.an) return false;
@@ -1077,7 +1143,7 @@ private:
     // writeOp of zero; no read.
     static bool runRmw(CpuSeam& cpu, const DirectInstr& d) {
         moira::Registers& r = cpu.pomReg();
-        if (!wordsCovered(cpu, d) || !briefOk(cpu, d.mode, 0)) return false;
+        if (extraWords(cpu, d, d.mode, 0) < 0) return false;
         const uint32_t ea = planEa(cpu, d.mode, d.an, d.size, 0, r.a[d.an]);
         uint32_t phys;
         uint8_t* p = cpu.pomDirectProbe(ea, d.size, true, phys);
@@ -1253,7 +1319,7 @@ private:
     // cycle (function code, ATC counter step).
     static bool runMovem(CpuSeam& cpu, const DirectInstr& d) {
         moira::Registers& r = cpu.pomReg();
-        if (!wordsCovered(cpu, d) || !briefOk(cpu, d.mode, 1)) return false;
+        if (extraWords(cpu, d, d.mode, 1) < 0) return false;
         const uint16_t mask = cpu.getIRC();
         const uint32_t n = uint32_t(std::popcount(mask)), size = d.size;
         const bool isLoad = d.op == Op::MovemLoad;
@@ -1311,8 +1377,15 @@ private:
     // execPea, execLea; 68020 paths).
     static bool runControl(CpuSeam& cpu, const DirectInstr& d) {
         moira::Registers& r = cpu.pomReg();
-        if (!wordsCovered(cpu, d) || !briefOk(cpu, d.mode, 0)) return false;
-        const uint32_t ea = planEa(cpu, d.mode, d.an, 4, 0, r.a[d.an]);
+        if (extraWords(cpu, d, d.mode, 0, d.op == Op::Jsr) < 0) return false;
+        uint32_t ea = planEa(cpu, d.mode, d.an, 4, 0, r.a[d.an]);
+        // JSR ([bd,An,Xn]) (idxWords): planEa's address is the pointer's,
+        // read in plain memory or left to Moira; the target is the pointer
+        if (d.mode == 6 && (cpu.getIRC() & 0x107) == 0x101) {
+            const uint8_t* q = cpu.pomDirectProbe(ea, 4, false);
+            if (!q) return false;
+            ea = load(q, 4);
+        }
         if (d.op == Op::LeaG) {
             // computeEA, An, prefetch<POLL>
             cpu.pomDirectBegin();

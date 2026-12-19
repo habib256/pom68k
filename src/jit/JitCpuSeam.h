@@ -194,6 +194,8 @@ public:
         readBuffer = queue.irc;
     }
     void pomDirectBegin() { budget.penalty = 0; }
+    // computeEAfull's budget.penalty += penaltyCycles(ext), after its reads
+    void pomDirectPenalty(int cycles) { budget.penalty += cycles; }
     // pomDirectEnd() in two halves, for an instruction whose handler
     // charges its cycles before its last prefetch (execBitFieldDn): the
     // charge (the deadline handler may run in it, before the prefetch
@@ -364,6 +366,9 @@ public:
     // by pomDirectChargeStalled() (native runs only): jit_program_fuzz
     // --debt's proof that the backend it judges took it
     uint64_t pomDirectStalls = 0, pomNativeStalls = 0;
+    // Indexed operands in the 68020's full format that direct040 formed
+    // itself: jit_program_fuzz --fullext's proof that it ran them
+    uint64_t pomDirectFullExt = 0;
     // The end of the engine's current slice (Engine::runDirectWindow): a
     // run of several instructions stops where the window loop would have.
     i64 pomDirectTarget = 0;
