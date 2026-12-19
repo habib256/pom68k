@@ -127,6 +127,10 @@ jit_program_fuzz_040_native040_smc_test	S5	CHANGELOG.md#2026-12-17-native040
 jit_program_fuzz_040_native040_modes_test	S5	CHANGELOG.md#2026-12-17-native040
 jit_program_fuzz_040_native040_debt_test	S5	CHANGELOG.md#2026-12-19-debt
 jit_program_fuzz_040_debt_test	S4b	CHANGELOG.md#2026-12-19-debt
+jit_program_fuzz_040_fullext_test	S4b	CHANGELOG.md#2026-12-20-fullext
+jit_program_fuzz_040_fullext_ext_test	S4b	CHANGELOG.md#2026-12-20-fullext
+jit_program_fuzz_040_fullext_mmuprot_test	S4b	CHANGELOG.md#2026-12-20-fullext
+jit_program_fuzz_040_native040_fullext_test	S5	CHANGELOG.md#2026-12-20-fullext
 jit_lockstep_native040_test	S5	CHANGELOG.md#2026-12-17-native040
 jit_lockstep_board_duo280_native040_test	S5	CHANGELOG.md#2026-12-17-native040
 jit_lockstep_board_q700_native040_test	S5	CHANGELOG.md#2026-12-17-native040

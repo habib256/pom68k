@@ -42,6 +42,12 @@ if(POM68K_JIT_NATIVE040)
              --irq-timed --slices 200 --seeds 100)
     set_tests_properties(jit_program_fuzz_040_native040_debt_test PROPERTIES LABELS "jit;unit" TIMEOUT 1800
                          ENVIRONMENT "POM68K_JIT_BACKEND=native040;POM68K_JIT_HOT=1")
+    # --fullext: a run ends in front of a full-format operand (extOk), and
+    # direct040 steps it; the set fails unless it formed some
+    add_test(NAME jit_program_fuzz_040_native040_fullext_test COMMAND jit_program_fuzz --model 40 --batch --fullext
+             --ext --mmu --slices 200 --seeds 200)
+    set_tests_properties(jit_program_fuzz_040_native040_fullext_test PROPERTIES LABELS "jit;unit" TIMEOUT 1800
+                         ENVIRONMENT "POM68K_JIT_BACKEND=native040;POM68K_JIT_HOT=1")
     add_test(NAME jit_lockstep_native040_test COMMAND jit_lockstep_test WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
     set_tests_properties(jit_lockstep_native040_test PROPERTIES ENVIRONMENT "POM68K_JIT_BACKEND=native040" TIMEOUT 1800)
     foreach(board IN ITEMS duo280 q700)
@@ -58,6 +64,7 @@ else()
         "jit_program_fuzz_040_native040_smc_test\tunit,jit,asset-none,host-native,scope-engine,tier-daily\n"
         "jit_program_fuzz_040_native040_modes_test\tunit,jit,asset-none,host-native,scope-engine,tier-daily\n"
         "jit_program_fuzz_040_native040_debt_test\tunit,jit,asset-none,host-native,scope-engine,tier-daily\n"
+        "jit_program_fuzz_040_native040_fullext_test\tunit,jit,asset-none,host-native,scope-engine,tier-daily\n"
         "jit_lockstep_native040_test\tunit,jit,asset-required,host-native,scope-engine,tier-full\n"
         "jit_lockstep_board_duo280_native040_test\tunit,jit,m040,asset-required,host-native,scope-engine,tier-full\n"
         "jit_lockstep_board_q700_native040_test\tunit,jit,m040,asset-required,host-native,scope-engine,tier-full\n")

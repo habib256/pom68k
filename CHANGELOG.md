@@ -1522,6 +1522,346 @@ Newest first.
 
 ---
 
+<a id="2026-12-20-release-036"></a>
+## 2026-12-20 (release) — 0.3.6
+
+`VERSION` 0.3.6. The README's "New in 0.3.6" lists what the version brings
+over 0.3.5.
+
+**The headline is the CPU core.** POM68K no longer runs on the NeoST-derived
+fork of Moira. Since [2026-11-24](#2026-11-24-dirk-moira-base) it runs on
+Dirk Hoffmann's `master` plus a local patch queue
+(`extern/moira/patches/`, base `990e3d5` since
+[2026-12-15](#2026-12-15-moira-990e3d5)). Most of the queue's first waves
+went upstream as pull requests, and the queue was rebased onto each merge
+(2026-11-24 to 2026-12-15). The fork is frozen at `0139930a`, as a
+reference and as the source for the JIT rebuild. The save-state CPU payload
+is now Dirk's own `Moira::serialize()`
+([2026-12-03](#2026-12-03-moira-serialize)). The format went from v28 at
+0.3.5 to **v45** ([2026-12-09 (second)](#2026-12-09-moira-8668f3d)), and
+only the current format loads. A state saved with another FPU option for
+the same model now loads ([2026-12-03 (sixth)](#2026-12-03-fpu-option-states)).
+
+**The second is the engine, and the user should know what it costs.** The
+JIT was compiled out with the switch. It is being rebuilt in stages on the
+new core: S1 [2026-12-05](#2026-12-05-jit-s1), S2a/S2b
+[2026-12-05 (second)](#2026-12-05-jit-s2a) and
+[2026-12-09](#2026-12-09-jit-s2b), S4a/S4b from
+[2026-12-10 (second)](#2026-12-10-jit-s4a), and S5 from
+[2026-12-17 (night)](#2026-12-17-native040). It has been back on by default
+since [2026-12-11](#2026-12-11-jit-on-by-default), on the 68040 only, where
+the portable `direct040` measured faster than the interpreter (2026-12-11
+(fourth), 2026-12-16, 2026-12-16 (evening), 2026-12-18 (fifth)).
+`native040` compiles `direct040`'s runs to AArch64 or x86-64 code. On
+the Quadra 605 bench it measured −62.5 % against `direct040` at 3 000
+frames and −36.5 % at 8 000 frames on the M4
+([2026-12-18 (third)](#2026-12-18-bitfield-move16)). On the x86-64 host it
+measured −66.1 % and −38.0 %
+([2026-12-18 (fifth)](#2026-12-18-native040-x64)). Its lead in the late
+frames is the subject of
+[2026-12-19 (second)](#2026-12-19-native040-census). Since then `direct040` forms the
+68020 full-format operands itself and `native040`'s entry is cheaper
+([2026-12-20](#2026-12-20-fullext)); in the release configuration on the
+x86-64 host `direct040` takes 15 to 21 % less time than the interpreter
+on that bench and `native040` 48 to 74 % less. It is not `auto`'s
+choice, and that is the owner's decision. The 68000 and 68020 had already
+stopped running the engine
+([2026-11-21 (eighth)](#2026-11-21-no-jit-68000-68020)). The 68030 runs
+the interpreter: `threaded` measured 6.0 % slower than the interpreter
+there, and the fork's `a64`/`x64` generators are in no build. Against 0.3.5
+this is a **slowdown on every 68030 Macintosh**. The release records no
+same-process A/B against the tag. As separate measurements on different
+trees, on the x86-64 host: LC II bench ×6.22 real time under the fork's
+`x64` ([2026-09-02 (fifth)](#2026-09-02-x64-rebaseline)) and ×2.04 under
+the interpreter on Dirk's core
+([2026-11-29](#2026-11-29-dbcc-penalty-afp)), before queue patch 22's
+−8.6 % ([2026-12-10](#2026-12-10-moira-patch22)). The fork's architectural
+68040 cache model and its `POM68K_040_DCACHE` switch are gone with the fork
+(2026-11-25). The macOS-only x18 defect of the `a64` generator, present in
+0.3.5, ships in no build ([2026-11-13 (third)](#2026-11-13-a64-x18)).
+
+**Before the switch, the fork was qualified and released to Dirk**
+(2026-11-06 to 2026-11-22). Evidence grades replaced "the oracle wins"
+([2026-11-06 (fourth)](#2026-11-06-oracle-vs-manual)). Fresh-seed oracle
+sweeps, the program fuzzer
+([2026-11-18 (second)](#2026-11-18-program-fuzz)) and the board locksteps
+([2026-11-19 (second)](#2026-11-19-board-locksteps)) fixed dozens of
+68030/68040/6888x defects. The fork's code went out under MIT
+([2026-11-17 (fourth)](#2026-11-17-mit-release)) and as a GitHub release
+([2026-11-22 (seventh)](#2026-11-22-moira-github-release)). Those CPU fixes
+were made on the retired core. The ones that still applied were re-judged
+against Dirk's (`docs/MOIRA_CONVERGENCE.md`,
+[2026-11-22 (ninth)](#2026-11-22-moira-convergence-inventory)). The same
+weeks' board-side speed work is board code and stayed: the device deadlines
+and the Egret/Cuda run-ahead (2026-11-07 (thirteenth) to 2026-11-11
+(twelfth)). Its figures were measured on the fork. The fetch window had to
+be rebuilt on the new core (S2a, S2b; the Duo 280 on
+[2026-12-16 (night)](#2026-12-16-duo280-window)). The interpreter's speed on
+the new core is the [2026-11-29](#2026-11-29-dbcc-penalty-afp) table.
+
+**Machines.** Seventeen profiles, 41 → 58, on 16 platforms. The Duo 210
+and 250 ([2026-10-14 (fifth)](#2026-10-14-duo-210-250)) and the Duo 270c,
+280 and 280c ([2026-10-19](#2026-10-19-duo270c-lcii-cir),
+[(second)](#2026-10-19-duo280-msc-byte-cycle)). The PowerBook 150
+([(third)](#2026-10-19-pb150-jedi-adb)). The Jaws PowerBook 140, 145, 145B
+and 170 on the real M50753 Power Manager
+([(fifth)](#2026-10-19-m50753-pmu) to
+[(eighth)](#2026-10-19-pb145-family)). The Niagra/Pangola 160, 165, 180,
+165c and 180c ([(ninth)](#2026-10-19-pb160-niagra) to
+[(twelfth)](#2026-10-19-pb165c-pangola)). The Macintosh Portable and
+PowerBook 100 ([(thirteenth)](#2026-10-19-portable-pmu) to
+[(fifteenth)](#2026-10-19-portable-product)). Duo sleep on its lid and the
+lid in the GUI ([2026-10-14 (third)](#2026-10-14-duo-sleep),
+[(sixth)](#2026-10-14-duo-lid-gui)). Portable/PB100 sleep
+([2026-10-20](#2026-10-20-portable-sleep)). The PowerBooks' slot-E RGB
+display ([2026-10-20 (second)](#2026-10-20-pb030-external-video)). The
+Display Card 8•24 in the Mac II family, and the System 7 cursor that never
+ran there ([2026-10-25 (later)](#2026-10-25-display-card-824)). The bare
+LC II without a 68882 ([2026-10-19](#2026-10-19-duo270c-lcii-cir)).
+
+**Product.** One ROM catalogue with the ROM Status window, a downloader
+(POM68K's archive.org item, then RetroBIOS) and an importer, and the
+Abstraction levels window
+([2026-11-20 (eighth)](#2026-11-20-rom-status-and-abstraction-windows)).
+The LC 580's own ROM, and any catalogued revision starting its profile
+([2026-11-21 (third)](#2026-11-21-lc580-own-rom)). The PG&E reports its
+firmware, and a live download was driven from the window
+([2026-11-21 (fifth)](#2026-11-21-pge-reported-smoke-budget)). The archive
+item was uploaded ([2026-11-22 (seventh)](#2026-11-22-moira-github-release)).
+The pixel pins replay under WebAssembly
+([2026-10-14 (fourth)](#2026-10-14-wasm-pins)).
+
+**Process.** Tiers run through `tools/run_tier.py`, with a stability
+verdict ([2026-12-03 (ninth)](#2026-12-03-tier-runner),
+[(eleventh)](#2026-12-03-tier-identity)). JIT gates register by admission
+(`cmake/pom68k_jit_admitted.tsv`). A `CI-Fix:` trailer lets the push that
+repairs a red CI through ([2026-10-25](#2026-10-25-ci-fix-trailer)). The
+2026-11-11 disk journal was purged from history
+([2026-11-21 (tenth)](#2026-11-21-pomundo-purge)).
+
+**What the cut rests on.** The release workflow was dispatched as a dry run
+through the night, on a branch and on `main`, until its four packages
+built. Three defects of the Windows build were found and fixed, none of
+them seen since 0.3.5 because nothing had built Windows on the new core:
+`__builtin_ctz` in the two boost shifts (`std::countr_zero`), the program
+fuzzer's POSIX crash handler, and its `setvbuf(stdout, nullptr, _IOLBF, 0)`,
+which the UCRT ends with `0xc0000409` before `main`'s first line. Four
+gates of the asset-free tier were red under MSVC for causes of their own:
+`core_grades.py` on a path across two drives, `moira_queue.py` on a CRLF
+checkout (`.gitattributes` now keeps `extern/moira/` byte-exact),
+`softfloat_symbols_test` missing from the absent roster, and a race in
+`gui_rom_window_test`. On the branch carrying these fixes (run
+50540511196) the Windows job ran the asset-free tier, 201 of 201, and
+packaged; the macOS job ran it on Apple silicon, the `native040` fuzz sets
+included; both Linux AppImages built. A session file may name
+`direct040` or `native040` (its choices still listed the retired
+generators).
+
+On this tree, in the release configuration on the x86-64 host:
+`asset-none` 214 of 214; the machine tier `m040|m030|etalon|jit` was
+started on this commit and its result is recorded in `STATUS.md`. The
+earlier ones: x86-64 on `cdf25d22`, none red
+([2026-12-18 (fourth)](#2026-12-18-x64-release-tier)); AArch64 on
+`09cd8a0d` ([2026-12-16 (evening)](#2026-12-16-open-items-merged)).
+
+Open at the cut, for the owner:
+- **68030 Macintoshes are slower than in 0.3.5** outside Windows, as said
+  above; no same-process comparison against the tag exists.
+- **0.3.5's save states do not load** (v28 against v45).
+- **`--lle-aarch64` cannot qualify.** `GuiHostServices::qualify()` asks
+  for a backend named `aarch64`, which no build has; the README says the
+  mode is not usable in 0.3.6. What the strict mode should require on the
+  rebuilt engine is a decision.
+- **`native040` is in the Linux packages only**: the Windows build
+  excludes it, and the Universal macOS package's single two-architecture
+  compile does not match `Pom68kJitStage.cmake`'s processor test. Read in
+  the CMake files, to be confirmed in a configure log.
+- The M4's `native040` locksteps and `m040` tier on the moved A64 emitter;
+  the Pi build and its PGO figures, which date from the fork.
+
+Since 0.3.5 (2026-10-13): 528 commits before this cut.
+
+---
+
+<a id="2026-12-20-fullext"></a>
+## 2026-12-20 — `direct040` forms the 68020 full-format indexed operand, memory-indirect JSR and MOVE #imm to -(An) and (d16,An) itself; `native040`'s run entry tests its TLB key in place; run chaining through a C++ helper measured neutral and left on its branch; the data-ATC hypothesis measured: true, and small
+
+Three pieces of work ran side by side on the x86-64 host, each in its own
+worktree, on the levers of [the census](#2026-12-19-native040-census).
+Two are merged; one is kept as a branch.
+
+**1. `direct040`: the full format** (`JitBackendDirect040.cpp`). The
+census found the 68020 full-format indexed operand (extension word bit 8)
+at the head of the instructions handed to Moira. `briefOk()` refused it
+because an instruction's length was fixed at decode.
+
+- **Accepted now**: the full format without memory indirection (I/IS 000,
+  bit 3 clear), with a null, word or long base displacement and a
+  suppressed base or index. It mirrors `computeEAfull`:
+  - the base is 0 under BS, the PC included, and the index 0 under IS;
+  - the reads are `readExt`, then the base displacement through `readI`,
+    which sets `readBuffer` only when there is a displacement;
+  - SKIP_LAST_RD does not apply;
+  - `budget.penalty` gains 0, 2 or 6 cycles for a null, word or long
+    displacement. The base counts do not change: `execJsr`'s `fullIndex`
+    branch is the 68030's.
+- **Length**: `DirectInstr::words` stays the brief length. At run time
+  `idxWords()` and `extraWords()` read the format word, which is in the
+  window, and test the window again with the extra words. MOVE between
+  memory operands recomputes where the destination's extension word sits
+  after a full-format source.
+- **Where**: loads, CMPA, CMPI, BTST, stores, MOVE memory to memory,
+  read-modify-write, CLR, MOVEM, LEA and JSR. PEA and JMP indexed stay
+  with Moira, as before.
+- **Memory-indirect JSR**: ([bd,An,Xn]) and ([bd,An]) on an address
+  register, I/IS 001, null outer displacement. The pointer must be proved
+  in plain memory by `pomDirectProbe`, or Moira runs the instruction. It
+  is a data cycle, with a penalty of 5, 7 or 11.
+- **Refused before any change**, and left to Moira: every other
+  memory-indirect form, the PC-relative indirect ones, and BD SIZE 00.
+- **MOVE #imm,-(An) and #imm,(d16,An)** (`Op::StImm`) share `runStore`:
+  `readI` first, then the register source's order; `CYCLES_IM` 7, 9 for
+  a long.
+- **`native040`** compiles none of this. Its `extOk()` already refused a
+  full-format operand at compile time, so a run ends in front of it and
+  `direct040` steps it. `StImm` is not in `nativeCompilable`.
+
+On the bench's 8 000 frames `direct040` now forms 7.68 M full-format
+operands itself, 2.34 M of them memory-indirect JSR, and 2.34 M `StImm`.
+About 1 700 of the census's opcodes still go to Moira. The census had
+counted about 12.5 M late replays for these opcodes under `native040`;
+the difference with the 7.6 M formed is not explained.
+
+**Proof.** `jit_program_fuzz --fullext` is a new option; no existing
+option generates anything different. Under it about 60 % of the indexed
+operands take the full format, including refused forms. With `--ext` it
+adds full-format and memory-indirect JSR templates, among them the ROM's
+base-suppressed forms through a pointer. The set fails unless `direct040`
+formed some (`CpuSeam::pomDirectFullExt`, `pomDirectFullIndirect`).
+
+- Green under `direct040`: `--fullext` 1 000 seeds (30 624 formed);
+  `--fullext --ext` 2 000 (26 764, 779 indirect); `--fullext --mmuprot
+  --ext` 400; `--fullext --atcset --ext` 400; `--fullext --mmu --ext
+  --slices 200` 400.
+- Green under `native040`: `--batch --fullext --ext --mmu --slices 200`
+  300 seeds; `--batch --fullext --smc --tracebit --savestate` 300.
+- Mutations caught by `--fullext`: a wrong scale; a long displacement
+  read as a word; each of the three penalties off by one; a displacement
+  one `readExt` short; BS ignored; IS ignored; the MOVE destination's
+  word index ignoring the source's extra words.
+- Mutations caught by `--fullext --ext`: JSR honouring SKIP_LAST_RD; the
+  indirect penalty off by one; no dereference; BS or the scale ignored on
+  the indirect form. The skipped pointer data cycle needs `--mmu`.
+- `readBuffer` not set on the full format is caught only by `--fullext
+  --mmuprot --ext`, which is why that set is a gate.
+- `StImm`: a cycle off and a corrupted long value fail the standard set.
+  A wrong `writeBuffer` high word on -(An) fails only `--mmuprot --ext`
+  at 6 000 seeds.
+- [F] `StImm`'s `readBuffer` on (d16,An) survives 6 000 seeds of
+  `--mmuprot --ext`. On the 68040 `readBuffer` shows only in the core
+  checksum after a faulting access. Settled by: a template that faults
+  the store of a MOVE #imm,(d16,An) often.
+
+**Gates**: `jit_program_fuzz_040_fullext_test`, `_fullext_ext_test`,
+`_fullext_mmuprot_test` (`direct040`, any host) and
+`jit_program_fuzz_040_native040_fullext_test` (host-native).
+
+**2. `native040`: the run entry** (`JitCpuSeam.h`,
+`JitBackendNative040.inl`; no emitted code changes).
+`pomNativeDataKey()` was a call that was never inlined, followed by a
+whole-struct compare, at every run entry. `pomNativeDataKeyHolds()`
+compares the same six fields in place, the data translation epoch first,
+and the key is built only when it moved. `enterable()` uses the window
+test inlined (`pomDirectCoversSpanInline`).
+
+- callgrind, 300 frames: 8.068 G instructions before, 7.821 G after
+  (−3.1 %).
+- Wall time, one binary with a temporary switch, ABBA: 3.622 s → 3.485 s
+  at 3 000 frames (−3.6 %, five quartets of six faster). At 8 000 frames
+  the difference is not established.
+- Removing `depoch` from the new test fails `--atcset --ext` (8 of 100
+  seeds). The old and new tests never disagreed over the bench and four
+  fuzz sets.
+- [F] A gap in the gates that predates this change: dropping `gen`,
+  `dtlb`, `super` or `open` from the key, one at a time, passes every
+  set tried. Only `depoch` is caught. Settled by: a template where one of
+  these moves alone under a filled TLB entry.
+
+**3. What the run machinery costs, measured** (late phase, on a base
+with the backoff):
+
+- **The data-ATC hypothesis** of the census is true and small. Of 2.41 M
+  TLB resets, 97.4 % come from `depoch` alone; DTT0, DTT1 and TC moved
+  twice in the run. That is one reset per 39 entries. A reset causes no
+  early exit, only refills. Misses and resets together are about 2 % of
+  the late phase (derived from instruction counts).
+- **Exits**, 92.5 M:
+
+  | Kind | Count |
+  |---|---|
+  | A taken Bcc or DBcc leaving the run | 41.4 M |
+  | End of run | 28.3 M |
+  | Refused | 16.5 M |
+  | Deadline | 6.4 M |
+  | Slice end | about 4 000 |
+
+  Of the refusals, 9.7 M are an RTS whose return address is outside the
+  fetch window.
+- **Lookups are not the cost**: 1.9 % of slot lookups miss.
+
+**4. Chaining through a C++ helper: neutral, not merged** (local branch
+`jit/chain`, `f8e8e354`). A run's plain exit calls a helper that makes
+the exit, repeats the slice test and `tryRun`'s checks, and jumps into
+the next run past its prologue.
+
+- It is exact on every set run: plain 1 000 seeds, smc 1 000, modes 600,
+  debt, the Quadra 700 and Duo 280 locksteps under jitter.
+- C++ entries at 8 000 frames fall from 116.5 M to 68.7 M (12.7
+  instructions per entry instead of 7.5).
+- The time does not move: 3.609 s against 3.638 s at 3 000 frames,
+  28.51 s against 28.64 s at 8 000 (ABBA, one binary).
+- Each transfer still pays the exit's stores and the successor's
+  validation. A rough `rdtsc` probe puts these at about 77 and 167 cycles
+  a transfer; the return and the prologue it saves are cheap.
+- The AArch64 mirror was only syntax-checked. The branch also carries two
+  fuzz options, `--chain` and `--handler-state`.
+
+**Next**, from these measurements: an exit that stores its constants
+inline and tests a link inline (true linking); an RTS, JSR or JMP whose
+target is outside the window completed by the exit through the CPU's own
+full prefetch; neither is started.
+
+**Measured** on the merged tree, in the release configuration, on the
+quiet x86-64 host: `jit_bench` (Quadra 605) pinned to one core, the three
+engines interleaved, 3 runs each, every fingerprint the interpreter's.
+
+| Frames | Interpreter | `direct040` | `native040` |
+|---|---|---|---|
+| 3 000 | 10.54 s (10.27–10.70) | 8.31 s (8.31–8.46), −21.1 % | 2.76 s (2.69–2.77), −73.8 % |
+| 8 000 | 38.80 s (38.69–39.01) | 32.91 s (32.76–32.94), −15.2 % | 20.14 s (19.93–20.16), −48.1 % |
+
+`native040` against `direct040`: −66.8 % at 3 000 frames, −38.8 % at
+8 000. The same configuration on [2026-12-18](#2026-12-18-native040-x64)
+gave −66.1 % and −38.0 %, with the interpreter at 10.61 s and 39.60 s and
+`direct040` at 33.92 s over 8 000 frames. Against that day `native040`
+is 2.7 % and 4.2 % faster in absolute time and `direct040` 3.0 % at 8 000
+frames, while the interpreter itself moved by 2.0 %. The night's gain is
+about a point; no single change's share is established beyond the entry
+test's switch measurement above.
+
+**Validation** (x86-64 host, release configuration, the merged tree):
+- `asset-none`: 214 of 214 at `ctest -j6`, the four `--fullext` gates
+  among them (the `native040` one in 182 s).
+- The CI's configuration (Release, `-Werror`, no LTO) builds
+  `pom68k_core`, `jit_program_fuzz` and `jit_backend_test` clean;
+  `jit_backend_test` passes.
+- `jit_lockstep_test`, 5 000 000 steps identical under `direct040` and
+  under `native040`, was run on each branch before the merge, not on the
+  merged tree. The machine tier on the merged tree is in the
+  [release entry](#2026-12-20-release-036).
+
+---
+
 <a id="2026-12-19-native040-census"></a>
 ## 2026-12-19 (second) — Where `native040` spends the bench's late frames: not coverage, not the code buffer, but run entries and exits under a churning data ATC; runs that keep retiring nothing are skipped with a backoff, and MULU.W/MULS.W on Dn or #imm join `direct040` (no gain established: −1.4 % for `native040` at 3 000 frames, the size of a layout effect); the `--debt` gates prove `direct040`'s branch too
 
