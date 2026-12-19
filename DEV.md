@@ -2129,7 +2129,7 @@ engine needs inside the vendored core is in `extern/moira/POM68K_VENDOR.md`
   `RuntimeConfig` resolves
   every JIT knob from it; after backend selection the engine resolves
   the native defaults for blocks/hot and publishes a const `ResolvedConfig`
-  through `Context`. All thirteen CPU wrappers and `Engine` require that
+  through `Context`. Every CPU wrapper and `Engine` require that
   snapshot by const reference: omission is a compile error, and unit fixtures
   which want deterministic policy must name `defaultResolvedConfig()`.
   Product code contains a single process read site, in
@@ -2150,7 +2150,7 @@ engine needs inside the vendored core is in `extern/moira/POM68K_VENDOR.md`
   contract and precedes the resolved operand/stack access. `docs_test` enforces the
   boundary and `jit_backend_test` covers the reserved and variable-length
   forms.
-- **Where it is wired.** **Twelve** CPU wrappers carry a `jit::Engine`: the
+- **Where it is wired.** The CPU wrappers carry a `jit::Engine`: the
   030s `Cpu030`, `SonoraCpu`, `VaspCpu`, `RbvCpu`, `MscCpu`, the 040s
   `Cpu040`, `CentrisCpu`, `Q700Cpu`, `Q630Cpu`, and — since 2026-08-06 —
   `Cpu020` (Mac II / IIx / IIcx / SE-30) and `Cpu68k` (Plus / SE / SE FDHD
@@ -2441,7 +2441,8 @@ MCU fall back to HLE, which is the point when qualifying a packaged build).
 `POM68K_LLE_AARCH64_FULL` (`StartupOptions.h:107-108`, consumed by
 `lle::beginSession`, `LleSession.h:93`; the run must be on the
 AArch64 code generator with every MCU on real firmware, and any HLE
-fallback disqualifies it) and `POM68K_LLE_AARCH64_CHECK_ONLY`
+fallback disqualifies it; that generator is in no build on the current core,
+so `GuiHostServices::qualify` refuses every such session today) and `POM68K_LLE_AARCH64_CHECK_ONLY`
 (`--lle-aarch64-check`: run the preflight, print, exit 0 without opening a
 window). Both honour `=0`. The gates that exercise them (`lle_a64_…`) are
 behind the OFF-by-default CMake option POM68K\_PRODUCT\_LLE\_GATES —

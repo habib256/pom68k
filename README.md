@@ -129,10 +129,12 @@ capture dates from POM68K 0.2, on the previous CPU core and its JIT.*
 - **68030 Macs run on the interpreter**, like the 68000 and 68020 Macs.
   The `a64` and `x64` code generators that 0.3.5 used for them outside
   Windows are gone (0.3.5 ran the portable `threaded` engine on Windows).
-  Expect every 68030 Mac (the IIx, IIcx and SE/30, the IIci, IIsi, IIvx and
-  IIfx, the LC II, LC III and LC 520 families, the 68030 PowerBooks and
-  Duos) to run slower than in 0.3.5 on Linux and macOS; no same-process
-  comparison with 0.3.5 has been made. On the project's x86-64 host, the LC II bench ran at 6.22× real
+  Expect the 68030 Macs 0.3.5 already emulated (the IIx, IIcx and SE/30,
+  the IIci, IIsi, IIvx, IIvi and IIfx, the LC II, LC III and LC 520
+  families, the Classic II, Color Classic and Macintosh TV, and the
+  PowerBook Duo 230) to run slower than in 0.3.5 on Linux and macOS; no
+  same-process comparison with 0.3.5 has been made. The new 68030
+  PowerBooks and Duos run on the interpreter too. On the project's x86-64 host, the LC II bench ran at 6.22× real
   time under the old `x64` generator (2 September 2026) and at 2.04× under
   the interpreter (29 November 2026); these are separate measurements on
   different trees and workloads, not a comparison.
