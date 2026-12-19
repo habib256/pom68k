@@ -35,7 +35,9 @@ RuntimeConfig RuntimeConfig::parse(
     if (config.fullLleAarch64_) {
         config.jit_.resolved.engineExplicit = true;
         config.jit_.resolved.engine = jit::EngineKind::Jit;
-        config.jit_.resolved.backend = "a64";
+        // the engine's own choice: the a64 generator this mode once named
+        // is in no build, and asking for it only printed a fallback warning
+        config.jit_.resolved.backend = "auto";
     }
 
     config.executable_ = argc > 0 && argv[0] ? argv[0] : "POM68K";
@@ -54,7 +56,7 @@ RuntimeConfig RuntimeConfig::parse(
                 config.fullLleCheckOnly_ || argument == "--lle-aarch64-check";
             config.jit_.resolved.engineExplicit = true;
             config.jit_.resolved.engine = jit::EngineKind::Jit;
-            config.jit_.resolved.backend = "a64";
+            config.jit_.resolved.backend = "auto";
             return;
         }
 

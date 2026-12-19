@@ -103,6 +103,17 @@ void schema(const fs::path& root) {
     check(!future.session && hasError(future, 1, "unsupported session format version `2`"),
           "an unsupported version is refused by number");
 
+    // Every backend the engine registers by name, and the two retired
+    // generators a 0.3.5 session may still name
+    for (const char* backend : {"auto", "threaded", "direct040", "native040", "x64", "a64"}) {
+        const SessionParse named = parseSession(
+            std::string("pom68k-session 1\nprofile = lcii\nbackend = ") + backend + "\n", source, all);
+        check(named.session.has_value(), "a session naming a known backend opens");
+    }
+    check(hasError(parseSession("pom68k-session 1\nprofile = lcii\nbackend = fast\n", source, all), 3,
+                   "direct040|native040"),
+          "backend outside its choices, line 3");
+
     const SessionParse bad = parseSession(
         "pom68k-session 1\n"
         "colour = blue\n"            // 2 unknown
