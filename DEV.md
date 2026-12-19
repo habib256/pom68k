@@ -2091,31 +2091,35 @@ model none either; `docs/LLE_VS_HLE.md` § 1.1), VBL line hard-coded at 480
 ## 4. JIT — the second execution engine
 
 `src/jit/` (`JitEngine`, `JitBackend`, `JitIr`, `JitCodeBuffer`, `JitGuard`,
-`backends/` = `threaded`, `JitBackendX64`, `JitBackendA64`).
+`JitCpuSeam.h`, `backends/` = `threaded`, `direct040`
+(`JitBackendDirect040.cpp`) and `native040` (`JitBackendNative040*.inl`)).
+The fork's code generators `JitBackendX64`/`JitBackendA64` stay in the tree
+for reference but are removed from every build
+(`cmake/Pom68kJitStage.cmake`).
 
 **Design, invariants, measurements, the block-cache attribution, the
 native backends, the inline data TLB, block linking and the full environment
 table are in `src/jit/POM68K_JIT.md`** — that file is authoritative and this
-section deliberately does not restate it. The four-point extension the
+section deliberately does not restate it. Its opening box gives the state on
+`main`, rebuilt on Dirk Hoffmann's core by stages (S1 to S5); the body
+below the box describes the engine as it ran on the fork (`0139930a`). The four-point extension the
 engine needs inside the vendored core is in `extern/moira/POM68K_VENDOR.md`
 § *JIT seam*. What belongs *here*, because it is about the rest of the tree:
 
-- **It is a second engine, not a replacement.** It is the conformant default
-  on validated 68040 guests, and since 2026-08-18 on **68030** ones too.
-  The code generators declare the 68030 since the same day (lockstep-gated
-  on both ISAs; explicit `POM68K_JIT_BACKEND=x64|a64` selects them, no
-  unsafe override), and `auto` consults the separate
-  `BackendCaps::autoFamilies` SPEED mask (2026-08-19). It carries 040 and 030 on
-  **both** generators again. AArch64 was promoted 2026-08-20 (score 64);
-  x86-64 on 2026-08-21 (−12.6 % over `threaded`), **withdrawn 2026-08-29**
-  when a whole-tier 030 run on an x86-64 host hung every gate reaching the
-  generator, and **restored 2026-09-06** on the three admissions that entry
-  demanded — `-L m030` 56/56 and `-L etalon` 124/124 under the restored
-  default, six 030 lockstep gates at 120 000 steps identical, and fifteen
-  68030 machines reaching their etalon with `POM68K_JIT_REQUIRE_NATIVE=1`
-  so a silent fall back to `threaded` would fail rather than pass
-  (`CHANGELOG.md` 2026-08-29 and 2026-09-06).
-  68000 and 68020 still start on the interpreter.
+- **It is a second engine, not a replacement.** It runs a family by default
+  only where a backend measured faster than the interpreter and the
+  family's tier is green under it (owner's ruling 2026-12-10,
+  `jit::Engine`'s constructor): today the 68040 alone, on `direct040`
+  (`caps().autoFamilies = kGuest68040`). The 68030 starts on the
+  interpreter (`threaded`, its only backend, measured 6.0 % slower,
+  `CHANGELOG.md` 2026-12-11), and the engine does not execute the 68000 or
+  the 68020 at all. `native040` (stage S5) is valid for the 68040 and
+  compiled for a single AArch64 or x86-64 target outside Windows, but its
+  `autoFamilies` is 0: only an explicit `POM68K_JIT_BACKEND=native040`
+  selects it. An explicit `x64` or `a64`, the fork's generators, is an
+  unknown backend and falls back to `auto`. On the fork (0.3.5's engine)
+  both generators were `auto`'s choice for the 68030 and the 68040
+  (`CHANGELOG.md` 2026-08-18 to 2026-09-06).
   The GUI **CPU** menu switches it live (through the machine thread's command
   queue, so the swap lands between two instructions), and
   `POM68K_CPU_ENGINE=interp|jit` overrides the family default. The
@@ -2139,10 +2143,10 @@ engine needs inside the vendored core is in `extern/moira/POM68K_VENDOR.md`
   Full 68020 index plans retain base/index suppression, distinct base/outer
   displacements and pre/post-indexed indirection; `ControlFlowPlan` carries
   target, fallthrough and return address. Backends lower those facts; they do
-  not keep an ISA/EA/control decoder. Both hosts lower the proved direct
-  full-index subset for `LEA`; A64 additionally lowers proved
-  memory-indirect `LEA`/`JMP`/`JSR`, register-destination `MOVE` and
-  read-only ALU sources. Their pointer access is explicit in the memory
+  not keep an ISA/EA/control decoder. On the fork both generators lowered
+  the proved direct full-index subset for `LEA`, and A64 additionally
+  lowered proved memory-indirect `LEA`/`JMP`/`JSR`, register-destination
+  `MOVE` and read-only ALU sources. Their pointer access is explicit in the memory
   contract and precedes the resolved operand/stack access. `docs_test` enforces the
   boundary and `jit_backend_test` covers the reserved and variable-length
   forms.
@@ -2156,35 +2160,35 @@ engine needs inside the vendored core is in `extern/moira/POM68K_VENDOR.md`
   a 68000 it was 6.8 % slower than the interpreter, on a 68020 the
   instruction cache handed it every fetch back. On those machines the GUI
   menu offers the interpreter alone, and the 68000's engine object only
-  arms the interpreter's fetch window (+6.2 %). **Both** native
-  code generators — x86-64 and AArch64 — declare `guestFamilies =
-  kGuest68040 | kGuest68030` since 2026-08-18 (correctness scope; the
-  030's `(An)+` timing, restartable-write/format-$A framing and prefetch
-  refill are proved by the two 120k lockstep gates). Their `autoFamilies`
-  speed masks are narrower, and equal again: a64 carries
-  `kGuest68040 | kGuest68030` (D.1 promotion 2026-08-20), and x64 carries
-  the same mask since its 030 promotion — withdrawn on 2026-08-29 — was
-  re-earned on 2026-09-06 on the terms that entry set
-  — so `auto` gives an 040 or an 030 the native generator on both hosts
-  (and resolves `threaded` for the 68000/68020 engines, which never run).
+  arms the interpreter's fetch window. The backends' masks today
+  (each `caps()` is the source): `threaded` declares every family and is
+  `auto`'s choice wherever no other backend is; `direct040` declares the
+  68040 and is `auto`'s choice there; `native040` declares the 68040 and
+  is never `auto`'s choice.
 - **…and what it is worth there**, because "wired" and "worth switching on"
-  are not the same claim. The window's job is to skip an ATC walk, so the
-  gain tracks the MMU: 68040 **×5.0** on a fixed budget and **×2.68** end to
-  end on `q605_boot_etalon` (x64), 68030 **×1.21** (LC II, fixed
-  budget, 2026-08-09 — this figure has been re-measured twice and the
-  earlier ×1.6 was retracted). On the 68020 and the 68000 the engine lost or
-  did nothing on a fixed budget (2026-11-21) and no longer runs there.
-  `POM68K_JIT.md` § 2.2 and § 3 own these numbers and their method.
+  are not the same claim. On the current core, on the Quadra 605 bench in
+  the release configuration, `direct040` took 14 to 34 % less time than the
+  interpreter depending on host and run length, and `native040` 62 to 66 %
+  less than `direct040` over 3 000 frames, 36 to 38 % over 8 000
+  (`CHANGELOG.md` 2026-12-16 to 2026-12-18). The 68030 has no backend faster
+  than its interpreter yet. On the 68020 and the 68000 the engine lost or
+  did nothing on a fixed budget (2026-11-21) and no longer runs there. The
+  fork's figures (68040 ×5.0, 68030 ×1.21 under the native generators) and
+  their method are in `POM68K_JIT.md` § 2.2 and § 3.
 - **The compacts are the one family where the window is not free** — and
   the window, armed by the interpreter, is all that is left of the engine
   there. Moira's
   `SYNC(x)` macro is a no-op on `Core::C68020` only — which covers the
   68020, 030 and 040. On `Core::C68000` it is real, `MOIRA_PRECISE_TIMING`
   is on, and the Mac Plus carries the tree's only cycle-exact timing claim
-  (`sst68000`, 1 000 058 vectors *with cycles*). So `pomJitFetch000`
-  replaces the bus read and nothing else, and the video/RAM contention
-  `Cpu68k::applyContention` charges from inside `read16()` is handed back
-  to the fetch path through `Moira::pomJitSetBusStall`. Gates: every
+  (`sst68000`, 1 000 058 vectors *with cycles*). On the fork,
+  `pomJitFetch000` replaced the bus read and nothing else, and the contention
+  `Cpu68k::applyContention` charges from inside `read16()` was handed back
+  through `Moira::pomJitSetBusStall`. Neither exists on Dirk's core: an
+  instruction word is a bus cycle of his core charged by `Cpu68k::read16`,
+  and what remains of the window is `MacMemory::read16` serving a word
+  wholly inside the ROM window from the ROM image (`POM68K_JIT.md`, stage
+  S2a). Gates: every
   compact boot etalon (the interpreter arms the window by default), and the
   decisive `jit_lockstep_68000_test` — a Mac Plus on the bare bus and one
   with the window, stepped together with **`clock`** compared at every
@@ -2756,19 +2760,20 @@ runs; do not turn one workstation's elapsed time into permanent tier policy.
 
 ```bash
 cmake --build build -j4 --target jitfast
-POM68K_JIT_REQUIRE_NATIVE=1 ctest --test-dir build -L jit-fast
+ctest --test-dir build -L jit-fast
 make -j4 jitdev && ctest -L smoke     # ~2.5 min end to end
 ```
 
-`jit-fast` is the no-asset A64/x64 CI floor: IR memory-contract/profile
-checks, 768 deterministic interpreter/native checkpoints, restart and
-last-write fault frames, generated copyback write/BSR/pair protocols,
-45-second test budgets, and the three source-contract checkers
-(`docs_test`, `config_test`, `store_inventory_test`). CI requires a native
-backend, so this tier cannot pass by selecting `threaded` or soft-skipping.
-The same lockstep binary writes `pom68k.jit.metrics.v1`; the Linux x86-64 and
-macOS AArch64 jobs validate and archive identical fields (backend, guest/host,
-cycles, wall time, block/native/fallback counters and native share).
+`jit-fast` was the fork's no-asset A64/x64 CI floor, run with
+`POM68K_JIT_REQUIRE_NATIVE=1`. On the current core it holds the three
+source-contract checkers (`docs_test`, `config_test`,
+`store_inventory_test`) and `jit_backend_test` (registry and selection),
+under 45-second budgets; the asset-free lockstep and the copyback
+protocols it also listed are held until their harnesses are ported
+(`cmake/Pom68kJitAdmission.cmake`, `pom68k_jit_unported_targets`). No build
+compiles a backend with `caps().nativeCode`, so
+`POM68K_JIT_REQUIRE_NATIVE=1` makes `jit_backend_test` fail, and no CI
+workflow runs the label today.
 
 **Pixel pins.** A boot etalon judges its screen by luminance ratios — a
 menu bar mostly white, a desktop in a dithered band — and that answer
@@ -2776,8 +2781,8 @@ survives a wrong font, a shifted icon or a scrambled CLUT, because none of
 those move an average. Every catalogue profile's boot etalon also pins the
 exact pixels: `tests/PixelPin.h` hashes the SETTLED screen (two captures a settle
 apart must be identical, so the value does not depend on which frame an
-engine landed on — measured identical under `interp` and the x64 JIT on the
-LC II) with the menu-bar rows MASKED, because Mac OS draws a clock there.
+engine landed on — measured identical under `interp` and the fork's x64 JIT
+on the LC II) with the menu-bar rows MASKED, because Mac OS draws a clock there.
 The expected values live in `tools/pixel_pins.tsv`, one row per gate, model
 and booted volume, and a
 gate with no row prints its measured value and passes: that printed line is
@@ -2788,7 +2793,8 @@ profile whose screen moved. `pixel_pin_test` gates the mechanism itself
 **WebAssembly pin replay.** The same boot etalons, compiled by Emscripten
 and run under node, check their screens against the same
 `tools/pixel_pins.tsv` — the pins claim to be engine-independent, and the
-WASM build has only the `threaded` JIT floor and the interpreter.
+WASM build has only the portable backends (`threaded`, `direct040`; never
+`native040`) and the interpreter.
 `cmake/Pom68kWasmPins.cmake` holds one table (gate, binary, argv,
 environment, copied from the native registrations) and two halves:
 
@@ -2962,7 +2968,7 @@ registrations re-run those binaries under several environments.
 | command | use |
 |---|---|
 | `ctest -L smoke` | working loop: one representative machine and both engines |
-| `ctest -L jit-fast` | native lockstep/IR/protocol plus docs/configuration, without private assets |
+| `ctest -L jit-fast` | backend registry and selection plus docs/configuration, without private assets |
 | `ctest -L unit` | legacy non-etalon classification; this does not imply asset-free |
 | `ctest -L asset-none` | manifest-declared asset-free daily tier |
 | `ctest -L etalon-core` | one representative profile per platform |
