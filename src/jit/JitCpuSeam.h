@@ -143,7 +143,9 @@ public:
     // first offset is below limit cannot wrap before its last; the first and
     // the last inside means every word between them is. A closed window has
     // no host and a limit of 0.
-    bool pomDirectCoversSpan(u32 addr, u32 words) const {
+    bool pomDirectCoversSpan(u32 addr, u32 words) const { return pomDirectCoversSpanInline(addr, words); }
+    // ...forced inline, for a caller that asks at every step (native040's run entry)
+    POM_SEAM_INLINE bool pomDirectCoversSpanInline(u32 addr, u32 words) const {
         if constexpr (!MOIRA_FETCH_WINDOW) return false;
         const u32 limit = fetchWindow.limit;
         return fetchWindow.host != nullptr && !dataCycle.completed && (addr & 1) == 0 &&
@@ -299,6 +301,13 @@ public:
     PomNativeDataKey pomNativeDataKey() const {
         return {mmu.mmu040.depoch, pomJitMmuGen, pomJitDtlbEpoch, bool(reg.sr.s),
                 fcSource == 0 && !dataCycle.completed, mmu.isEnabled()};
+    }
+    // pomNativeDataKey() == k, field by field without building the key,
+    // the data translation epoch (the field that moves) first
+    POM_SEAM_INLINE bool pomNativeDataKeyHolds(const PomNativeDataKey& k) const {
+        return mmu.mmu040.depoch == k.depoch && pomJitMmuGen == k.gen && pomJitDtlbEpoch == k.dtlb &&
+               bool(reg.sr.s) == k.super && (fcSource == 0 && !dataCycle.completed) == k.open &&
+               mmu.isEnabled() == k.mmu;
     }
     // A native run's exit (JitBackendNative040.inl): the state
     // direct040 leaves after the instruction completed at pc0Done, of which

@@ -227,9 +227,10 @@ private:
     CpuSeam::PomNativeDataKey tlbKey_{};
 
     POM_DIRECT_INLINE void tlbSync(const CpuSeam& cpu) {
-        const CpuSeam::PomNativeDataKey k = cpu.pomNativeDataKey();
-        if (k == tlbKey_) [[likely]] return;
-        tlbReset(k);
+        // the key compared in place: building it costs a call (CpuSeam's
+        // out of line) and a whole-struct compare at every run entry
+        if (cpu.pomNativeDataKeyHolds(tlbKey_)) [[likely]] return;
+        tlbReset(cpu.pomNativeDataKey());
     }
     void tlbReset(const CpuSeam::PomNativeDataKey& k) {
         tlbKey_ = k;
@@ -350,7 +351,7 @@ private:
         return std::memcmp(cpu.pomDirectHostAt(s.base), s.bytes, 2u * s.words) == 0;
     }
     static bool enterable(CpuSeam& cpu, uint32_t pc0, const Snap& s) {
-        if (!cpu.pomDirectCoversSpan(s.base, s.words)) return false;
+        if (!cpu.pomDirectCoversSpanInline(s.base, s.words)) return false;
         if (cpu.getIRD() != snapWord(s, pc0) || cpu.getIRC() != snapWord(s, pc0 + 2)) return false;
         return std::memcmp(cpu.pomDirectHostAt(s.base), s.bytes, 2u * s.words) == 0;
     }
