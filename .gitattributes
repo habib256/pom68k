@@ -1,0 +1,5 @@
+# extern/moira/ must stay byte-exact on every checkout: moira_queue_test
+# (tools/moira_queue.py check) hashes Moira/ minus the patch queue into a git
+# tree and compares it with patches/BASE.tree, so a CRLF checkout
+# (core.autocrlf=true, the Windows runner's default) would change every hash.
+extern/moira/** -text
