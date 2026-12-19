@@ -63,6 +63,7 @@ namespace {
 // SIGSEGV inside generated code: name the host site and the guest state.
 jit::Engine* gEngine = nullptr;
 moira::Moira* gNat = nullptr;
+#if !defined(_WIN32)   // POSIX signals: a diagnostic, absent from the MSVC build
 void onCrash(int sig, siginfo_t* info, void* uc) {
     std::fprintf(stderr, "\n[jit_program_fuzz] signal %d at %p\n", sig,
                  sig == SIGTERM ? nullptr : info->si_addr);
@@ -91,6 +92,7 @@ void onCrash(int sig, siginfo_t* info, void* uc) {
     }
     std::_Exit(128 + sig);
 }
+#endif
 
 // --devport: a 4 KB "device" page inside the data area. Every byte read
 // there returns a running counter and advances it, so a read performed one
@@ -1498,6 +1500,7 @@ int main(int argc, char** argv) {
     if (std::getenv("FUZZ_LOG_SLICES")) { ref->logTag = "interp"; nat->logTag = "jit   "; }
     gEngine = engine.get();
     gNat = nat.get();
+#if !defined(_WIN32)
     {
         struct sigaction sa {};
         sa.sa_sigaction = onCrash;
@@ -1506,6 +1509,7 @@ int main(int argc, char** argv) {
         sigaction(SIGBUS, &sa, nullptr);
         sigaction(SIGTERM, &sa, nullptr);   // `timeout` on a wedged run: print where
     }
+#endif
     std::printf("[jit_program_fuzz] model=680%02d backend=%s seeds=%llu..%llu len=%u raw=%u%% slices=%u budget=%lld\n",
                 model, engine->backendName(),
                 (unsigned long long)first, (unsigned long long)(first + seeds - 1),
