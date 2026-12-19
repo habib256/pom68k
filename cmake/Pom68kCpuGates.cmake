@@ -11,12 +11,12 @@ set_tests_properties(softfloat_primitives_test PROPERTIES LABELS cpu-vectors)
 # so it links next to another SoftFloat-2a (upstream Moira's runner, Musashi).
 find_program(POM68K_NM NAMES nm llvm-nm)
 if(POM68K_NM AND NOT MSVC)
-    add_test(NAME softfloat_symbols_test
-             COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/softfloat_symbols_test.py
-                     --nm ${POM68K_NM} --lib $<TARGET_FILE:softfloat68k>)
+    add_test(NAME softfloat_symbols_test COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/softfloat_symbols_test.py
+             --nm ${POM68K_NM} --lib $<TARGET_FILE:softfloat68k>)
     set_tests_properties(softfloat_symbols_test PROPERTIES LABELS cpu-vectors)
+else()   # no nm for an MSVC .lib: recorded absent, so the documented union is the same on every host
+    string(APPEND pom68k_absent_gates "softfloat_symbols_test\tunit,cpu-vectors\n")
 endif()
-
 if(NOT EMSCRIPTEN)
     find_package(Threads REQUIRED)
     set(POM68K_CPU_CONTEXT_THREADS Threads::Threads)
