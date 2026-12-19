@@ -284,13 +284,23 @@ def upstream(name):
     return _upstream_cache[name]
 
 
+def repo_relative(path):
+    """path relative to the repository for messages, or as given when it lies
+    outside it: on Windows a file on another drive (a test's temporary copy on
+    C: while the checkout is on D:) has no relative path and relpath raises."""
+    try:
+        return os.path.relpath(path, ROOT)
+    except ValueError:
+        return path
+
+
 def ungraded_units():
     """(relative path, first line, text) of every POM68K comment unit with
     no evidence grade."""
     out = []
     for f in core_files():
         lines = open(f).read().split("\n")
-        rel = os.path.relpath(f, ROOT)
+        rel = repo_relative(f)
         for a, b, inline in comment_units(lines):
             text = comment_text(lines, a, b, inline)
             if ("POM68K" in text and "POM68K (host)" not in text
@@ -316,7 +326,7 @@ def check():
     blocks = sst_blocks = manual_blocks = 0
     for f in core_files():
         lines = open(f).read().split("\n")
-        rel = os.path.relpath(f, ROOT)
+        rel = repo_relative(f)
         for a, b, inline in comment_units(lines):
             text = comment_text(lines, a, b, inline)
             if SST.search(text):
@@ -357,7 +367,7 @@ def report():
     bad = 0
     for f in core_files():
         lines = open(f).read().split("\n")
-        rel = os.path.relpath(f, ROOT)
+        rel = repo_relative(f)
         for a, b, inline in comment_units(lines):
             text = comment_text(lines, a, b, inline)
             for m in CITE.finditer(text):
