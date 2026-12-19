@@ -60,7 +60,7 @@ le 68040 sur `direct040` (les gates JIT admis s'enregistrent). Bascule et
 Tout le reste (jalons produit, vitesse hors CPU, NeoST, dépôt) est après les
 deux phases, hors du chemin principal.
 
-**Reprendre ici (état au 2026-12-18, sur l'hôte x86-64 ; avant, 2026-12-17 sur le M4).**
+**Reprendre ici (état au 2026-12-19, sur l'hôte x86-64 ; avant, 2026-12-17 sur le M4).**
 Le 2026-12-18 sur l'hôte x86-64 (`CHANGELOG.md` 2026-12-18 (fourth) à
 (sixth)) : palier de release `m040|m030|etalon|jit` sur `cdf25d22`, aucun
 rouge ; `native040` porté sur x86-64 (machinerie commune, un émetteur par
@@ -277,8 +277,9 @@ son palier complet et se compare au précédent par `run_tier.py diff`
      des instructions dans les suites) et le tampon de code (vidé 6 fois,
      sans effet mesurable à 128 Mo) ne sont pas le levier ; le temps est
      dans la machinerie d'entrée et de sortie (≈ 31 %, la clé du TLB de
-     données comparée à chaque entrée), sous un ATC de données qui se
-     renouvelle (`depoch` vide le TLB des suites à chaque insertion). Leviers,
+     données comparée à chaque entrée) ; hypothèse non mesurée : un ATC de
+     données qui se renouvelle (`depoch` vide le TLB des suites à chaque
+     insertion ; compter les `tlbReset()` par entrée avant le levier 3). Leviers,
      par ordre : chaîner les suites (une sortie compilée saute au code du
      successeur : 62 % des sorties sont suivies d'un début de suite) ; suivre
      BSR/JSR/RTS dans une suite (23,6 M sorties sur 92,5 M) ; garder le TLB
@@ -287,7 +288,8 @@ son palier complet et se compare au précédent par `run_tier.py diff`
      `direct040` (MOVE.L (bd16,ZA0,D2.W*4),-(SP), JSR mémoire-indirect).
      Les deux premiers touchent les deux émetteurs : la nightly aarch64
      joue les fuzz `native040`, pas les locksteps. Faits le 2026-12-19 : un
-     recul exponentiel sur les suites qui ne retirent rien, et
+     recul exponentiel sur les suites qui ne retirent rien (gain non établi :
+     −1,4 % à 3 000 trames, de la taille d'un effet de disposition), et
      MULU.W/MULS.W sur Dn ou #imm dans `direct040`. Le
      générateur x86-64 est fait le 2026-12-18 (`CHANGELOG.md` 2026-12-18
      (fifth)) : la machinerie des suites est commune

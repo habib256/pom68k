@@ -1523,7 +1523,7 @@ Newest first.
 ---
 
 <a id="2026-12-19-native040-census"></a>
-## 2026-12-19 (second) — Where `native040` spends the bench's late frames: not coverage, not the code buffer, but run entries and exits under a churning data ATC; runs that keep retiring nothing are skipped with a backoff, and MULU.W/MULS.W on Dn or #imm join `direct040` (−1.4 % for `native040` at 3 000 frames, within noise at 8 000); the `--debt` gates prove `direct040`'s branch too
+## 2026-12-19 (second) — Where `native040` spends the bench's late frames: not coverage, not the code buffer, but run entries and exits under a churning data ATC; runs that keep retiring nothing are skipped with a backoff, and MULU.W/MULS.W on Dn or #imm join `direct040` (no gain established: −1.4 % for `native040` at 3 000 frames, the size of a layout effect); the `--debt` gates prove `direct040`'s branch too
 
 **Census.** The bench (`jit_bench`, Quadra 605, `native040`) loses its
 lead past frame 3 000. `TODO.md` named two rival causes: instructions
@@ -1557,9 +1557,10 @@ sampler was never committed.
   - 8.9 % in instructions handed to Moira;
   - 6.4 % in the MMU and its ATC (1.2 % early).
 
-  In these frames the data ATC churns. Each insertion moves
-  `MMU040::depoch` (queue patch 24), which empties the run's inline data
-  TLB.
+  The likely reading, not measured: in these frames the data ATC churns.
+  Each insertion moves `MMU040::depoch` (queue patch 24), which empties
+  the run's inline data TLB. The census counted samples in `atcFind`, not
+  calls to `tlbReset()`; count those per entry before acting on it.
 - **What follows a run's exit** (92.5 M late exits):
   - In 62 % of exits the next instruction starts a run. Half of those are
     memory operations, typically an operand the probe refused.
@@ -1593,10 +1594,11 @@ cleared; X is left alone. Cycles are Moira's 68020 column: `CYCLES_DN`
 27, `CYCLES_IM` 29. `native040` does not claim the operation; its
 startable table now covers every `Op` (`kNativeOps`), since `nativeStep`
 indexes it by any decoded operation. The fuzzer's multiply template
-(case 18) reaches the new handler. Mutations of the `direct040` set
-(400 seeds):
+(case 18) reaches the new handler, Dn and #imm (`ea()` draws #imm one
+time in ten). Mutations of the `direct040` set (400 seeds):
 - MULS computed unsigned: 14 failures.
 - 26 cycles instead of 27 for Dn: 20 failures.
+- 28 cycles instead of 29 for #imm: 20 failures.
 
 **Measured** on the quiet x86-64 host. Both arms are builds of the
 scratch worktree without LTO, so the configuration is the same:
@@ -1612,8 +1614,10 @@ ABBA, 6 runs an arm, every fingerprint the interpreter's (`ab22180f604bf087`,
 
 The `direct040` difference is the binary's layout, not the change. A
 build with the backoff alone, whose code `direct040` never runs, gives
-8.55 s (8.31–8.63) in the same interleaving. The backoff's gain is small;
-the 11.4 M late zero entries cost little. MUL is a coverage step: about
+8.55 s (8.31–8.63) in the same interleaving. Layout moves the times by
+1.5-2.3 % between these binaries, so the −1.4 % on `native040` is not
+established as the backoff's. The 11.4 M late zero entries cost little.
+The default backend has no release measurement of this change. MUL is a coverage step: about
 6 M late instructions no longer go to Moira, at no measurable gain.
 
 A correction to this entry's own measurements: `jit_bench` is
