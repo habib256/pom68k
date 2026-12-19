@@ -35,9 +35,7 @@ RuntimeConfig RuntimeConfig::parse(
     if (config.fullLleAarch64_) {
         config.jit_.resolved.engineExplicit = true;
         config.jit_.resolved.engine = jit::EngineKind::Jit;
-        // the engine's own choice: the a64 generator this mode once named
-        // is in no build, and asking for it only printed a fallback warning
-        config.jit_.resolved.backend = "auto";
+        config.jit_.resolved.backend = "auto";   // the a64 generator it named is in no build
     }
 
     config.executable_ = argc > 0 && argv[0] ? argv[0] : "POM68K";
