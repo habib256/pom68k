@@ -3,6 +3,7 @@
 
 #include "Cpu030.h"
 #include <algorithm>
+#include <bit>
 #include <cstdio>
 #include <cstdlib>
 
@@ -299,7 +300,7 @@ void Cpu030::flushTicks() {
     // of two — the 64-bit divide by a runtime divisor ran 27 M times per
     // 50 s of LC II guest time (2026-11-07, POM68K_BENCH_PERIPH_STATS).
     const int m = (boost_ & (boost_ - 1)) == 0
-                ? int(periphAccum_ >> __builtin_ctz(unsigned(boost_)))
+                ? int(periphAccum_ >> std::countr_zero(unsigned(boost_)))   // <bit>: MSVC has no __builtin_ctz
                 : int(periphAccum_ / boost_);   // scale elapsed Moira cycles back
     periphAccum_ -= moira::i64(m) * boost_;     // to real machine cycles
     if (periphStatsOn_) {

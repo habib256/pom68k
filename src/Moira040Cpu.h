@@ -25,6 +25,7 @@
 #include "LleSession.h"
 #include "MoiraCpu.h"
 #include <algorithm>
+#include <bit>
 #include <optional>
 
 namespace pom68k {
@@ -205,7 +206,7 @@ protected:
         if (boost) cacheBoost_ = *boost;
         if (cacheBoost_ < 1) cacheBoost_ = 1;
         boostShift_ = (cacheBoost_ & (cacheBoost_ - 1)) == 0
-                    ? __builtin_ctz(unsigned(cacheBoost_)) : -1;
+                    ? std::countr_zero(unsigned(cacheBoost_)) : -1;   // <bit>: MSVC has no __builtin_ctz
     }
 
     // CINV/CPUSH is the guest announcing that it just wrote code.
