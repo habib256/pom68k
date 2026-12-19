@@ -367,8 +367,9 @@ public:
     // --debt's proof that the backend it judges took it
     uint64_t pomDirectStalls = 0, pomNativeStalls = 0;
     // Indexed operands in the 68020's full format that direct040 formed
-    // itself: jit_program_fuzz --fullext's proof that it ran them
-    uint64_t pomDirectFullExt = 0;
+    // itself, and of them the memory-indirect ones (JSR): jit_program_fuzz
+    // --fullext's proof that it ran them
+    uint64_t pomDirectFullExt = 0, pomDirectFullIndirect = 0;
     // The end of the engine's current slice (Engine::runDirectWindow): a
     // run of several instructions stops where the window loop would have.
     i64 pomDirectTarget = 0;

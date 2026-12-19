@@ -77,6 +77,8 @@ enum class Op : uint8_t {
     Rtd, BsrL,
     // BFTST/BFEXTU/BFCHG/BFEXTS/BFCLR/BFFFO/BFSET/BFINS on Dn; MOVE16 (Ax)+,(Ay)+
     BitFieldD, Move16,
+    // MOVE #imm,-(An) and MOVE #imm,(d16,An) (not a run's)
+    StImm,
     // MULU.W/MULS.W on Dn or #imm (not a run's: native040 does not claim it)
     MulW
 };
@@ -146,6 +148,13 @@ DirectInstr decodeMemory(uint16_t op) {
         if (smode == 7 && sreg == 4 && (dmode == 0 || (dmode == 1 && sz != 1))) {
             d.op = Op::MoveImm; d.size = uint8_t(sz); d.rx = uint8_t(dreg); d.sub = uint8_t(dmode);
             d.cycles = uint8_t(sz == 4 ? 6 : 4); d.words = uint8_t(sz == 4 ? 3 : 2);
+            return d;
+        }
+        // MOVE #imm,-(An) and #imm,(d16,An) — execMove4, execMove5 (execMoveDisp):
+        // CYCLES_IM 7, .l 9; the immediate's words, then the destination's
+        if (smode == 7 && sreg == 4 && (dc == 4 || dc == 5)) {
+            d.op = Op::StImm; d.size = uint8_t(sz); d.mode = dc; d.an = uint8_t(dreg);
+            d.cycles = uint8_t(sz == 4 ? 9 : 7); d.words = uint8_t(1 + (sz == 4 ? 2 : 1) + eaExt(dc));
             return d;
         }
         // MOVE/MOVEA <mem>,Rx — execMove0, execMovea: 6, +1 (and (d16,PC), read in program space)
@@ -877,6 +886,7 @@ private:
             cpu.pomDirectDataCycle();
             cpu.pomDirectPenalty(bw == 2 ? 11 : bw == 1 ? 7 : 5);
             cpu.pomDirectFullExt++;
+            cpu.pomDirectFullIndirect++;
             return;
         }
         cpu.pomDirectPenalty(bw == 2 ? 6 : bw == 1 ? 2 : 0);
@@ -989,20 +999,26 @@ private:
     // order: (An) and (An)+ write first and prefetch after; -(An) prefetches
     // first; (d16,An), abs.W and abs.L read their extension words, write,
     // then prefetch. The board's write16 notes every word stored in RAM to
-    // the write guard.
+    // the write guard. MOVE #imm,-(An) and #imm,(d16,An) (StImm): readOp<IM>
+    // first, readI<S> (irc, readExtLast per word, readBuffer = irc), then the
+    // same order (an immediate is not a memory source, isMemMode).
     static bool runStore(CpuSeam& cpu, const DirectInstr& d) {
         moira::Registers& r = cpu.pomReg();
-        if (extraWords(cpu, d, d.mode, 0) < 0) return false;
-        const uint32_t ea = planEa(cpu, d.mode, d.an, d.size, 0, r.a[d.an]);
+        const bool imm = d.op == Op::StImm;
+        const unsigned k = imm ? (d.size == 4 ? 2 : 1) : 0;
+        if (extraWords(cpu, d, d.mode, k) < 0) return false;
+        const uint32_t ea = planEa(cpu, d.mode, d.an, d.size, k, r.a[d.an]);
         uint32_t phys;   // of the store, for the guard
         uint8_t* p = cpu.pomDirectProbe(ea, d.size, true, phys);
         // A store the probe refuses is Moira's write(), faults included
         if (!p && !cpu.pomDirectSlowOk()) return false;
         const uint32_t step = stepOf(d.an, d.size);
-        const uint32_t v = r.r[d.ry] & mask(d.size);
+        const uint32_t v = (imm ? (d.size == 4 ? uint32_t(extWord(cpu, 0)) << 16 | extWord(cpu, 1) : extWord(cpu, 0))
+                                : r.r[d.ry]) & mask(d.size);
         auto put = [&](uint32_t x) { if (p) storeN(cpu, p, phys, d.size, x); else cpu.pomDirectWrite(ea, d.size, x); };
         auto body = [&](auto via) {
         cpu.pomDirectBegin();
+        if (imm) readImm(cpu, d.size);
         switch (d.mode) {
             case 2:
             case 3:
@@ -1457,7 +1473,7 @@ private:
             case Op::LdAdd: case Op::LdSub: case Op::LdAnd: case Op::LdOr:
             case Op::CmpaM: case Op::BtstImM: case Op::BtstDnM: case Op::CmpiM:
                 return &runLoad;
-            case Op::StMove: return &runStore;
+            case Op::StMove: case Op::StImm: return &runStore;
             case Op::MoveMM: return &runMoveMM;
             case Op::Rmw: case Op::ClrM: return &runRmw;
             case Op::LeaG: case Op::Jsr: case Op::Pea: case Op::Jmp: return &runControl;

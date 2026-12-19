@@ -383,6 +383,7 @@ constexpr uint32_t kCounter = 0x00001100;  // lap counter (long), then IRQ count
 constexpr uint32_t kIrqHandler = 0x00001200;
 constexpr uint32_t kBerrHandler = 0x00001280;  // --vmrte: repair, then RTE
 constexpr uint32_t kTraceHandler = 0x00001300; // --tracebit: count, then RTE
+constexpr uint32_t kJsrPtr  = 0x00001400;  // --fullext --ext: a memory-indirect JSR's pointer
 constexpr uint32_t kStack   = 0x00030000;
 constexpr uint32_t kData    = 0x00010000;  // A0..A6 start in [kData, kData+64K)
 constexpr uint32_t kCode    = 0x00040000;
@@ -847,32 +848,43 @@ public:
                 const uint16_t dk = uint16_t(r_.below(8));
                 emit(uint16_t(0x7002 | dk << 9));           // MOVEQ #2,Dk
                 if (gFullExt && r_.chance(400)) {
-                    // the full format, memory indirect: An saved, pointed at
-                    // the sub, pushed; JSR through the pointer at (A7):
-                    // ([A7]), ([0.W,A7]), ([0.L,A7]), ([A7,Dk.L]) with Dk 0,
-                    // and ([0.W,A7],0.W) (an outer displacement); the
-                    // pointer dropped, An restored
-                    const unsigned f = r_.below(5);
-                    std::vector<uint16_t> jx;
+                    // the full format, memory indirect: An saved and pointed
+                    // at the sub. Through a pointer pushed at (A7): ([A7]),
+                    // ([0.W,A7]), ([0.L,A7]), ([A7,Dk.L]) with Dk 0, and
+                    // ([0.W,A7],0.W) (an outer displacement, Moira's), the
+                    // pointer dropped after. Through a pointer stored at
+                    // kJsrPtr, base suppressed (the ROM's A-trap calls):
+                    // ([kJsrPtr.W]), ([kJsrPtr.L]), ([kJsrPtr-4.W,Dk.W*4])
+                    // with Dk 1, ([Dk.W*4]) with Dk kJsrPtr/4. An restored.
+                    const unsigned f = r_.below(9);
+                    std::vector<uint16_t> jx, setup;
                     switch (f) {
                     case 0: jx = {0x0151}; break;
                     case 1: jx = {0x0161, 0x0000}; break;
                     case 2: jx = {0x0171, 0x0000, 0x0000}; break;
-                    case 3: jx = {uint16_t(dk << 12 | 0x0911)}; break;
-                    default: jx = {0x0162, 0x0000, 0x0000}; break;
+                    case 3: jx = {uint16_t(dk << 12 | 0x0911)}; setup = {uint16_t(0x7000 | dk << 9)}; break;
+                    case 4: jx = {0x0162, 0x0000, 0x0000}; break;
+                    case 5: jx = {0x01E1, uint16_t(kJsrPtr)}; break;
+                    case 6: jx = {0x01F1, uint16_t(kJsrPtr >> 16), uint16_t(kJsrPtr)}; break;
+                    case 7: jx = {uint16_t(dk << 12 | 0x05A1), uint16_t(kJsrPtr - 4)};
+                            setup = {uint16_t(0x7001 | dk << 9)}; break;            // MOVEQ #1,Dk
+                    default: jx = {uint16_t(dk << 12 | 0x0591)};
+                            setup = {uint16_t(0x303C | dk << 9), uint16_t(kJsrPtr / 4)}; break;  // MOVE.W #,Dk
                     }
+                    const bool pushed = f < 5;
                     const uint16_t a = uint16_t(r_.below(7));
                     // LEA's displacement from its extension word to the sub
-                    const uint16_t d16 = uint16_t(2 + 2 + (f == 3 ? 2 : 0) + 2 * (1 + jx.size()) + 2);
+                    const uint16_t d16 = uint16_t(2 + (pushed ? 2 : 4) + 2 * setup.size() + 2 * (1 + jx.size()) + 2);
                     emit(uint16_t(0x2F08 | a));                 // MOVE.L An,-(A7)
                     emit(uint16_t(0x41FA | a << 9), {d16});     // LEA sub(PC),An
-                    emit(uint16_t(0x2F08 | a));                 // MOVE.L An,-(A7): the pointer
-                    if (f == 3) emit(uint16_t(0x7000 | dk << 9)); // MOVEQ #0,Dk
-                    emit(0x4EB7, jx);                           // JSR ([...,A7...])
+                    if (pushed) emit(uint16_t(0x2F08 | a));     // MOVE.L An,-(A7): the pointer
+                    else emit(uint16_t(0x21C8 | a), {uint16_t(kJsrPtr)});   // MOVE.L An,(kJsrPtr).W
+                    o_.insert(o_.end(), setup.begin(), setup.end());
+                    emit(0x4EB7, jx);                           // JSR ([...])
                     emit(0x6004);                               // BRA.S +4
                     emit(uint16_t(0x5080 | r_.below(8) << 9 | dn)); // sub: ADDQ.L #q,Dn
                     emit(0x4E75);                               // RTS
-                    emit(0x588F);                               // ADDQ.L #4,A7
+                    if (pushed) emit(0x588F);                   // ADDQ.L #4,A7
                     emit(uint16_t(0x205F | a << 9));            // MOVEA.L (A7)+,An
                     break;
                 }
@@ -1680,7 +1692,8 @@ int main(int argc, char** argv) {
                 fresh->overlayDowns = nat->overlayDowns;
                 fresh->overlayNowMoves = nat->overlayNowMoves;
                 fresh->overlaySpans = nat->overlaySpans;
-                fresh->pomDirectFullExt = nat->pomDirectFullExt;   // --fullext's proof counter
+                fresh->pomDirectFullExt = nat->pomDirectFullExt;   // --fullext's proof counters
+                fresh->pomDirectFullIndirect = nat->pomDirectFullIndirect;
                 fresh->setModel(m);
                 fresh->setFPUModel(fpuModelFor(m));
                 sav::Reader rd(blob.data(), blob.size());
@@ -2014,10 +2027,13 @@ int main(int argc, char** argv) {
     // operands itself (native040 refuses them and steps through it)
     if (gFullExt) {
         const std::string be = engine->backendName();
-        std::printf("[jit_program_fuzz] fullext: full-format operands formed by direct040 %llu\n",
-                    (unsigned long long)nat->pomDirectFullExt);
-        if ((be == "native040" || be == "direct040") && nat->pomDirectFullExt == 0) {
-            std::printf("[jit_program_fuzz] FAIL: the %s backend never formed a full-format operand\n", be.c_str());
+        std::printf("[jit_program_fuzz] fullext: full-format operands formed by direct040 %llu, "
+                    "of which memory-indirect JSR %llu\n",
+                    (unsigned long long)nat->pomDirectFullExt, (unsigned long long)nat->pomDirectFullIndirect);
+        if ((be == "native040" || be == "direct040") &&
+            (nat->pomDirectFullExt == 0 || (gExt && nat->pomDirectFullIndirect == 0))) {
+            std::printf("[jit_program_fuzz] FAIL: the %s backend never formed a full-format operand%s\n",
+                        be.c_str(), gExt ? " (or no memory-indirect JSR under --ext)" : "");
             return 1;
         }
     }
