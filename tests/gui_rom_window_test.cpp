@@ -75,6 +75,10 @@ bool windowShown(const char* title, ImRect* rect = nullptr) {
 // Frames until the worker is done (or 10 s), then two to settle the layout.
 template <class Draw>
 bool settle(headless::Context& ui, GuiRomState& st, Draw&& draw) {
+    // A frame first: on a fresh state it is the frame that starts the scan,
+    // which the loop must then wait for (a click into a running scan starts
+    // nothing — romWindowStartFetch refuses a second job).
+    ui.frame(draw);
     const auto until = Clock::now() + std::chrono::seconds(10);
     while (st.job && Clock::now() < until) {
         ui.frame(draw);
@@ -402,13 +406,17 @@ int main(int argc, char** argv) {
             return true;
         };
         auto draw = [&] { drawRomWindow(st, SnapMachine::MacII); };
-        settle(ui, st, draw);
+        check(settle(ui, st, draw) && st.scanned, "the real scan finishes first");
         const auto* mine = ui.findContaining("Download missing for Macintosh II");
         check(mine && ui.clickAt(mine->bb.GetCenter(), draw), "download the Mac II's dumps");
         check(settle(ui, st, draw), "the run finishes");
         check(st.fetched && st.fetched->saved == 0 && st.fetched->failed > 0 &&
                   !st.fetched->archiveError.empty(),
               "nothing installed, and the archive's reason is kept");
+        if (!st.fetched || st.fetched->failed == 0)
+            std::printf("    fetch result: %s; %zu URL(s) asked\n",
+                        st.fetched ? st.fetched->summary.c_str() : "(none: the fetch never started)",
+                        asked.size());
         bool archiveAsked = false, retroAsked = false;
         for (const std::string& u : asked) {
             archiveAsked |= u.find("archive.org") != std::string::npos;
