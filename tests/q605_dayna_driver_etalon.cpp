@@ -376,7 +376,11 @@ long countLiteral(const std::string& path, const char* needle) {
 // MacTCP configuration. What the guest does with a router it hears from
 // power-on is the question behind « EtherTalk on by default ».
 int main(int argc, char** argv) {
+#if defined(_WIN32)   // the UCRT refuses _IOLBF with size 0 (jit_program_fuzz.cpp)
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+#else
     std::setvbuf(stdout, nullptr, _IOLBF, 0);
+#endif
     const bool networkProbe = argc > 1 && std::string(argv[1]) == "rarp-net";
     const bool automatic = networkProbe || (argc > 1 && std::string(argv[1]) == "rarp");
 #ifdef _WIN32

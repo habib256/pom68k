@@ -1461,7 +1461,15 @@ struct Totals {
 }  // namespace
 
 int main(int argc, char** argv) {
-    std::setvbuf(stdout, nullptr, _IOLBF, 0);   // a crash keeps every line before it
+    // A crash keeps every line before it. [B] Microsoft's setvbuf reference:
+    // the UCRT has no line buffering (_IOLBF is full buffering) and takes a
+    // size below 2 for an invalid parameter, which ends the process with
+    // 0xc0000409 before main's first line: stdout is unbuffered there.
+#if defined(_WIN32)
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+#else
+    std::setvbuf(stdout, nullptr, _IOLBF, 0);
+#endif
     int model = 40;
     uint64_t seeds = 200, first = 1;
     uint32_t len = 48, raw = 30, slices = 4;
