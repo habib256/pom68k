@@ -60,7 +60,10 @@ le 68040 sur `direct040` (les gates JIT admis s'enregistrent). Bascule et
 Tout le reste (jalons produit, vitesse hors CPU, NeoST, dépôt) est après les
 deux phases, hors du chemin principal.
 
-**Reprendre ici (état au 2026-12-19, sur l'hôte x86-64 ; avant, 2026-12-17 sur le M4).**
+**Reprendre ici (état au 2026-12-22, sur l'hôte x86-64 ; avant, 2026-12-17 sur le M4).**
+Le 2026-12-22 (`CHANGELOG.md` 2026-12-22) : densité du code émis par
+`native040` sur x86-64 et table de pages devant `pomDirectProbe()` ; la
+suite est dans « JIT : suite de S4 » ci-dessous (« fait le 2026-12-22 »).
 Le 2026-12-18 sur l'hôte x86-64 (`CHANGELOG.md` 2026-12-18 (fourth) à
 (sixth)) : palier de release `m040|m030|etalon|jit` sur `cdf25d22`, aucun
 rouge ; `native040` porté sur x86-64 (machinerie commune, un émetteur par
@@ -309,6 +312,34 @@ son palier complet et se compare au précédent par `run_tier.py diff`
      exercée depuis le 2026-12-19 par `jit_program_fuzz --debt` (une dette
      de cycles posée aux frontières de tranche ; deux gates, `direct040` et
      `native040` ; `CHANGELOG.md` 2026-12-19).
+   - fait le 2026-12-22 sur l'hôte x86-64 (`CHANGELOG.md` 2026-12-22) :
+     les trames tardives de `native040` perdent au cache d'instructions,
+     pas aux entrées de suite (profil callgrind avec simulation de cache :
+     2,3 Ko de code par suite, un défaut de premier niveau toutes les
+     23 instructions ; le `memcmp` d'entrée, le chaînage et l'ordre de
+     l'index mesurés sans effet). L'émetteur x86-64 émet des suites 40 %
+     plus petites pour le même contrat : charge en trois instructions (horloge +
+     `budget.accumulated` dans un registre contre une limite, l'entrée en
+     dette passant par `pomNativeChargeDebt()`), cycles de données comptés
+     pour la sortie (`PostRec::cumD`), registre de base biaisé, sonde hors
+     ligne après les stubs. `pomDirectProbe()` répond d'abord par une table
+     des pages acceptées : le gain est celui de `direct040`. Restent, par
+     rendement attendu : prologue et queues de sortie émis une fois et
+     partagés (x86-64 d'abord) ; **dû sur un hôte AArch64** : la charge
+     compacte et les cycles comptés dans l'émetteur A64, qui garde les
+     formes d'avant (même contrat, les deux émetteurs ne se suivent plus
+     membre à membre dans `charge()` et la sonde) ; un seul TLB de données
+     pour la sonde et les suites ; le pas de `direct040` (≈ 280
+     instructions hôte par instruction 68k dans le moteur, `runLoad` en
+     tête). [F] des gates, antérieurs à ce travail : le refus d'une adresse
+     impaire au-dessus de l'octet par la sonde, et une page que la carte
+     donne en deux plages, ne sont vus par aucun jeu. Dû sur cet hôte :
+     `jit_program_fuzz_040_fine_test` a dépassé ses 900 s deux fois dans
+     `asset-none` (build sans LTO, à côté des autres jeux à tranches
+     fines ; 153 s seul, 553 s en moyenne dans `asset-none` sur l'arbre
+     principal) : lui donner les 1 800 s de ses voisins ; et le palier de
+     release LTO complet de cet arbre, qui n'a pas tenu dans la session
+     (paliers joués en build sans LTO, `STATUS.md` du 2026-12-22).
    Reste aussi la divergence de `MMU040::setTC`, qui
    vide l'ATC alors que MC68040UM § 3.7.4 dit le contraire (consignée, rien
    envoyé à Dirk pour l'instant). Historique de l'étape

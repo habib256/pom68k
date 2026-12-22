@@ -635,6 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-22 — `native040`'s late frames lose to the instruction cache, not to run entries: its x86-64 emitter emits runs 40 % smaller for the same contract; `pomDirectProbe()` answers from a table of accepted pages, which is `direct040`'s gain](#2026-12-22-native040-density)
 - [2026-12-18 (sixth) — GCC left three per-instruction helpers of the direct step out of line (95 calls in the release `jit_bench`); forced inline under GCC: −4.1 % for `direct040` on the x86-64 host, `native040` unchanged](#2026-12-18-gcc-inline)
 - [2026-12-18 (fifth) — `native040` on x86-64: the run machinery is shared, each host has its emitter; on the x86-64 host the Quadra 605 bench runs −66.1 % against `direct040` at 3 000 frames and −38.0 % at 8 000, fingerprints the interpreter's. Its six gates register on both hosts](#2026-12-18-native040-x64)
 - [2026-12-18 (fourth) — The release machine tier on the real x86-64 host, on `cdf25d22`: 480 gates executed, none red; against 2026-12-16, 479 verdicts equal and that day's three reds green](#2026-12-18-x64-release-tier)
@@ -1519,6 +1520,320 @@ Newest first.
 - **2026-07-14** — [M4.5: SingleStepTests/680x0 — 1 000 058 / 1 000 060](#2026-07-14--m45-singlesteptests680x0--1-000-058--1-000-060)
 - **2026-07-14** — [M4 complete: cycle-accurate boot hardware](#2026-07-14--m4-complete-cycle-accurate-boot-hardware)
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
+
+---
+
+<a id="2026-12-22-native040-density"></a>
+## 2026-12-22 — `native040`'s late frames lose to the instruction cache, not to run entries: its x86-64 emitter emits runs 40 % smaller for the same contract; `pomDirectProbe()` answers from a table of accepted pages, which is `direct040`'s gain
+
+The [census](#2026-12-19-native040-census) put 31 % of `native040`'s late
+frames in "the run machinery", and the [2026-12-20](#2026-12-20-fullext)
+entry named two next steps from it: a linked exit, and an exit that
+completes a change of flow outside the window. Neither is done. Three
+ceilings were measured first, and they sent the work elsewhere.
+
+**Ceilings** (x86-64 host, a scratch build: Release, native tuning, no LTO;
+`jit_bench`, Quadra 605, 8 000 frames, pinned, one binary with a
+temporary switch, mirrored order, every fingerprint the interpreter's):
+
+- **The entry's word compare is not the cost.** `enterable()` without its
+  `memcmp` for the runs whose words are in ROM: 20.28 and 20.07 s against
+  20.24 and 20.26 s. Without it for every run the machine diverges
+  (another fingerprint): the compare is what catches rewritten code.
+- **Chaining through a helper** (`jit/chain` on this tree), on the same
+  switch: 20.15 and 20.45 s against 20.61 and 20.27 s. As measured on
+  2026-12-20.
+- **Looking the slot up before `direct040`'s decode table**, with the
+  code pointer and the backoff in the slot: 19.74 s against 19.69 s.
+  Nothing. The in-process sampler had put 640 of 2 703 samples of
+  `nativeStep()` on that table's load; a sampler's instruction pointer
+  lands after the event that stalled, and this one was not a cache miss
+  on that table. Not merged.
+
+**What the time is** (callgrind with its cache and branch simulation,
+frames 5 000 to 5 300 of the same run, `--instr-atstart=no`; the last
+column weighs an instruction 1/3 cycle, a first-level miss 12 to 15, a
+mispredicted branch 17: a model, not a measurement):
+
+| | Instructions | I1 misses | D1 misses | Mispredicted | Share |
+|---|---|---|---|---|---|
+| Emitted code | 1.37 G | 60.4 M | 1.5 M | 10.1 M | 23 % |
+| Devices and board | 2.06 G | 20.6 M | 3.2 M | 11.0 M | 18 % |
+| `native040`'s C++ (step, exits) | 1.68 G | 9.0 M | 12.6 M | 17.7 M | 17 % |
+| Moira | 1.80 G | 22.9 M | 0.6 M | 7.8 M | 16 % |
+| `direct040`'s handlers | 0.99 G | 22.6 M | 0.6 M | 8.6 M | 12 % |
+| The seam (probe, guard, loop) | 1.13 G | 5.5 M | 1.5 M | 8.1 M | 9 % |
+
+(`memcmp` and `memset` 3 %, the compiler 2 %.) The emitted code runs about
+256 host instructions an entry (5.3 M entries in these frames) and misses
+the instruction cache once every 23 instructions: 11 lines an entry. A
+run is 2.3 KB of code (7 068 runs in 16.2 MB over the first 3 000 frames),
+on a 32 KB first-level cache; misses of the last level are negligible.
+The lever is the bytes an entry runs through.
+
+**1. The x86-64 emitter** (`JitBackendNative040X64.inl`). The contract of
+a run is unchanged; five forms are shorter.
+
+- **The charge.** `pomDirectCharge()`'s fast path gives
+  `budget.accumulated`'s even part to the clock. With `c0` the clock at
+  entry and `s = clock + budget.accumulated`, a fast charge is `s +=
+  cycles`, and at any boundary `budget.accumulated = (s ^ c0) & 1` and
+  `clock = s − budget.accumulated`: the clock keeps its parity. `r15`
+  holds `s`. `budget.accumulated` is 0 or 1 after a fast charge and an
+  instruction costs 2 cycles at least (`emit()` refuses to compile one
+  that does not), so every charge of a run entered with 0 or 1 is the fast
+  path. The deadline and the slice's end do not move inside a run, so
+  `r14` holds the lower of the two, raised to the clock's parity, and
+  `clock >= limit` is `s >= r14`. A charge is `lea r15, [r15 + r13*f +
+  cycles]`, a compare and a branch: 14 bytes, where it was 68 and more
+  (thirteen instructions, three branches, a store to `budget.stalled`).
+  The stub finds whether the deadline or the slice's end was reached. The
+  exits store the clock and the budget, and clear `budget.stalled` when
+  the sum moved.
+- **An entry in debt** (`budget.accumulated` negative) gets a limit every
+  sum reaches. Its first charge goes to the stub, which calls
+  `CpuSeam::pomNativeChargeDebt()` with the cycles since the entry:
+  `pomDirectCharge()` on the CPU's own clock and budget, which the run
+  has not touched, its stalled branch included
+  (`pomDirectChargeStalled()`). The run ends after that instruction. No
+  charge inside a run takes the stalled path any more, so the emitter has
+  no stalled stub; the `--debt` set still fails unless runs took it.
+- **The data ATC counter.** Each data cycle steps it when the MMU is on,
+  and nothing reads it inside a run. The cycles are counted at compile
+  time (`dataCycles()`), stored in the exit's record (`PostRec::cumD`,
+  `loopD` for a loop's iteration) and added by `pomNativeExit()`, as the
+  instruction ATC's `cumF` already was. No code in line, where each
+  access had about 32 bytes of it. The out-of-line probe is called with
+  no cycles to make.
+- **The base register** is the CpuSeam plus `bias()`, the middle of the
+  data registers: the register file, the flags, the program counters, the
+  queue and the budget are a byte's displacement away, three bytes less
+  an access.
+- **The probe.** The out-of-line call sits after the run's stubs
+  (`emitCold()`), off the lines the hits run through. The inline TLB
+  compares the entry's page with the page of the operand's last byte, so
+  an operand that crosses a page finds another tag and the separate
+  range test is gone.
+
+The AArch64 emitter is not changed. It keeps the forms these replace,
+which are the same contract, and it ignores `cumD` (0). The two emitters
+no longer follow each other member for member in `charge()` and the
+probe; the x86-64 file's header says so. Porting them is owed on an
+AArch64 host, where it can run. `clang --target=aarch64-linux-gnu
+-fsyntax-only` on `JitBackendDirect040.cpp` reports the same two errors of
+this host's x86 headers as before.
+
+What it emits, the same runs compiled (the development counters):
+
+| Frames | | Runs compiled | Bytes | A run | Buffer drops |
+|---|---|---|---|---|---|
+| 3 000 | before | 7 068 | 16.23 MB | 2 296 | 0 |
+| 3 000 | after | 7 068 | 9.67 MB | 1 368 | 0 |
+| 8 000 | before | 81 805 | 223.6 MB | 2 734 | 6 |
+| 8 000 | after | 59 052 | 95.0 MB | 1 609 | 2 |
+
+A run is 40 % smaller (−40.4 % at 3 000 frames, where no buffer is
+dropped). Over 8 000 frames the bytes compiled fall by 57.5 %, because
+the 32 MB buffer is dropped twice instead of six times and 22 753 runs
+are not compiled again. The emitter's commit (`836a9740`) says "57 %
+less code" in its subject: that is this total, not the size of a run.
+callgrind on the same 300 frames: 0.93 G instructions in emitted code
+instead of 1.37 G, 39.5 M instruction-cache misses instead of 60.4 M
+(7 lines an entry).
+
+**2. `pomDirectProbe()`** (`JitCpuSeam.h`, shared; `direct040` is the
+68040's default backend). The second profile showed the probe at 142
+instructions a call, 113 of them on the path where every memo answers,
+for 5.4 M calls in 300 frames. It now asks a table first: 64 logical 4 KB
+pages a direction whose accesses it accepted, each with the host address
+and the physical address of the page's byte 0.
+
+- An entry is valid under `pomNativeDataKey()`, the key `native040`'s own
+  data TLB already uses: the data translation epoch, the map generation,
+  the dtlb flush epoch, the supervisor bit, the probe's preconditions,
+  the MMU's enable. Every condition of the probe is the page's, except
+  the operand's alignment and span, which the table tests.
+- An entry is filled only when the span memo holds the whole page as one
+  host span.
+- An entry carries the count of the key's moves it was filled under; a
+  moved key empties the table by moving the count. A first version
+  cleared the table instead: 2 KB at every data-ATC insertion, which the
+  late frames make about once every 39 run entries.
+
+`native040`'s own TLB is separate: its entries carry the data ATC step at
+the offset the AArch64 emitter reads. Making the two one table is open.
+
+**Measured**, scratch build, as above (seconds; the fingerprints are
+`ab22180f604bf087` at 3 000 frames and `fc197b1a5905735e` at 8 000, the
+interpreter's). The emitter's rows compare two binaries, both with the
+development counters on; the table's rows compare the binary before it
+with the one after.
+
+| | Before | After | |
+|---|---|---|---|
+| `native040`, 8 000 frames, the emitter | 20.18, 20.29 | 18.84, 18.75 | −7.1 % |
+| `native040`, 3 000 frames, the emitter | 2.81 | 2.51 | −10.7 % |
+| `direct040`, 3 000 frames, the probe's table | 8.03, 8.13 | 7.84, 7.75 | −3.5 % |
+| `native040`, 8 000 frames, the probe's table | 18.58, 18.55 | 18.75, 18.76 | +1.0 % |
+
+With the table cleared at each key move, the first version: `direct040`
+33.07 and 33.17 s against 31.95 and 31.84 s at 8 000 frames (−3.7 %), and
+`native040` 18.60 and 18.84 s against 18.98 and 18.95 s (+1.3 %). The
+`native040` rows of the probe's table are inside what a layout change
+moves between two binaries (1.5 to 2.3 %,
+[2026-12-19 (second)](#2026-12-19-native040-census)); they are not
+established as a loss.
+
+**Measured in the release configuration** (LTO and native tuning, the
+project's default; `jit_bench` built from the tree before and from this
+one, pinned, the two binaries alternated and the order mirrored; seconds,
+two runs each; every fingerprint the interpreter's). The host was not
+quiet: a tier's serial etalons ran beside, and the interpreter is about
+7 % slower than in the [2026-12-20](#2026-12-20-fullext) table.
+
+| Frames | Engine | Before | After | |
+|---|---|---|---|---|
+| 3 000 | interpreter | 11.42, 11.25 | 11.37, 11.24 | −0.2 % |
+| 3 000 | `direct040` | 9.20, 9.05 | 8.79, 8.74 | −3.9 % |
+| 3 000 | `native040` | 2.99, 3.08 | 2.80, 2.78 | −8.2 % |
+| 8 000 | interpreter | 42.42, 42.68 | 41.94, 42.11 | −1.2 % |
+| 8 000 | `direct040` | 35.89, 36.11 | 34.32, 34.41 | −4.5 % |
+| 8 000 | `native040` | 21.64, 22.01 | 20.72, 20.79 | −4.9 % |
+
+The interpreter's rows are the same code in two binaries: what a layout
+moves, and the noise of this host. Against the interpreter in the same
+pass, `direct040` now takes 22.5 % less time at 3 000 frames and 18.2 %
+less at 8 000, `native040` 75.3 % and 50.6 % less.
+
+**Proof.** No gate changed; no option was added to the fuzzer.
+
+- `native040`, the scratch build, the five sets at their gates' seed
+  counts: plain 1 000, `--smc` 1 000, modes 600, `--debt` 100 (64 973
+  stalled charges, all through `pomNativeChargeDebt()`), `--fullext` 200.
+  The three locksteps: Quadra 605 5 000 000 steps, Quadra 700 and Duo 280
+  2 000 000 steps under a jitter of 600, clock and RAM identical. These
+  ran on the emitter's commit. On the final tree: the Quadra 605 lockstep
+  again, under `native040` and under `direct040`, 5 000 000 steps
+  identical each; the two board locksteps are in the `m040` tier below.
+- Mutations of the emitter, 100 seeds unless said:
+  - a debt entry given the ordinary limit: `--debt` fails, and counts no
+    stalled charge in a run;
+  - `budget.stalled` not cleared at the exit: `--debt`, 20 failures;
+  - the debt charge's deadline verdict ignored: `--debt`, 19;
+  - `cumD` not added: plain, 20;
+  - the loop's `loopD` not added: plain passes at 100 seeds and fails at
+    the gate's 1 000 (3);
+  - the TLB's tag taken from the operand's first byte: plain 2,
+    `--pagecross` 1;
+  - the stub's deadline test inverted: modes, 20;
+  - `budget.accumulated` stored as 0: plain, 20.
+- `direct040`, the probe's table, seven sets: plain 400, the combined MMU
+  set 400, `--tcflip` 300, `--atcset` 300, `--pagecross` 300, `--overlay`
+  300, `--smc --ext` 300. Mutations of the table:
+  - the key not tested: five sets fail (20, 20, 20, 13, 9);
+  - the count of the key's moves not tested: five sets fail (20 each);
+  - the span's last page not tested: `--atcset` 1, `--pagecross` 1,
+    `--tcflip` 2.
+- [F] Two refusals of the probe have no gate, and had none before this
+  change:
+  - **An odd address above a byte.** Removing the refusal from the table
+    and from the memos passes six sets (plain, combined, `--tcflip`,
+    `--atcset`, `--pagecross`, `--mmu --ext`). Either a gate is
+    missing or the refusal is only conservative. Settled by: counting the
+    translations and bus cycles of Moira's split access at an odd address
+    under the MMU, then a template that reaches one.
+  - **A page the board gives in two spans.** Filling the table without
+    the whole-page test passes seven sets: the fuzzer's map has no span
+    that ends inside a page. Settled by: a board span boundary inside a
+    4 KB page in `jit_program_fuzz --overlay`.
+- The CI's configuration (Release, `-Werror`, no LTO) builds
+  `pom68k_core`, `jit_program_fuzz` and `jit_backend_test` clean;
+  `jit_backend_test` passes.
+
+**Validation** (x86-64 host). A full release relink did not fit: under
+LTO this host relinks its 296 binaries at two to four a minute. The
+tiers ran in the scratch worktree's build of the merged tree (`037680a7`:
+Release, native tuning, no LTO), as the plain-build tiers of 2026-12-18
+did; in the release configuration only `jit_bench` was built, for the
+table above. `STATUS.md` has the rows.
+
+- `-L m040` under `native040` (`POM68K_JIT_BACKEND=native040`), `-j8`:
+  114 of 114 executed, none soft-skipped, none red, 4 806 s. HOST BUSY:
+  the release relink, then `asset-none`, ran beside.
+- `-L m040` under the default backend (`direct040`), `-j12`: 114 of 114
+  executed, none soft-skipped, none red, 3 880 s.
+- `asset-none`, twice: at `-j5` beside that first tier, then at `-j6` on
+  the tree with this entry's documents. 213 of 214, then 212 executed
+  and `dir2hfs_selftest` soft-skipped (the worktree has no
+  `.venv-tools`). Both times `jit_program_fuzz_040_fine_test` timed out
+  at 900 s; no set reported a divergence.
+  - The gate takes 128 to 134 s in the recorded machine tiers, and 553 s
+    on average over the main tree's ten `asset-none` runs, where the
+    other fine-slice sets run beside it: it has been at 60 % of its
+    budget.
+  - This plain build is slower under that load: the modes set took
+    1 185 s in the second run, against 823 s on average.
+  - Alone on this tree, through the tier runner: green in 153 s. Its
+    command by hand: 146 s. A tenth of its seeds: 15.1 s before the
+    probe's table, 14.3 s after.
+  - The `--debt` set had measured the same factor beside `asset-none`
+    ([2026-12-19 (second)](#2026-12-19-native040-census): 28 s alone,
+    205 s there). Open: its 900 s, where its siblings have 1 800.
+- The 68040 rows of the `jit` label that no tier above runs, on the final
+  tree: the Quadra 605 lockstep under `auto`, `direct040`, `native040`,
+  with blocks and without accesses, and the six `jit_sst68040*` sets. 11
+  of 11.
+- `docs_test`, `config_test` and `file_size_budget_test` passed in that
+  second `asset-none` run, on the tree that holds this entry.
+- The AArch64 emitter is exercised against the shared changes
+  (`PostRec`'s two fields, `StubKind::Limit`, `pomNativeExit()`'s
+  parameter, the probe's table) by the nightly's aarch64 leg, not here.
+
+**Where the default backend's time is** (callgrind, the same 300 frames
+under `direct040` with the probe's table): 15.0 G instructions for 40.0 M
+steps, of which `direct040`'s handlers 8.2 G and the seam 2.8 G: some 280
+host instructions a guest instruction in the engine. By call:
+
+| | Calls | Instructions a call |
+|---|---|---|
+| `runLoad` | 7.9 M | 214 |
+| `runMoveMM` | 2.4 M | 298, and 132 in its store |
+| `runStore` | 1.9 M | 240, and 139 in its store |
+| `runMovem` | 0.9 M | 839 |
+| `pomDirectProbe()`, the three-argument form, not inlined | 11.7 M | 59 |
+| `pomDirectProbeMemo()` (the table missed: 15 % of the probes) | 1.8 M | 167 |
+| `pomDirectCharge()` | 24.0 M | 17 |
+| `CodeGuard::note()`, with no block to guard under this backend | 10.7 M | 23 |
+| `pomDirectReadExt()` | 11.1 M | 19 |
+
+`Direct040Backend::step`'s indirect call mispredicts 35.9 M times in the
+simulator's model. Nothing was done with this.
+
+**Next**, from these measurements:
+1. The run's prologue and its exit tails are the same bytes in every run.
+   Emitted once a code buffer and shared (local branch `jit/tails`,
+   `5ac2a974`: a run is entered through a common prologue and leaves by an
+   absolute jump to common tails; x86-64 only, the entry call gains an
+   indirection in the shared C++), the simulator counts 30.3 M
+   instruction-cache misses in emitted code instead of 39.5 M on the same
+   300 frames. Its short fuzz sets pass (plain 150 seeds, `--smc` 150,
+   modes 100, `--debt` 100). Wall time, the scratch build before and
+   after, one serial etalon running beside: 20.21 and 20.57 s against
+   19.60 and 19.89 s at 8 000 frames (−3.2 %), 2.76 and 2.56 s against
+   2.52 and 2.52 s at 3 000. Its gates are not run; it is not merged.
+2. The compact charge and the counted data cycles on AArch64, on a host
+   that runs them.
+3. One data TLB for the probe and the runs.
+4. `direct040`'s step, from the table above. A first cut is on the local
+   branch `jit/direct-step` (`6893bcf8`): the write guard knows when it
+   guards nothing (`CodeGuard::live`) and `pomDirectNote()` tests that in
+   line; the probe's three-argument form is inlined. The simulator counts
+   14.21 G instructions on the same 300 frames instead of 15.00 G
+   (−5.3 %), the fingerprint unchanged. Wall time at 3 000 frames, two
+   build directories, one serial etalon beside: 8.17 and 8.14 s against
+   7.92 and 7.85 s (−3.3 %). No gate was run on it; it is not merged.
+   Then the charge and `readExt` out of line, and `runLoad` itself.
+5. The two [F] gaps above, as fuzz templates.
 
 ---
 

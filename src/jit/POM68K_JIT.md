@@ -111,6 +111,17 @@
 > host −66.1 % and −38.0 % (`CHANGELOG.md` 2026-12-18 (fifth)); not
 > `auto`'s choice yet (`CHANGELOG.md` 2026-12-17 (night), 2026-12-18 and
 > its (later) and (third)). Gates: `cmake/Pom68kJitNativeGates.cmake`.
+> Since 2026-12-22 the x86-64 emitter emits runs 40 % smaller for that
+> contract (1.37 KB a run instead of 2.30): a charge is three instructions
+> (`clock + budget.accumulated` in one register against the lower of the
+> deadline and the slice's end; an entry in debt charges through
+> `CpuSeam::pomNativeChargeDebt()` and ends the run), the data ATC
+> counter's steps are counted for the exit (`PostRec::cumD`), and the
+> out-of-line probe sits after the stubs. The AArch64 emitter keeps the
+> earlier forms, the same contract. `CpuSeam::pomDirectProbe()` answers
+> from a table of the 4 KB pages it accepted before its memos, for
+> `direct040`'s handlers and the runs' out-of-line probes
+> (`CHANGELOG.md` 2026-12-22).
 
 A **second execution engine**, living beside the Moira interpreter and never
 in front of it. It is the default on the fully proved 68040 family **and,
