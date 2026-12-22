@@ -174,6 +174,7 @@ private:
     struct PostRec {
         uint32_t pc = 0, target = 0, pc0Done = 0, prevPc0 = 0, lastPc0 = 0;
         uint32_t f = 0, cumF = 0, count = 0, loopLen = 0, loopF = 0;
+        uint32_t cumD = 0, loopD = 0;   // data cycles an exit owes the data ATC counter (the x86-64 emitter's)
         uint16_t ird = 0, irc = 0;
         uint8_t words = 0;           // 0 the static ird/irc, 1 read at target, 2 read at the RTS/JSR target
         uint8_t prev = 0;            // 0 prevPc0, 1 the CPU's, 2 lastPc0 after a back edge else the CPU's
@@ -380,10 +381,11 @@ private:
         unsigned f = 0;            // its fetches (its narrow-port penalty)
         unsigned cumF = 0;         // fetches since the iteration began
         unsigned count = 0;        // instructions since the iteration began
+        unsigned cumD = 0;         // data cycles since the iteration began, left to the exit
         bool fclData = false;      // FC pins left at user data, not user program
         bool iplAfterCharge = false; // BFxxx Dn: its charge precedes its last prefetch
     };
-    enum class StubKind : uint8_t { Exit, Due, Slow, Refuse0 };
+    enum class StubKind : uint8_t { Exit, Due, Slow, Refuse0, Limit };
     struct Stub { int label; StubKind kind; Post post; int cont = -1; uint32_t idx = 0; };
 
     static bool compilable(Op o) { return nativeCompilable(o); }

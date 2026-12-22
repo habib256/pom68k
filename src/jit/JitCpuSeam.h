@@ -321,7 +321,7 @@ public:
     // pomDirectEnd()'s program counters, or, at the deadline, the handler
     // between them as pomDirectCharge() runs it.
     void pomNativeExit(u32 pc, u16 ird, u16 irc, u32 pc0Done, u32 prevPc0, u32 f, u32 cumF,
-                       bool fclData, bool due, bool iplAfterCharge = false) {
+                       bool fclData, bool due, bool iplAfterCharge = false, u32 cumD = 0) {
         if constexpr (MOIRA_EMULATE_FC) fcl = fclData ? moira::FC::USER_DATA : moira::FC::USER_PROG;
         reg.pc = pc;
         queue.ird = ird;
@@ -329,6 +329,7 @@ public:
         readBuffer = irc;
         budget.penalty = (fetchWindow.narrow ? 4 : 0) * int(f);
         mmu.mmu040.icounter = u8((mmu.mmu040.icounter + (fetchWindow.atc ? cumF : 0)) & 3);
+        if (cumD && mmu.isEnabled()) mmu.mmu040.dcounter = u8((mmu.mmu040.dcounter + cumD) & 3);
         reg.ipl = ipl;
         if (!due) {
             reg.prev_pc0 = pc0Done;
@@ -361,6 +362,20 @@ public:
             if (clock >= *pomBatchDeadline) return 2;
         }
         return clock >= pomDirectTarget ? 1 : 0;
+    }
+    // pomDirectCharge() for a native run entered in debt, at its first
+    // charge: the same arithmetic on the clock and the budget, the handler
+    // left to the caller's exit. 2: the deadline is reached; else 1.
+    int pomNativeChargeDebt(int cycles) {
+        budget.accumulated += cycles;
+        if (budget.accumulated >= 2) {
+            const int step = budget.accumulated & ~1;
+            budget.accumulated -= step;
+            budget.stalled = 0;
+            clock += step;
+            return clock >= *pomBatchDeadline ? 2 : 1;
+        }
+        return pomDirectChargeStalled() == 2 ? 2 : 1;
     }
     // The stalled branch taken, by pomDirectCharge() (direct040's steps) and
     // by pomDirectChargeStalled() (native runs only): jit_program_fuzz
