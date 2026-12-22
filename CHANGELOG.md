@@ -1768,8 +1768,8 @@ table above. `STATUS.md` has the rows.
   executed, none soft-skipped, none red, 3 880 s.
 - `asset-none`, twice: at `-j5` beside that first tier, then at `-j6` on
   the tree with this entry's documents. 213 of 214, then 212 executed
-  and `dir2hfs_selftest` soft-skipped (the worktree has no
-  `.venv-tools`). Both times `jit_program_fuzz_040_fine_test` timed out
+  and `dir2hfs_selftest` soft-skipped (`machfs` is not installed on
+  this host; the main tree skips it too). Both times `jit_program_fuzz_040_fine_test` timed out
   at 900 s; no set reported a divergence.
   - The gate takes 128 to 134 s in the recorded machine tiers, and 553 s
     on average over the main tree's ten `asset-none` runs, where the
@@ -1789,6 +1789,17 @@ table above. `STATUS.md` has the rows.
   of 11.
 - `docs_test`, `config_test` and `file_size_budget_test` passed in that
   second `asset-none` run, on the tree that holds this entry.
+- Release configuration, the same evening on `6ce7a8dd`, after the full
+  LTO relink of `build/` (52 minutes at `-j8`):
+  - `asset-none`, `-j6`: 213 of 214 executed, none red,
+    `dir2hfs_selftest` soft-skipped. `jit_program_fuzz_040_fine_test`
+    passed in 895 s of its 900 s: the budget is owed.
+  - `-L 'm040|m030|etalon|jit'`, `-j12`
+    (`20261222-205028-6ce7a8dd`): 492 executed, none red, 11 295 s. By
+    `run_tier.py diff` against the tier of 2026-12-20
+    (`20261220-030548-2b0df29c`): 500 verdicts equal, median time ×1.02.
+    The 8 soft-skips are that tier's: the `.moof` and 1.44 MB media
+    this host's `disks35/` lacks.
 - The AArch64 emitter is exercised against the shared changes
   (`PostRec`'s two fields, `StubKind::Limit`, `pomNativeExit()`'s
   parameter, the probe's table) by the nightly's aarch64 leg, not here.

@@ -337,9 +337,11 @@ son palier complet et se compare au précédent par `run_tier.py diff`
      `jit_program_fuzz_040_fine_test` a dépassé ses 900 s deux fois dans
      `asset-none` (build sans LTO, à côté des autres jeux à tranches
      fines ; 153 s seul, 553 s en moyenne dans `asset-none` sur l'arbre
-     principal) : lui donner les 1 800 s de ses voisins ; et le palier de
-     release LTO complet de cet arbre, qui n'a pas tenu dans la session
-     (paliers joués en build sans LTO, `STATUS.md` du 2026-12-22).
+     principal) et y a passé en 895 s sur l'arbre de release : lui donner
+     les 1 800 s de ses voisins. Le palier de release LTO complet est
+     joué sur `6ce7a8dd` (`asset-none` 213 exécutés ; `m040|m030|etalon|jit`
+     492 exécutés, aucun rouge, 500 verdicts égaux à ceux du 2026-12-20 ;
+     `STATUS.md` du 2026-12-22).
    Reste aussi la divergence de `MMU040::setTC`, qui
    vide l'ATC alors que MC68040UM § 3.7.4 dit le contraire (consignée, rien
    envoyé à Dirk pour l'instant). Historique de l'étape
