@@ -447,12 +447,68 @@ public:
     bool pomDirectLastDevice = false;
     u32 pomDirectLastPhys = 0;
 
+    // The 4 KB logical pages whose accesses the probe below accepted, per
+    // direction: an access inside one (even above a byte) is accepted
+    // again for as long as nothing the probe reads has moved, which is
+    // pomNativeDataKey() — every condition of the probe is the page's (the
+    // TT match on A31-A24, the ATC entry and its status, the device page)
+    // except the operand's own alignment and span, and an entry is filled
+    // only when the board's dataSpan() gave the whole page as one host
+    // span. An entry holds the host address of the page's byte 0 minus its
+    // logical address (pomProbeTlbPhys the physical address likewise), and
+    // the count of the key's moves it was filled under: a moved key
+    // empties the table by moving the count. A cache of a deduction, not
+    // state: the memos below answer the same, in about a hundred
+    // instructions an access where this takes twenty.
+    // kPomProbeTlb false asks them at every access (an A/B switch).
+    static constexpr bool kPomProbeTlb = true;
+    struct PomProbeTlbEntry { u32 page = ~0u; u32 gen = 0; uintptr_t delta = 0; };
+    static constexpr u32 kPomProbeTlbSize = 64;
+    PomProbeTlbEntry pomProbeTlb[2][kPomProbeTlbSize];
+    u32 pomProbeTlbPhys[2][kPomProbeTlbSize] = {};
+    u32 pomProbeTlbGen = 1;
+    PomNativeDataKey pomProbeTlbKey{};
+
     uint8_t* pomDirectProbe(u32 logical, u32 size, bool write) {
         u32 phys;
         return pomDirectProbe(logical, size, write, phys);
     }
     // ...and the physical address of `logical`, for the write guard
-    uint8_t* pomDirectProbe(u32 logical, u32 size, bool write, u32& phys) {
+    POM_SEAM_INLINE uint8_t* pomDirectProbe(u32 logical, u32 size, bool write, u32& phys) {
+        if constexpr (kPomProbeTlb) {
+            const u32 page = logical >> 12, i = page & (kPomProbeTlbSize - 1);
+            const PomProbeTlbEntry& e = pomProbeTlb[write][i];
+            if (e.page == page && e.gen == pomProbeTlbGen && ((logical + size - 1) >> 12) == page &&
+                !(size > 1 && (logical & 1)) && pomNativeDataKeyHolds(pomProbeTlbKey)) [[likely]] {
+                phys = logical + pomProbeTlbPhys[write][i];
+                return reinterpret_cast<uint8_t*>(e.delta + logical);
+            }
+        }
+        return pomDirectProbeMiss(logical, size, write, phys);
+    }
+    // The memos' answer, and the page's entry when they accepted
+    uint8_t* pomDirectProbeMiss(u32 logical, u32 size, bool write, u32& phys) {
+        uint8_t* p = pomDirectProbeMemo(logical, size, write, phys);
+        if (!p || !kPomProbeTlb || !kPomSpanMemo) return p;
+        if (!pomNativeDataKeyHolds(pomProbeTlbKey)) {
+            pomProbeTlbKey = pomNativeDataKey();
+            if (++pomProbeTlbGen == 0) {   // the count wrapped: no entry may look current
+                for (auto& dir : pomProbeTlb) for (auto& e : dir) e = {};
+                pomProbeTlbGen = 1;
+            }
+        }
+        // the span memo the probe just used or filled: the page as one span
+        const u32 lo = phys & ~0xFFFu;
+        const PomDirectSpanMemo& sm = pomDirectSpanMemo[write][(phys >> 12) & 15];
+        if (sm.page == (phys >> 12) && sm.gen == pomJitMmuGen && sm.base == lo && sm.len >= 4096 &&
+            sm.host + (phys - lo) == p) {
+            const u32 page = logical >> 12, i = page & (kPomProbeTlbSize - 1);
+            pomProbeTlb[write][i] = {page, pomProbeTlbGen, reinterpret_cast<uintptr_t>(sm.host) - (uintptr_t(page) << 12)};
+            pomProbeTlbPhys[write][i] = lo - (page << 12);
+        }
+        return p;
+    }
+    uint8_t* pomDirectProbeMemo(u32 logical, u32 size, bool write, u32& phys) {
         pomDirectLastDevice = false;
         if (size > 1 && (logical & 1)) return nullptr;
         if (fcSource != 0 || dataCycle.completed) return nullptr;

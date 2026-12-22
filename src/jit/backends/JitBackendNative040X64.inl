@@ -783,9 +783,6 @@
         std::vector<XStub> stubs;
         cold_.clear();
         dcyc_ = 0;
-        // The data cycles of items 0..i, and the item being emitted
-        std::vector<unsigned> cumDv(static_cast<size_t>(n));
-        int cur = 0;
         std::vector<Label*> bodyL(static_cast<size_t>(n));
         for (int i = 0; i < n; i++) bodyL[size_t(i)] = a.fresh();
         Label& ret0 = *a.fresh();
@@ -824,6 +821,9 @@
         a.movRI(XReg::RDX, s.base); a.aluRR(AOp::SUB, Sz::L, XReg::RDX, XReg::RCX);
         a.leaIdx(kHost, XReg::RAX, XReg::RDX, 1, 0);
 
+        // The state after item i, asked for once its code is emitted (or,
+        // by a refusal before the next item, before that one's): the data
+        // cycles counted so far are the ones made up to there
         auto linearPost = [&](int i) {
             const Item& it = items[size_t(i)];
             Post p;
@@ -834,7 +834,7 @@
                 const unsigned k = (t - s.base) / 2;
                 p.pc = t + 2; p.ird = word(s, k); p.irc = word(s, k + 1);
                 p.pc0Done = it.pc0; p.prevIdx = i - 1; p.f = 2; p.cumF = it.cumF; p.count = unsigned(i) + 1;
-                p.cumD = i < cur ? cumDv[size_t(i)] : dcyc_;
+                p.cumD = dcyc_;
                 return p;
             }
             const unsigned k = (it.next - s.base) / 2;
@@ -842,7 +842,7 @@
             p.pc0Done = it.pc0; p.prevIdx = i - 1; p.f = it.fetches; p.cumF = it.cumF; p.count = unsigned(i) + 1;
             p.fclData = it.fclData;
             p.iplAfterCharge = it.d.op == Op::BitFieldD;
-            p.cumD = i < cur ? cumDv[size_t(i)] : dcyc_;
+            p.cumD = dcyc_;
             return p;
         };
         // A refusal before item i: the state after item i - 1
@@ -863,8 +863,6 @@
         for (int i = 0; i < n; i++) {
             const Item& it = items[size_t(i)];
             const DirectInstr& d = it.d;
-            cur = i;
-            if (i > 0) cumDv[size_t(i) - 1] = dcyc_;
             // charge()'s premise: 2 cycles at least (a shift's and a bit
             // field's come from their helpers: 6 and more)
             if (d.op != Op::ShiftD && d.op != Op::BitFieldD && !terminator(d.op) && cyclesOf(s, it) < 2) return false;
