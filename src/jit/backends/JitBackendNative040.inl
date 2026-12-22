@@ -262,10 +262,12 @@ private:
         return static_cast<Native040Backend*>(static_cast<Backend*>(c->pomDirectBackend));
     }
 
+    int (*enter_)(CpuSeam*, void*) = nullptr;
     void dropAll() {
         for (Slot& s : slots_) s = Slot{};
         runs_.clear();
         if (bufReady_) buf_.reset();
+        commonsDropped();
     }
 
     // The engine's direct step: a run where one is compiled and its entry
@@ -331,7 +333,8 @@ private:
             if constexpr (kStats) st_.notEnterable++;
             return 0;
         }
-        const int k = rec->code(&cpu);
+        // through the emitter's common prologue where it has one
+        const int k = enter_ ? enter_(&cpu, reinterpret_cast<void*>(rec->code)) : rec->code(&cpu);
         if (k) [[likely]] { rec->zeros = 0; rec->level = 0; }
         else if (++rec->zeros >= kZeroLimit) {
             rec->zeros = 0;
@@ -544,6 +547,7 @@ private:
         if (cpu.getIRD() != items[0].op) return false;
 
         rec.posts.clear();
+        if (!commons()) return false;
         std::vector<uint8_t>& code = code_;
         if (!assemble(Run{pc0, lo, sn.words, sn.bytes}, items, loop, rec.posts, code)) return false;
         if (buf_.used() + code.size() + 64 > buf_.capacity()) { if constexpr (kStats) st_.drops++; dropAll(); return false; }

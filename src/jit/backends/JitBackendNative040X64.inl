@@ -65,7 +65,7 @@
                           kHost = XReg::RBP, kSum = XReg::R15;
     static constexpr XReg T9 = XReg::R8, T10 = XReg::R9, T11 = XReg::R10, T12 = XReg::R11;
     static constexpr XReg kAddr = XReg::RSI, kRes = XReg::RAX;
-    static constexpr int32_t kXScratch = 0, kXTarget = 8, kXClock0 = 16, kXSum0 = 24, kXIdx = 32, kXFrame = 40;
+    static constexpr int32_t kXScratch = 0, kXTarget = 8, kXClock0 = 16, kXSum0 = 24, kXIdx = 32, kXPosts = 40, kXFrame = 56;
 
     // rbx is the CpuSeam plus bias(): the data registers' middle, so that
     // the register file, the flags, the program counters, the queue and
@@ -779,17 +779,31 @@
         return exitAt(c, idx, iters, dyn, posts, true);
     }
 
-    bool emit(Asm& a, const Run& s, const std::vector<Item>& items, bool loop, std::vector<PostRec>& posts) const {
-        const int n = int(items.size());
-        unsigned loopF = 0;
-        std::vector<XStub> stubs;
-        cold_.clear();
-        dcyc_ = 0;
-        std::vector<Label*> bodyL(static_cast<size_t>(n));
-        for (int i = 0; i < n; i++) bodyL[size_t(i)] = a.fresh();
-        Label& ret0 = *a.fresh();
-
-        // Prologue: six pushes and 40 bytes keep rsp 16-byte aligned at every call
+    // ── What every run shares ───────────────────────────────────────────
+    // The prologue and the exit tails are the same bytes whatever the run:
+    // emitted once a code buffer (commons(), again after dropAll()), they
+    // stay in the instruction cache while the runs go through it. A run is
+    // entered through `enter` (rdi the CpuSeam, rsi the run's code) and
+    // leaves through `limit` (a charge reached r14), `exit` (a plain exit)
+    // — esi the post's index, r8 the run's posts — or `ret0` (nothing
+    // retired).
+    struct Commons { const uint8_t* enter = nullptr; const uint8_t* limit = nullptr; const uint8_t* exit = nullptr; const uint8_t* ret0 = nullptr; };
+    Commons cm_;
+    bool cmReady_ = false;
+    void commonsDropped() { cmReady_ = false; enter_ = nullptr; }
+    bool commons() {
+        if (cmReady_) return true;
+        if (asmBuf_.size() < kAsmBytes) asmBuf_.resize(kAsmBytes);
+        auto ap = std::make_unique<Asm>(asmBuf_.data(), asmBuf_.size());
+        Asm& a = *ap;
+        Label& limitL = *a.fresh();
+        Label& exitL = *a.fresh();
+        Label& dueL = *a.fresh();
+        Label& debtL = *a.fresh();
+        Label& exitStored = *a.fresh();
+        Label& dueStored = *a.fresh();
+        Label& ret0L = *a.fresh();
+        // enter: six pushes and 56 bytes keep rsp 16-byte aligned at every call
         a.push(XReg::RBX); a.push(XReg::RBP); a.push(XReg::R12); a.push(XReg::R13);
         a.push(XReg::R14); a.push(XReg::R15);
         a.aluRI(AOp::SUB, Sz::Q, XReg::RSP, kXFrame);
@@ -818,6 +832,99 @@
             a.movRI64(kLimit, 0x8000000000000000ull);
             a.bind(ok);
         }
+        a.jmpR(XReg::RSI);
+
+        auto epilogue = [&] {
+            a.aluRI(AOp::ADD, Sz::Q, XReg::RSP, kXFrame);
+            a.pop(XReg::R15); a.pop(XReg::R14); a.pop(XReg::R13); a.pop(XReg::R12);
+            a.pop(XReg::RBP); a.pop(XReg::RBX);
+            a.ret();
+        };
+        // The clock in rcx and budget.accumulated in eax, from r15 (charge())
+        auto budgetOf = [&] {
+            a.movRR(Sz::L, XReg::RAX, kSum);
+            a.aluRM(AOp::XOR, Sz::L, XReg::RAX, x64::mem(XReg::RSP, kXClock0));
+            a.aluRI(AOp::AND, Sz::L, XReg::RAX, 1);
+            a.movRR(Sz::Q, XReg::RCX, kSum); a.aluRR(AOp::SUB, Sz::Q, XReg::RCX, XReg::RAX);
+        };
+        // ...stored, with budget.stalled as a fast charge leaves it (0)
+        // when the run made one (the sum moved)
+        auto storeBudget = [&] {
+            Label& none = *a.fresh();
+            budgetOf();
+            stF(a, XReg::RAX, L_.accumulated, 4);
+            stF(a, XReg::RCX, L_.clock, 8);
+            a.aluRM(AOp::CMP, Sz::Q, kSum, x64::mem(XReg::RSP, kXSum0));
+            a.jcc(Cc::E, none);
+            stFI(a, L_.stalled, 4, 0);
+            a.bind(none);
+        };
+        auto callExit = [&](uint64_t fn, Label& stored) {
+            storeBudget();
+            a.bind(stored);
+            cpuArg(a);
+            a.movRR(Sz::L, XReg::RDX, kIters);
+            a.movRM(Sz::L, XReg::RCX, x64::mem(XReg::RSP, kXTarget));
+            callAbs(a, fn);
+            epilogue();
+        };
+        // The limit reached after a charge (esi its post): an entry in debt
+        // (the sum at entry below the clock) first; else the deadline, as
+        // pomDirectCharge() tests it, else the slice's end
+        a.bind(limitL);
+        a.movRM(Sz::Q, XReg::RAX, x64::mem(XReg::RSP, kXSum0));
+        a.aluRM(AOp::CMP, Sz::Q, XReg::RAX, x64::mem(XReg::RSP, kXClock0));
+        a.jcc(Cc::L, debtL);
+        budgetOf();
+        ldF(a, XReg::RAX, L_.batchDeadline, 8);
+        a.aluRM(AOp::CMP, Sz::Q, XReg::RCX, x64::mem(XReg::RAX, 0));
+        a.jcc(Cc::GE, dueL);
+        a.bind(exitL);
+        callExit(reinterpret_cast<uint64_t>(&exitPlain), exitStored);
+        a.bind(dueL);
+        callExit(reinterpret_cast<uint64_t>(&exitDue), dueStored);
+        // In debt, the run's first charge: the CPU's clock and budget are
+        // still the entry's, and pomDirectCharge() (chargeDebt()) charges
+        // the cycles since; the run ends after this instruction whatever
+        // the charge left (a run goes on only out of debt)
+        a.bind(debtL);
+        a.movMR(Sz::L, x64::mem(XReg::RSP, kXIdx), XReg::RSI);
+        a.movMR(Sz::Q, x64::mem(XReg::RSP, kXPosts), XReg::R8);
+        cpuArg(a);
+        a.movRR(Sz::Q, XReg::RSI, kSum);
+        a.aluRM(AOp::SUB, Sz::Q, XReg::RSI, x64::mem(XReg::RSP, kXSum0));
+        callAbs(a, reinterpret_cast<uint64_t>(&chargeDebt));
+        a.movRM(Sz::L, XReg::RSI, x64::mem(XReg::RSP, kXIdx));
+        a.movRM(Sz::Q, XReg::R8, x64::mem(XReg::RSP, kXPosts));
+        a.aluRI(AOp::CMP, Sz::L, XReg::RAX, 2); a.jcc(Cc::E, dueStored);
+        a.jmp(exitStored);
+        a.bind(ret0L);
+        a.aluRR(AOp::XOR, Sz::L, XReg::RAX, XReg::RAX);
+        epilogue();
+        if (!a.finish()) return false;
+        if (buf_.used() + a.size() + 64 > buf_.capacity() || !buf_.makeWritable()) return false;
+        uint8_t* at = buf_.alloc(a.size(), 64);
+        if (!at) { buf_.makeExecutable(); return false; }
+        std::memcpy(at, asmBuf_.data(), a.size());
+        if (!buf_.makeExecutable()) return false;
+        cm_ = {at, at + limitL.bound, at + exitL.bound, at + ret0L.bound};
+        enter_ = reinterpret_cast<int (*)(CpuSeam*, void*)>(at);
+        cmReady_ = true;
+        return true;
+    }
+
+    bool emit(Asm& a, const Run& s, const std::vector<Item>& items, bool loop, std::vector<PostRec>& posts) const {
+        const int n = int(items.size());
+        unsigned loopF = 0;
+        std::vector<XStub> stubs;
+        cold_.clear();
+        dcyc_ = 0;
+        std::vector<Label*> bodyL(static_cast<size_t>(n));
+        for (int i = 0; i < n; i++) bodyL[size_t(i)] = a.fresh();
+        Label& ret0 = *a.fresh();
+
+        // Entered from the common prologue (commons(): the frame, rbx, r12 to
+        // r15)
         // rbp = the host byte of the run's first word
         ldF(a, XReg::RAX, L_.fwHost, 8); ldF(a, XReg::RCX, L_.fwBase, 4);
         a.movRI(XReg::RDX, s.base); a.aluRR(AOp::SUB, Sz::L, XReg::RDX, XReg::RCX);
@@ -1099,76 +1206,18 @@
         // The posts' address is final once every stub has recorded its own
         for (const ColdProbe& c : cold_) emitCold(a, c);
         cold_.clear();
-        auto epilogue = [&] {
-            a.aluRI(AOp::ADD, Sz::Q, XReg::RSP, kXFrame);
-            a.pop(XReg::R15); a.pop(XReg::R14); a.pop(XReg::R13); a.pop(XReg::R12);
-            a.pop(XReg::RBP); a.pop(XReg::RBX);
-            a.ret();
+        // The run's way to the common tails: its posts (their address is
+        // final once every stub has recorded its own), then a jump to code
+        // of the buffer whose distance is not known until the run is placed
+        auto tail = [&](Label& l, bool withPosts, const uint8_t* to) {
+            a.bind(l);
+            if (withPosts) a.movRI64(XReg::R8, reinterpret_cast<uint64_t>(posts.data()));
+            a.movRI64(XReg::RAX, reinterpret_cast<uint64_t>(to));
+            a.jmpR(XReg::RAX);
         };
-        // The clock in rcx and budget.accumulated in eax, from r15 (charge())
-        auto budgetOf = [&] {
-            a.movRR(Sz::L, XReg::RAX, kSum);
-            a.aluRM(AOp::XOR, Sz::L, XReg::RAX, x64::mem(XReg::RSP, kXClock0));
-            a.aluRI(AOp::AND, Sz::L, XReg::RAX, 1);
-            a.movRR(Sz::Q, XReg::RCX, kSum); a.aluRR(AOp::SUB, Sz::Q, XReg::RCX, XReg::RAX);
-        };
-        // ...stored, with budget.stalled as a fast charge leaves it (0)
-        // when the run made one (the sum moved)
-        auto storeBudget = [&] {
-            Label& none = *a.fresh();
-            budgetOf();
-            stF(a, XReg::RAX, L_.accumulated, 4);
-            stF(a, XReg::RCX, L_.clock, 8);
-            a.aluRM(AOp::CMP, Sz::Q, kSum, x64::mem(XReg::RSP, kXSum0));
-            a.jcc(Cc::E, none);
-            stFI(a, L_.stalled, 4, 0);
-            a.bind(none);
-        };
-        // The posts' address is final once every stub has recorded its own
-        auto callExit = [&](uint64_t fn, Label& stored) {
-            storeBudget();
-            a.bind(stored);
-            cpuArg(a);
-            a.movRR(Sz::L, XReg::RDX, kIters);
-            a.movRM(Sz::L, XReg::RCX, x64::mem(XReg::RSP, kXTarget));
-            a.movRI64(XReg::R8, reinterpret_cast<uint64_t>(posts.data()));
-            callAbs(a, fn);
-            epilogue();
-        };
-        Label& exitStored = *a.fresh();
-        Label& dueStored = *a.fresh();
-        Label& debtTail = *a.fresh();
-        // The limit reached after a charge (esi its post): an entry in debt
-        // (the sum at entry below the clock) first; else the deadline, as
-        // pomDirectCharge() tests it, else the slice's end
-        a.bind(limitTail);
-        a.movRM(Sz::Q, XReg::RAX, x64::mem(XReg::RSP, kXSum0));
-        a.aluRM(AOp::CMP, Sz::Q, XReg::RAX, x64::mem(XReg::RSP, kXClock0));
-        a.jcc(Cc::L, debtTail);
-        budgetOf();
-        ldF(a, XReg::RAX, L_.batchDeadline, 8);
-        a.aluRM(AOp::CMP, Sz::Q, XReg::RCX, x64::mem(XReg::RAX, 0));
-        a.jcc(Cc::GE, dueTail);
-        a.bind(exitTail);
-        callExit(reinterpret_cast<uint64_t>(&exitPlain), exitStored);
-        a.bind(dueTail);
-        callExit(reinterpret_cast<uint64_t>(&exitDue), dueStored);
-        // In debt, the run's first charge: the CPU's clock and budget are
-        // still the entry's, and pomDirectCharge() (chargeDebt()) charges
-        // the cycles since; the run ends after this instruction whatever
-        // the charge left (a run goes on only out of debt)
-        a.bind(debtTail);
-        a.movMR(Sz::L, x64::mem(XReg::RSP, kXIdx), XReg::RSI);
-        cpuArg(a);
-        a.movRR(Sz::Q, XReg::RSI, kSum);
-        a.aluRM(AOp::SUB, Sz::Q, XReg::RSI, x64::mem(XReg::RSP, kXSum0));
-        callAbs(a, reinterpret_cast<uint64_t>(&chargeDebt));
-        a.movRM(Sz::L, XReg::RSI, x64::mem(XReg::RSP, kXIdx));
-        a.aluRI(AOp::CMP, Sz::L, XReg::RAX, 2); a.jcc(Cc::E, dueStored);
-        a.jmp(exitStored);
-
-        a.bind(ret0);
-        a.aluRR(AOp::XOR, Sz::L, XReg::RAX, XReg::RAX);
-        epilogue();
+        tail(limitTail, true, cm_.limit);
+        tail(exitTail, true, cm_.exit);
+        tail(ret0, false, cm_.ret0);
+        (void)dueTail;
         return true;
     }

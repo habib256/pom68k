@@ -18,6 +18,10 @@
         return true;
     }
 
+    // No code shared between runs here (the x86-64 emitter's commons())
+    void commonsDropped() {}
+    bool commons() { return true; }
+
     // ── Emission ────────────────────────────────────────────────────────
     // x19 the CpuSeam, x20 its clock field (the hot fields follow it),
     // w21 completed loop iterations, w22 the narrow-port penalty per word
