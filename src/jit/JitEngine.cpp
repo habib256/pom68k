@@ -176,6 +176,7 @@ Engine::Engine(CpuSeam& cpu, const MemoryHooks& mem, uint32_t guestFamily,
     codePage_.assign((ram + 4095) >> 12, 0);
     guard_.pageMap = pageMap_.empty() ? nullptr : pageMap_.data();
     guard_.pages = uint32_t(pageMap_.size());
+    guard_.live = false;
     blocksGen_ = cpu_.pomJitMmuGen;
 
     if (config_.histogram) {
@@ -688,6 +689,7 @@ void Engine::flushAll(Flush cause) {
     backend_->flushAll();
     cpu_.pomJitDtlbFlush();
     if (!pageMap_.empty()) std::memset(pageMap_.data(), 0, pageMap_.size());
+    guard_.live = false;
     if (!codePage_.empty()) std::memset(codePage_.data(), 0, codePage_.size());
     disarmWindow();
     guard_.clear();

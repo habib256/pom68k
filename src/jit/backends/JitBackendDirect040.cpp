@@ -1812,9 +1812,6 @@ private:
 
 }  // namespace
 
-// The board's write16/write8 note every store into RAM to the engine's guard
-void CpuSeam::pomDirectNote(u32 phys, u32 n) { if (pomGuard) pomGuard->note(phys, n); }
-
 Backend* direct040Backend() {
     static Direct040Backend backend;
     return &backend;

@@ -878,11 +878,11 @@ void V8Memory::write16(uint32_t addr, uint16_t v) {
             // One decode, not two (V8Memory.h ramIndexNext).
             const uint32_t i0 = ramIndex(addr);
             const uint32_t i1 = ramIndexNext(addr, i0);
-            // `pageMap` is note()'s own first test, hoisted: with no block
-            // map there is nothing to note and the alias arms below need
+            // `live` is note()'s own first test, hoisted: with no slice
+            // marked there is nothing to note and the alias arms below need
             // not be evaluated at all. Exactly equivalent — note() records
-            // only through that pointer (jit/JitGuard.h § note).
-            if (jitGuard_ && jitGuard_->pageMap) {
+            // nothing while it is false (jit/JitGuard.h § live).
+            if (jitGuard_ && jitGuard_->live) {
                 // Both bus views of the byte pair, as in write8: the fixed
                 // 2 MB alias means one RAM byte carries two bus addresses.
                 jitGuard_->note(addr, 2);

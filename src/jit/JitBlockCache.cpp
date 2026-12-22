@@ -157,6 +157,7 @@ void Engine::markPages(uint64_t blockKey, uint32_t lo, uint32_t len) {
         const uint32_t sliceLo = p << CodeGuard::kShift;
         const uint32_t sliceHi = sliceLo + CodeGuard::kUnit - 1;
         if (!pageMap_[p]) gained = true;
+        guard_.live = true;
         pageMap_[p] |= CodeGuard::subMask(lo > sliceLo ? lo : sliceLo,
                                           hi < sliceHi ? hi : sliceHi);
         sliceIndex_[p].push_back(blockKey);

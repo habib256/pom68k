@@ -58,6 +58,33 @@ struct CodeGuard {
     }
     const uint8_t* pageMap = nullptr;
     uint32_t       pages   = 0;         // slices, not pages
+    // Some slice may hold code. INVARIANT: `live` is never false while any
+    // pageMap byte is non-zero. Only the engine writes the map, and only
+    // four places: its constructor (all zero, live = false), markPages()
+    // (the one place a bit is set: it sets live), recomputeSliceMark()
+    // (rebuilds a slice from blocks markPages() filed, so never a bit
+    // markPages() did not set since the last flush; it leaves live alone,
+    // so live stays true, conservatively, after an eviction empties the
+    // last slice) and flushAll() (zeroes the whole map, then live = false).
+    // A partial clear never drops it: no count is kept because none is
+    // needed. While it is false note() records nothing, exactly as it
+    // recorded nothing from an all-zero map; it is what lets every store
+    // skip the map when no block is cached — the shipping backends
+    // (direct040's window loop, native040's runs, threaded) cache none
+    // unless POM68K_JIT_BLOCKS=1. One engine owns one guard, and the map,
+    // `live` and every note() run on the machine thread (the debugger's
+    // flushAll() too: DebugSession.h). What a false `live` over a marked
+    // slice would cost: blocks a store should have evicted stay cached.
+    // threaded and direct040 still run the live words (Moira's handler;
+    // the IRD compare and the prefetch queue), so the architectural state
+    // survives it — which is why no lockstep or fuzz comparison sees it —
+    // but a generator replaying recorded code would run stale code.
+    // Enforced by jit_program_fuzz's write-guard preflight, which every
+    // jit_program_fuzz_* gate runs first (guardLivePreflight(): one slice
+    // emptied by eviction, another still marked, `live` must hold and a
+    // store into the second block must evict it), and by its check of the
+    // invariant after every slice.
+    bool           live    = false;
 
     // WHERE it was hit, not just that it was. A trip used to drop the whole
     // block cache, and on a Mac OS 8.1 boot that happened 5 313 times in one
@@ -85,7 +112,7 @@ struct CodeGuard {
     // Hot path. `n` is the store width in bytes (a word store can straddle
     // a page boundary, so both ends are tested).
     void note(uint32_t phys, uint32_t n) {
-        if (!pageMap) return;
+        if (!live) return;
         const uint32_t p0 = phys >> kShift;
         const uint32_t p1 = (phys + n - 1) >> kShift;
         const uint32_t hi = phys + n - 1;

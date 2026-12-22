@@ -44,6 +44,7 @@
 
 #pragma once
 #include "Moira.h"
+#include "JitGuard.h"
 
 // The per-instruction helpers of the direct step, which GCC 15 left out of
 // line in direct040's handlers (95 calls in the release jit_bench); Clang
@@ -469,7 +470,7 @@ public:
     u32 pomProbeTlbGen = 1;
     PomNativeDataKey pomProbeTlbKey{};
 
-    uint8_t* pomDirectProbe(u32 logical, u32 size, bool write) {
+    POM_SEAM_INLINE uint8_t* pomDirectProbe(u32 logical, u32 size, bool write) {
         u32 phys;
         return pomDirectProbe(logical, size, write, phys);
     }
@@ -604,7 +605,10 @@ public:
             mmu.mmu040.atcAccess(reg.sr.s ? moira::FC::SUPERVISOR_DATA : moira::FC::USER_DATA);
     }
     void pomDirectPollIpl() { reg.ipl = ipl; }
-    void pomDirectNote(u32 phys, u32 n);   // JitGuard.h: CodeGuard::note
+    // CodeGuard::note() of a store, when the guard has something to guard
+    POM_SEAM_INLINE void pomDirectNote(u32 phys, u32 n) {
+        if (pomGuard && pomGuard->live) [[unlikely]] pomGuard->note(phys, n);
+    }
     // Dirk's own data read, read<C68020, DATA, S>(), for an access
     // pomDirectProbe() refused (a device register, a transparent
     // translation, an ATC miss): every effect it has, its faults included.
