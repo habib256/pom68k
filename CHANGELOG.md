@@ -635,6 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-23 (second) — The fuzz sets were bound by memory, not by the CPU: `jit_program_fuzz` compared two 16 MB images at every slice; it now compares the pages written (`jit_program_fuzz_040_fine_test` 120 s → 3.4 s). A page the map gives in two spans gets its gates; `dir2hfs_selftest`'s skip is `ctest`'s](#2026-12-23-fuzz-write-tracking)
 - [2026-12-23 (release) — 0.3.6's evidence, corrected before the tag: 13 disabled gates were counted as executed, `dir2hfs_selftest` had soft-skipped since October, the fine-slice fuzz set gets 1 800 s](#2026-12-23-release-036-evidence)
 - [2026-12-22 — `native040`'s late frames lose to the instruction cache, not to run entries: its x86-64 emitter emits runs 40 % smaller for the same contract; `pomDirectProbe()` answers from a table of accepted pages, which is `direct040`'s gain](#2026-12-22-native040-density)
 - [2026-12-20 (release) — 0.3.6](#2026-12-20-release-036)
@@ -1527,6 +1528,109 @@ Newest first.
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
 
 ---
+
+<a id="2026-12-23-fuzz-write-tracking"></a>
+## 2026-12-23 (second) — The fuzz sets were bound by memory, not by the CPU: `jit_program_fuzz` compared two 16 MB images at every slice; it now compares the pages written (`jit_program_fuzz_040_fine_test` 120 s → 3.4 s). A page the map gives in two spans gets its gates; `dir2hfs_selftest`'s skip is `ctest`'s
+
+**The slowdown [2026-12-23 (release)](#2026-12-23-release-036-evidence)
+left as [F] is measured.** That entry said "sixteen cores": the host is
+an i7-10700F, 8 cores, 16 threads, 16 MB of L3. One set
+(`--model 30 --fpexc --savestate --irq-timed --slices 20 --seeds 200`),
+release build, user time equal to wall time in every row:
+
+| Beside | Wall |
+|---|---|
+| nothing | 15.2 s |
+| five shell spinners | 16.0 s |
+| one other fuzz set | 23.9 s |
+| five other fuzz sets | 70.0 s |
+| five `dd bs=64M` from `/dev/zero` to `/dev/null` | 113.4 s |
+
+Not the scheduler, not the frequency (4.6 GHz throughout): the shared
+cache and the memory bus. callgrind's cache simulation on three seeds:
+81 % of the last-level read misses in `memcmp`, the rest and 32 % of the
+write misses in `memmove`.
+
+**Where.** `tests/jit_program_fuzz.cpp` at `0a2636ba`: `same()` compared
+both whole 16 MB images after every slice (32 MB read a slice, 6.4 GB a
+seed at 200 slices); `load()` filled 16 MB a core a program;
+`--savestate` zero-filled and copied 16 MB at every round trip.
+
+**Why not the bus callbacks.** `dataSpan()` hands out a host pointer that
+can run to the end of RAM, and the span memo, the probe's table,
+`native040`'s TLB and the engine's DTLB keep it across slices:
+`direct040`'s stores, `native040`'s code, MOVE16 and MOVEM write through
+it with no callback. Marking pages where the pointer is given bounds
+nothing.
+
+**What it does now** (`class GuestRam`, Linux). Each image is an `mmap`
+kept read-only. The first store to a page faults, whoever makes it; the
+handler records the page, makes it writable and returns. The compare
+reads the union of both sides' written pages, in ascending order, at the
+same place in `same()`, then protects them again. `load()` zeroes the
+dirtied pages only; `--savestate` moves the image instead of copying it.
+Every program ends on one whole-image compare, which fails the run with
+"the RAM compare missed it". A self-test runs first; if it fails, on
+another OS, or under `FUZZ_FULL_COMPARE=1`, the harness compares as
+before. `FUZZ_AUDIT_WRITES=1` checks at every re-protection that no page
+changed unrecorded.
+
+**Proof** (x86-64 host).
+
+- The 49 enabled `jit_program_fuzz*` commands print byte-identical
+  output from the old harness and the new one.
+- Three divergences injected in `direct040`'s store through the raw host
+  pointer, old and new harness on the same mutated library, full `-v`
+  output identical in every row: a byte at `$000802`, a byte at
+  `$FFF123` (a page the program never wrote: the case a callback scheme
+  misses), D3 alone. Same seed, same slice, same line; repeated on the
+  fine set and on a `native040` set.
+- `FUZZ_AUDIT_WRITES=1` over six whole gates and twelve reduced sets
+  (`native040` and `direct040`, `--savestate`, `--pagecross`,
+  `--atcset`, `--overlaynow`, `--splitpage`): every changed page was
+  recorded.
+- In the CI configuration (`build-werror`, `-Werror`, no LTO), on an
+  otherwise busy host: the fine set in 3.4 s (119.7 s in release before,
+  same instruction counts), the audited run and `--splitpage` green.
+- Timings under other load, old against new: the set above 22.8 s →
+  7.7 s alone and 77–85 s → 17–20 s six at once; the fine set 172 s →
+  2.3 s alone and 721–790 s → 3.2–3.8 s six at once.
+- [F]: the tracking has not run on AArch64 Linux (16 KB pages; the
+  nightly will say) and macOS and Windows take the old compare, whose
+  build under `-Werror` there is CI's to confirm. Under gdb each
+  recorded fault stops the program; `FUZZ_FULL_COMPARE=1` avoids it.
+
+**The probe's two unseen behaviours**
+([2026-12-22](#2026-12-22-native040-density)).
+
+- A page the map gives in two spans: `--splitpage` puts the device
+  counter's window inside a RAM page, so `dataSpan()` gives that page as
+  a span ending in it and one starting in it. Without
+  `pomDirectProbeMiss()`'s whole-page test,
+  `jit_program_fuzz_040_splitpage_test` (`direct040`) and
+  `jit_program_fuzz_040_native040_splitpage_test` both fail ("device-port
+  reads interp $18 jit $0"); with it they pass. The set fails if the
+  window was never read.
+- The refusal of an odd address above a byte: not reachable as a
+  divergence on any 68040 configuration modelled, so no gate. Moira's
+  68020-class cores raise no address error; within a page they translate
+  once and charge an even address's cycles; every 68040 board answers
+  `DSACK_16`. With both odd tests removed the 32 enabled 68040 sets
+  pass. The refusal stays, with a graded comment naming what would make
+  it matter (a `DSACK_32` answer, a board `read16` that drops A0) and its
+  [F]: silicon's extra cycles for a misaligned operand are not modelled.
+
+**`dir2hfs_selftest`'s skip** exits 77 under `SKIP_RETURN_CODE`: `ctest`
+says Skipped, not Passed. `run_tier.py status` called a `ctest`-skipped
+gate red (the three `gui_*smoke_test` already exit 77); it and the census
+now class it soft-skipped, and a red block outranks a `SKIP` line.
+`run_tier_test.py`: 36 tests. Some 188 other skip sites still exit 0; a
+tree-wide `SKIP_REGULAR_EXPRESSION` would hide a red that printed a
+sub-case skip, so the sound route is the return code, site by site. Not
+done.
+
+`STATUS.md`: 706 gates on x86-64; the aarch64 section is patched by hand
+with the same two gates.
 
 <a id="2026-12-23-release-036-evidence"></a>
 ## 2026-12-23 (release) — 0.3.6's evidence, corrected before the tag: 13 disabled gates were counted as executed, `dir2hfs_selftest` had soft-skipped since October, the fine-slice fuzz set gets 1 800 s

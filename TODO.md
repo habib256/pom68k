@@ -331,15 +331,15 @@ son palier complet et se compare au précédent par `run_tier.py diff`
      membre à membre dans `charge()` et la sonde) ; un seul TLB de données
      pour la sonde et les suites ; le pas de `direct040` (≈ 280
      instructions hôte par instruction 68k dans le moteur, `runLoad` en
-     tête). [F] des gates, antérieurs à ce travail : le refus d'une adresse
-     impaire au-dessus de l'octet par la sonde, et une page que la carte
-     donne en deux plages, ne sont vus par aucun jeu. Ouvert dans la
-     preuve elle-même (`CHANGELOG.md` 2026-12-23 (release)) : le saut de
-     `dir2hfs_selftest` sort en code 0 (seul le recensement de
-     `run_tier.py` le voit) ; huit lignes AArch64 de `STATUS.md` du 2026-12-10 au
-     2026-12-16 comptent encore 13 gates désactivées comme exécutées ;
-     pourquoi les jeux de fuzz prennent 2 à 7 fois leur temps dans
-     `asset-none` n'est pas mesuré.
+     tête). Ouvert dans la preuve (`CHANGELOG.md` 2026-12-23 (release) et
+     (second)) : huit lignes AArch64 de `STATUS.md` du 2026-12-10 au
+     2026-12-16 comptent encore 13 gates désactivées comme exécutées (leurs
+     logs sont sur le M4) ; le suivi d'écriture par pages de
+     `jit_program_fuzz` n'a tourné que sur Linux x86-64 (AArch64 : par la
+     nightly ; macOS et Windows gardent la comparaison entière) ; les
+     autres sauts de l'arbre sortent toujours en code 0 (environ 188
+     sites ; `dir2hfs_selftest` et les trois `gui_*smoke_test` sortent en
+     77).
      **Dû sur le M4 avant ou après le tag 0.3.6 (décision du propriétaire)** :
      un palier machines AArch64 sur cet arbre — le dernier est du
      2026-12-16 sur `09cd8a0d`, avant MULU.W/MULS.W, les opérandes plein
