@@ -45,6 +45,7 @@
 #include "jit/JitEngine.h"
 
 #include <algorithm>
+#include <bit>
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
@@ -56,6 +57,11 @@
 
 #if defined(__APPLE__) && defined(__aarch64__)
 #include <sys/ucontext.h>
+#endif
+#if defined(__linux__)
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <unistd.h>
 #endif
 
 namespace {
@@ -91,6 +97,193 @@ void onCrash(int sig, siginfo_t* info, void* uc) {
         }
     }
     std::_Exit(128 + sig);
+}
+#endif
+
+#if defined(__linux__)
+void onSegv(int sig, siginfo_t* info, void* uc);
+#endif
+
+// One core's guest RAM, and which of its host pages were written.
+//
+// Both cores' 16 MB images used to be compared whole after every slice and
+// zeroed whole for every program: 32 MB read per slice, so the sets were
+// bound by memory bandwidth (six in parallel ran two to seven times their
+// time alone). After a slice that started from equal images, a differing
+// byte can only be in a page one side wrote during it. The bus callbacks do
+// not see every such write: the translated side also stores through the
+// host pointers dataSpan() hands out (direct040's and native040's stores,
+// MOVE16, MOVEM), whose spans run to the end of RAM and outlive the call in
+// the engine's memos and TLBs. The MMU does see them: the image is mapped
+// read-only, the first store to a page — from any instruction, generated
+// code included — faults, and the handler records the page and opens it
+// for writing. A compare that finds the written pages equal closes them
+// again, so the next slice records afresh. `written` is since that last
+// compare; `dirty` since the last zeroing (load() zeroes those only).
+// [B] POSIX mprotect(): an access the protection forbids raises SIGSEGV.
+// Linux delivers it with si_addr the faulting byte, and a handler that
+// returns restarts the faulting instruction (the store then completes).
+// Elsewhere (and with FUZZ_FULL_COMPARE=1, or when start()'s self-test
+// fails) the image is plain memory and the harness compares and zeroes it
+// whole, as before. Every judged program also ends with one whole compare:
+// a write the record missed fails the run instead of passing.
+class GuestRam {
+public:
+    // Decides once, before any image exists, whether images are tracked
+    static void start() {
+#if defined(__linux__)
+        const char* full = std::getenv("FUZZ_FULL_COMPARE");
+        if (full && std::strcmp(full, "0") != 0) return;
+        page_ = size_t(sysconf(_SC_PAGESIZE));
+        if (page_ < 256 || (page_ & (page_ - 1)) != 0) return;
+        struct sigaction sa {};
+        sa.sa_sigaction = onSegv;
+        sa.sa_flags = SA_SIGINFO;
+        if (sigaction(SIGSEGV, &sa, nullptr) != 0) return;
+        tracking_ = true;
+        // Pages 1 and 3 of four stored to, 3 through a volatile pointer:
+        // exactly those two recorded, both stores in place.
+        GuestRam t(4 * page_);
+        t[page_ + 7] = 2;
+        *static_cast<volatile uint8_t*>(t.data() + 4 * page_ - 1) = 3;
+        tracking_ = t.written_[0] == 0xA && t.dirty_[0] == 0xA && t[page_ + 7] == 2 && t[4 * page_ - 1] == 3;
+#endif
+        if (!tracking_)
+            std::fprintf(stderr, "[jit_program_fuzz] page write tracking unavailable: whole-RAM compare\n");
+    }
+    static bool tracking() { return tracking_; }
+    static size_t page() { return page_; }
+    // A store to a read-only page of an image: recorded and opened, true;
+    // else false (a fault of the program's own). Async-signal-safe.
+    static bool resolve(const void* addr) {
+#if defined(__linux__)
+        const auto* a = static_cast<const uint8_t*>(addr);
+        for (GuestRam* r : slots_) {
+            if (!r || a < r->data_ || a >= r->data_ + r->size_) continue;
+            const size_t u = size_t(a - r->data_) / page_;
+            const uint64_t bit = 1ull << (u & 63);
+            if (r->written_[u >> 6] & bit) return false;   // already open: not ours
+            if (mprotect(r->data_ + u * page_, page_, PROT_READ | PROT_WRITE) != 0) return false;
+            r->written_[u >> 6] |= bit;
+            r->dirty_[u >> 6] |= bit;
+            return true;
+        }
+#else
+        (void)addr;
+#endif
+        return false;
+    }
+
+    GuestRam() = default;
+    explicit GuestRam(size_t n) : size_(n) {
+        if (n == 0) return;
+#if defined(__linux__)
+        if (tracking_) {
+            void* m = mmap(nullptr, n, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            if (m == MAP_FAILED) { std::perror("mmap"); std::abort(); }
+            data_ = static_cast<uint8_t*>(m);
+            written_.assign(((n + page_ - 1) / page_ + 63) / 64, 0);
+            dirty_ = written_;
+            for (GuestRam*& s : slots_) if (!s) { s = this; return; }
+            std::fprintf(stderr, "[jit_program_fuzz] too many tracked images\n");
+            std::abort();
+        }
+#endif
+        data_ = static_cast<uint8_t*>(std::calloc(n, 1));
+        if (!data_) { std::perror("calloc"); std::abort(); }
+    }
+    GuestRam(const GuestRam&) = delete;
+    GuestRam& operator=(const GuestRam&) = delete;
+    GuestRam(GuestRam&& o) noexcept { take(o); }
+    GuestRam& operator=(GuestRam&& o) noexcept {
+        if (this != &o) { release(); take(o); }
+        return *this;
+    }
+    ~GuestRam() { release(); }
+
+    uint8_t* data() { return data_; }
+    const uint8_t* data() const { return data_; }
+    size_t size() const { return size_; }
+    bool empty() const { return size_ == 0; }
+    uint8_t& operator[](size_t i) { return data_[i]; }
+    const uint8_t& operator[](size_t i) const { return data_[i]; }
+    uint8_t* begin() { return data_; }
+    uint8_t* end() { return data_ + size_; }
+    const uint8_t* begin() const { return data_; }
+    const uint8_t* end() const { return data_ + size_; }
+
+    bool tracked() const { return !written_.empty(); }
+    const std::vector<uint64_t>& written() const { return written_; }
+    // The written pages closed again: what the next slice writes is recorded
+    void closeWritten() {
+        runs(written_, [&](size_t u, size_t n) { protect(u, n, false); });
+        std::fill(written_.begin(), written_.end(), 0);
+    }
+    // The pages written since the last zeroing zeroed, and closed
+    void zeroDirty() {
+        runs(dirty_, [&](size_t u, size_t n) {
+            protect(u, n, true);
+            std::memset(data_ + u * page_, 0, std::min(n * page_, size_ - u * page_));
+            protect(u, n, false);
+        });
+        std::fill(written_.begin(), written_.end(), 0);   // written is inside dirty
+        std::fill(dirty_.begin(), dirty_.end(), 0);
+    }
+
+private:
+    // Each run of consecutive set bits: its first page and its length
+    template <class F> static void runs(const std::vector<uint64_t>& bits, F f) {
+        const size_t total = bits.size() * 64;
+        for (size_t u = 0; u < total;) {
+            if (!(bits[u >> 6] >> (u & 63) & 1)) { u++; continue; }
+            size_t e = u + 1;
+            while (e < total && (bits[e >> 6] >> (e & 63) & 1)) e++;
+            f(u, e - u);
+            u = e;
+        }
+    }
+    void protect(size_t u, size_t n, bool writable) {
+#if defined(__linux__)
+        const int prot = writable ? PROT_READ | PROT_WRITE : PROT_READ;
+        if (mprotect(data_ + u * page_, std::min(n * page_, size_ - u * page_), prot) != 0) {
+            std::perror("mprotect");
+            std::abort();
+        }
+#else
+        (void)u; (void)n; (void)writable;
+#endif
+    }
+    void take(GuestRam& o) {
+        data_ = o.data_; size_ = o.size_;
+        written_ = std::move(o.written_); dirty_ = std::move(o.dirty_);
+        for (GuestRam*& s : slots_) if (s == &o) s = this;
+        o.data_ = nullptr; o.size_ = 0;
+        o.written_.clear(); o.dirty_.clear();
+    }
+    void release() {
+        for (GuestRam*& s : slots_) if (s == this) s = nullptr;
+#if defined(__linux__)
+        if (tracked()) { if (data_) munmap(data_, size_); }
+        else
+#endif
+        std::free(data_);
+        data_ = nullptr; size_ = 0;
+        written_.clear(); dirty_.clear();
+    }
+    uint8_t* data_ = nullptr;
+    size_t size_ = 0;
+    std::vector<uint64_t> written_, dirty_;
+    static inline bool tracking_ = false;
+    static inline size_t page_ = 4096;
+    static inline GuestRam* slots_[8] = {};
+};
+
+#if defined(__linux__)
+// A store to a tracked image's closed page is recorded and resumed; any
+// other fault is a crash.
+void onSegv(int sig, siginfo_t* info, void* uc) {
+    if (sig == SIGSEGV && GuestRam::resolve(info->si_addr)) return;
+    onCrash(sig, info, uc);
 }
 #endif
 
@@ -162,8 +355,9 @@ const uint8_t* overlayRom() {
 
 class FuzzCpu : public MoiraCompat {
 public:
-    FuzzCpu() : mem(1 << 24, 0) {}
-    std::vector<uint8_t> mem;
+    // withRam false: a core whose image the caller moves in (--savestate)
+    explicit FuzzCpu(bool withRam = true) : mem(withRam ? size_t(1) << 24 : 0) {}
+    GuestRam mem;
     mutable uint64_t portReads = 0;   // --devport
     // --overlay: the overlay's state and its moves (both directions)
     bool overlayUp = false;
@@ -317,6 +511,70 @@ private:
         write8(a + 1, moira::u8(v));
     }
 };
+
+// FUZZ_AUDIT_WRITES=1: the record held against the bytes themselves. Each
+// image is copied whenever its pages close; at the next compare every page
+// whose bytes changed since must be recorded as written, or the run stops.
+// The whole-image copies make it slower than the compare it audits: a proof
+// of the record (the generated code's stores included), not a mode to run.
+struct WriteAudit {
+    bool on = false;
+    std::vector<uint8_t> copy[2];
+    uint64_t changed = 0;   // page changes seen, every one recorded
+};
+WriteAudit gAudit;
+
+// Both images' written pages closed (they are equal there), so the next
+// slice's stores are recorded afresh
+void closeImages(FuzzCpu& a, FuzzCpu& b) {
+    a.mem.closeWritten();
+    b.mem.closeWritten();
+    if (gAudit.on) {
+        gAudit.copy[0].assign(a.mem.begin(), a.mem.end());
+        gAudit.copy[1].assign(b.mem.begin(), b.mem.end());
+    }
+}
+
+void auditWrites(const FuzzCpu& a, const FuzzCpu& b) {
+    const size_t pg = GuestRam::page();
+    const FuzzCpu* img[2] = {&a, &b};
+    for (int k = 0; k < 2; k++)
+        for (size_t off = 0; off < img[k]->mem.size(); off += pg) {
+            const size_t u = off / pg, n = std::min(pg, img[k]->mem.size() - off);
+            if (std::memcmp(img[k]->mem.data() + off, gAudit.copy[k].data() + off, n) == 0) continue;
+            gAudit.changed++;
+            if (img[k]->mem.written()[u >> 6] >> (u & 63) & 1) continue;
+            std::printf("[jit_program_fuzz] FAIL: audit: page $%06zX of the %s image changed, unrecorded\n",
+                        off, k ? "translated side's" : "interpreter's");
+            std::exit(1);
+        }
+}
+
+// The two images equal, else false with `at` their lowest differing byte.
+// `whole`: every byte; otherwise the pages either core wrote since the
+// last compare that found them equal, in ascending order — the bytes that
+// can differ — so `at` is the same lowest byte. Equal, those pages close.
+bool sameRam(FuzzCpu& a, FuzzCpu& b, size_t& at, bool whole) {
+    const auto first = [&](size_t from) {
+        at = from;
+        while (a.mem[at] == b.mem[at]) at++;
+        return false;
+    };
+    if (whole || !a.mem.tracked() || !b.mem.tracked())
+        return std::memcmp(a.mem.data(), b.mem.data(), a.mem.size()) == 0 || first(0);
+    if (gAudit.on) auditWrites(a, b);
+    const size_t pg = GuestRam::page();
+    const auto& wa = a.mem.written();
+    const auto& wb = b.mem.written();
+    for (size_t w = 0; w < wa.size(); w++)
+        for (uint64_t bits = wa[w] | wb[w]; bits; bits &= bits - 1) {
+            const size_t off = (w * 64 + size_t(std::countr_zero(bits))) * pg;
+            if (std::memcmp(a.mem.data() + off, b.mem.data() + off, std::min(pg, a.mem.size() - off)) != 0)
+                return first(off);
+        }
+    closeImages(a, b);
+    return true;
+}
 
 jit::MemoryHooks hooks(FuzzCpu* cpu) {
     jit::MemoryHooks h;
@@ -1129,7 +1387,9 @@ MoiraFpu fpuModelFor(moira::CPUModel model) {
 }
 
 void load(FuzzCpu& cpu, moira::CPUModel model, const Program& p, uint32_t ramSeed) {
-    std::fill(cpu.mem.begin(), cpu.mem.end(), 0);
+    // Only the pages written since the last zeroing: the others are zero
+    if (cpu.mem.tracked()) cpu.mem.zeroDirty();
+    else std::fill(cpu.mem.begin(), cpu.mem.end(), 0);
     cpu.portReads = 0;          // --devport: one divergence must not leak into later seeds
     // --overlay: every program starts under the overlay, as a board leaves
     // reset (Q605Memory::reset: overlay_ = true, jitMapChanged()).
@@ -1430,11 +1690,8 @@ bool same(FuzzCpu& a, FuzzCpu& b, std::string& why) {
         if (a.getFPSR() != b.getFPSR()) return diff("FPSR", a.getFPSR(), b.getFPSR());
         if (a.getFPIAR() != b.getFPIAR()) return diff("FPIAR", a.getFPIAR(), b.getFPIAR());
     }
-    if (std::memcmp(a.mem.data(), b.mem.data(), a.mem.size()) != 0) {
-        size_t i = 0;
-        while (a.mem[i] == b.mem[i]) i++;
+    if (size_t i = 0; !sameRam(a, b, i, false))
         return diff("RAM byte", i, (unsigned long long)a.mem[i] << 8 | b.mem[i]);
-    }
     // Last, the whole core as his serialize() passes it: the 68030 caches
     // with their lines and the fetch latch, the ATCs with their history
     // bits, the cycle budget, the restart record. Named fields come first
@@ -1470,6 +1727,8 @@ int main(int argc, char** argv) {
 #else
     std::setvbuf(stdout, nullptr, _IOLBF, 0);
 #endif
+    GuestRam::start();   // before the first image
+    gAudit.on = GuestRam::tracking() && std::getenv("FUZZ_AUDIT_WRITES");
     int model = 40;
     uint64_t seeds = 200, first = 1;
     uint32_t len = 48, raw = 30, slices = 4;
@@ -1603,8 +1862,12 @@ int main(int argc, char** argv) {
         struct sigaction sa {};
         sa.sa_sigaction = onCrash;
         sa.sa_flags = SA_SIGINFO;
-        sigaction(SIGSEGV, &sa, nullptr);
         sigaction(SIGBUS, &sa, nullptr);
+#if defined(__linux__)
+        if (GuestRam::tracking()) sa.sa_sigaction = onSegv;   // GuestRam's stores first
+#endif
+        sigaction(SIGSEGV, &sa, nullptr);
+        sa.sa_sigaction = onCrash;
         sigaction(SIGTERM, &sa, nullptr);   // `timeout` on a wedged run: print where
     }
 #endif
@@ -1625,6 +1888,10 @@ int main(int argc, char** argv) {
     auto attempt = [&](const Program& p, uint64_t s, std::string& why) {
         load(*ref, m, p, uint32_t(s));
         load(*nat, m, p, uint32_t(s));
+        // The two images are equal here (load writes the same bytes over
+        // zeroes): the first slice's compare starts from them. The seed-end
+        // whole compare below holds this to account too.
+        if (ref->mem.tracked()) closeImages(*ref, *nat);
         engine->flushAll();               // new bytes under any old block
         if (watchJit) {
             nat->watchLo = p.base;
@@ -1692,8 +1959,10 @@ int main(int argc, char** argv) {
                 std::vector<uint8_t> blob;
                 sav::Writer w(blob);
                 nat->pomVisitState(w);
-                auto fresh = std::make_unique<FuzzCpu>();
-                fresh->mem = nat->mem;
+                // The image itself changes hands: the same bytes at the same
+                // host address, with the record of its written pages.
+                auto fresh = std::make_unique<FuzzCpu>(false);
+                fresh->mem = std::move(nat->mem);
                 fresh->portReads = nat->portReads;
                 fresh->overlayUp = nat->overlayUp;
                 fresh->overlayLatch = nat->overlayLatch;
@@ -1706,7 +1975,11 @@ int main(int argc, char** argv) {
                 fresh->setFPUModel(fpuModelFor(m));
                 sav::Reader rd(blob.data(), blob.size());
                 fresh->pomVisitState(rd);
-                if (!rd.ok()) { why = "save state did not read back"; return false; }
+                if (!rd.ok()) {
+                    nat->mem = std::move(fresh->mem);
+                    why = "save state did not read back";
+                    return false;
+                }
                 fresh->assertAt = nat->assertAt;
                 fresh->dropAt = nat->dropAt;
                 fresh->deadline = nat->deadline;
@@ -1801,6 +2074,17 @@ int main(int argc, char** argv) {
                 why += at;
             }
         }
+        // The program's end: the whole images, which the slices compared
+        // only where written. A difference here is a write GuestRam did
+        // not record, a harness fault, not a translator's.
+        if (size_t i = 0; ok && ref->mem.tracked() && !sameRam(*ref, *nat, i, true)) {
+            char buf[160];
+            std::snprintf(buf, sizeof buf, "RAM byte interp $%llX jit $%llX at the program's end, "
+                          "in no page reported written (harness: the RAM compare missed it)",
+                          (unsigned long long)i, (unsigned long long)ref->mem[i] << 8 | nat->mem[i]);
+            why = buf;
+            return false;
+        }
         return ok;
     };
 
@@ -1872,8 +2156,8 @@ int main(int argc, char** argv) {
             else { fixedTarget = hi; }
         }
         if (!ok) {
-            refMemAtFail = ref->mem;
-            jitMemAtFail = nat->mem;
+            refMemAtFail.assign(ref->mem.begin(), ref->mem.end());
+            jitMemAtFail.assign(nat->mem.begin(), nat->mem.end());
             failures++;
             std::printf("  FAIL seed=%llu laps=%u words=%zu: %s\n", (unsigned long long)s,
                         p.laps, p.code.size(), why.c_str());
@@ -1954,6 +2238,9 @@ int main(int argc, char** argv) {
             }
         }
     }
+    if (gAudit.on)
+        std::fprintf(stderr, "[jit_program_fuzz] audit: %llu page change(s), every one recorded\n",
+                     (unsigned long long)gAudit.changed);
     Totals st = retired;
     st.add(*engine);
     const unsigned long long native = st.instrs - st.slowInstrs - st.windowInstrs - st.traceInstrs;
