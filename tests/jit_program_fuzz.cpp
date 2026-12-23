@@ -1680,7 +1680,7 @@ struct EngineGuardIndexProbe {
     // evicts nothing.
     static bool liveCovers(const Engine& e) {
         if (e.guard_.pageMap != (e.pageMap_.empty() ? nullptr : e.pageMap_.data())) return false;
-        if (e.guard_.live) return true;
+        if (e.guard_.live || !e.useBlocks_) return true;   // no block cache: nothing marks
         for (uint8_t mark : e.pageMap_)
             if (mark) return false;
         return true;
@@ -1703,8 +1703,10 @@ namespace {
 // and direct040 run a block's live words, so a block the guard missed
 // leaves the architectural state right (JitGuard.h § live). The program
 // must also run the new instruction. Returns 0 when it held, 1 when it
-// failed (with `why`), 2 when the engine recorded no block to judge (the
-// 68000 and 68020, where it records none).
+// failed (with `why`), 2 when the family has no execution engine to judge
+// (the 68000 and 68020: Engine::executionAvailable(), setEnabled refuses).
+// An engine that runs and records no block in both slices is a failure:
+// the preflight must not pass by proving nothing.
 int guardLivePreflight(moira::CPUModel m, uint32_t family, jit::ResolvedConfig config,
                        std::string& why) {
     config.blockCache = config.blockCacheExplicit = true;
@@ -1735,7 +1737,12 @@ int guardLivePreflight(moira::CPUModel m, uint32_t family, jit::ResolvedConfig c
     cpu->setIRD(0x743F);
     cpu->setIRC(0x5280);
     cpu->setFetchWindow(config.fetchWindow);
-    jit::Engine e(*cpu, hooks(cpu.get()), family, config);
+    const auto engine = std::make_unique<jit::Engine>(*cpu, hooks(cpu.get()), family, config);
+    jit::Engine& e = *engine;
+    if (!e.executionAvailable()) {
+        why = "no execution engine for this family";
+        return 2;
+    }
     e.setEnabled(true);
     // A host store, as a board's write8/write16 makes it: the bytes, then the note
     const auto store = [&](uint32_t a, uint16_t v) {
@@ -1749,8 +1756,8 @@ int guardLivePreflight(moira::CPUModel m, uint32_t family, jit::ResolvedConfig c
         e.executeUntil(cpu->getClock() + 4000);
     }
     if (!jit::EngineGuardIndexProbe::marked(e, kA + 2) || !jit::EngineGuardIndexProbe::marked(e, kB)) {
-        why = "no block in both slices";
-        return 2;
+        why = "the engine recorded no block in both slices";
+        return 1;
     }
     // Every word of A rewritten with itself (a redundant store is still a
     // guard hit), so every block A recorded is evicted, from B's loop
