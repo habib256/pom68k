@@ -635,6 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-23 (third) — `native040`'s prologue and exit tails are shared on x86-64, the write guard knows when it guards nothing (`CodeGuard::live`), a flush asked under a run is deferred, and the drop of a full code buffer has a gate](#2026-12-23-native040-commons)
 - [2026-12-23 (second) — The fuzz sets were bound by memory, not by the CPU: `jit_program_fuzz` compared two 16 MB images at every slice; it now compares the pages written (`jit_program_fuzz_040_fine_test` 120 s → 3.4 s). A page the map gives in two spans gets its gates; `dir2hfs_selftest`'s skip is `ctest`'s](#2026-12-23-fuzz-write-tracking)
 - [2026-12-23 (release) — 0.3.6's evidence, corrected before the tag: 13 disabled gates were counted as executed, `dir2hfs_selftest` had soft-skipped since October, the fine-slice fuzz set gets 1 800 s](#2026-12-23-release-036-evidence)
 - [2026-12-22 — `native040`'s late frames lose to the instruction cache, not to run entries: its x86-64 emitter emits runs 40 % smaller for the same contract; `pomDirectProbe()` answers from a table of accepted pages, which is `direct040`'s gain](#2026-12-22-native040-density)
@@ -1528,6 +1529,92 @@ Newest first.
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
 
 ---
+
+<a id="2026-12-23-native040-commons"></a>
+## 2026-12-23 (third) — `native040`'s prologue and exit tails are shared on x86-64, the write guard knows when it guards nothing (`CodeGuard::live`), a flush asked under a run is deferred, and the drop of a full code buffer has a gate
+
+Four changes to the JIT, each from its own branch, reviewed and merged one
+at a time (`a1dcee62`..`edff3847`, `95d3c426`..`f374c76b`, `4e7017a9`,
+`dbcde432`).
+
+**Shared prologue and tails (`native040`, x86-64).** The emitter places
+the prologue and the exit tails once a code buffer (`commons()`: `enter`,
+`limit`, `exit`, `ret0`) where each run carried its own; a run is entered
+through `enterRun()` and leaves by an absolute jump. `dropAll()` drops the
+commons with the runs (`commonsDropped()`), so no run sits in a buffer
+without them. The AArch64 emitter keeps one prologue a run; it was checked
+by syntax only (`clang++ --target=aarch64-linux-gnu -fsyntax-only`).
+Mutations, each reverted: the epilogue's pops swapped, the posts' slot
+over another slot (two placements), `commonsDropped()` empty — all red in
+the `native040` fuzz sets (the last as a timeout before the preflight
+below existed, as a crash in 0.02 s since). A 48-byte frame, which
+misaligns the stack, **stayed green** in the smc and debt sets: the frame
+is now a `static_assert` (`JitBackendNative040X64.inl`), and a 48-byte
+frame no longer compiles.
+
+**`CodeGuard::live`.** The guard's `note()` and `pomDirectNote()` test one
+flag before the page map: set by `Engine::markPages()` with a slice's
+first bit, cleared by `flushAll()`. The shipping backends cache no block
+unless `POM68K_JIT_BLOCKS=1`, so every store skipped a map that was all
+zero. The audit of every writer of the map is in the comment at `live`
+(`JitGuard.h`). With `live` never set, **every existing gate stayed
+green** (threaded and `direct040` run the live words whatever the cache
+holds): `jit_program_fuzz` gained a write-guard preflight, run by every
+set before its seeds, which both mutations (never set; cleared when one
+slice empties) turn red under `direct040`, `threaded` and `native040`, for
+`--model 40` and `--model 30` (12 of 12).
+
+**A flush under a run.** A read of the code found no path today from
+inside a run to `Engine::flushAll()` (the only callout that runs devices
+is the run's exit at a deadline; resets are latched, an overlay flip sets
+a flag; MOVEC, CINV and CPUSH are never compiled into a run) — a
+convention, not a check; the debugger's and the save-state load's entry
+points were inferred from the command queue, not all traced. It is now a
+contract: `Native040Backend::flushAll()` arriving while a run is on the
+host stack sets a pending bit, and `tryRun` drops when the run returns,
+before it touches the run's record. Two byte stores and one branch a run
+entry. The flush-in-run preflight (every `native040` fuzz set) has a
+deadline handler call `flushAll()`: 266 of 266 calls land inside a run.
+Without the deferral the preflight fails, and an AddressSanitizer build
+reports the use-after-free in `exitAt`. Not covered by a release-build
+mutation: `tryRun`'s own write after the return (one clean ASan run,
+which is not a gate).
+
+**The full buffer.** No gate reached `dropAll()` from `compileRun`: the
+buffer is 32 MiB. `Backend::setCodeBytes()` (tests only, carried by
+`clone()`, no environment read) and `jit_program_fuzz --codebytes N` give
+`jit_program_fuzz_040_native040_tinybuf_test` an 8 KiB buffer: about 120
+drops a run, the commons placed again after each on x86-64, 7 s. A
+full-buffer drop that forgets the commons crashes it in 0.24 s; the same
+mutation without `--codebytes` stayed green on the one command line
+tried. A run too large for an empty buffer is now refused instead of
+dropping an empty buffer at every compilation. On AArch64 the gate checks
+only that a drop happened.
+
+**Measured** (release LTO, Quadra 605, quiet host, mirrored order, the
+0.3.6 `jit_bench` against this tree's; every run's `backend` field and
+fingerprint checked, `ab22180f604bf087` at 3 000 frames and
+`fc197b1a5905735e` at 8 000, the interpreter's):
+
+| Backend | Frames | 0.3.6 | this tree | |
+|---|---|---|---|---|
+| `native040` | 3 000 | 2.505 s | 2.447 s | −2.3 % |
+| `native040` | 8 000 | 19.38 s | 18.75 s | −3.3 % |
+| `direct040` | 3 000 | 7.925 s | 7.524 s | −5.1 % |
+| `direct040` | 8 000 | 32.64 s | 31.37 s | −3.9 % |
+
+Means of four runs each, two for `direct040` at 8 000. The interpreter
+was not measured again, so README's ratios stand as written. Branch by
+branch, plain Release builds: the tails −2.4 % at 8 000 frames and nothing
+at 3 000 (`native040`); `live` −3.3 % (`direct040`, 3 000); the deferral
+not resolved (2.477 s against 2.486 s).
+
+**Gates.** On the branches (plain Release, busy host, not recorded):
+`-L m040` under `native040` 114 of 114 on the tails; `-L 'm040|jit'` 211
+executed and `-L m030` 204 executed and 1 soft-skipped
+(`lcii_floppy144_etalon`, no 1.44 MB image) on `live`; the three
+`native040` locksteps with their ROMs on each. The release tiers on the
+merged tree are in `STATUS.md`.
 
 <a id="2026-12-23-fuzz-write-tracking"></a>
 ## 2026-12-23 (second) — The fuzz sets were bound by memory, not by the CPU: `jit_program_fuzz` compared two 16 MB images at every slice; it now compares the pages written (`jit_program_fuzz_040_fine_test` 120 s → 3.4 s). A page the map gives in two spans gets its gates; `dir2hfs_selftest`'s skip is `ctest`'s

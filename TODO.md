@@ -60,7 +60,11 @@ le 68040 sur `direct040` (les gates JIT admis s'enregistrent). Bascule et
 Tout le reste (jalons produit, vitesse hors CPU, NeoST, dépôt) est après les
 deux phases, hors du chemin principal.
 
-**Reprendre ici (état au 2026-12-22, sur l'hôte x86-64 ; avant, 2026-12-17 sur le M4).**
+**Reprendre ici (état au 2026-12-23, sur l'hôte x86-64 ; avant, 2026-12-17 sur le M4).**
+Le 2026-12-23 (`CHANGELOG.md` 2026-12-23 (release), (second), (third)) :
+release 0.3.6 publiée (tag sur `0a2636ba`) ; harnais de fuzz borné par les
+pages écrites ; queues partagées de `native040`, `CodeGuard::live`, purge
+différée et gate `tinybuf`.
 Le 2026-12-22 (`CHANGELOG.md` 2026-12-22) : densité du code émis par
 `native040` sur x86-64 et table de pages devant `pomDirectProbe()` ; la
 suite est dans « JIT : suite de S4 » ci-dessous (« fait le 2026-12-22 »).
@@ -323,15 +327,27 @@ son palier complet et se compare au précédent par `run_tier.py diff`
      dette passant par `pomNativeChargeDebt()`), cycles de données comptés
      pour la sortie (`PostRec::cumD`), registre de base biaisé, sonde hors
      ligne après les stubs. `pomDirectProbe()` répond d'abord par une table
-     des pages acceptées : le gain est celui de `direct040`. Restent, par
-     rendement attendu : prologue et queues de sortie émis une fois et
-     partagés (x86-64 d'abord) ; **dû sur un hôte AArch64** : la charge
+     des pages acceptées : le gain est celui de `direct040`.
+   - fait le 2026-12-23 sur l'hôte x86-64 (`CHANGELOG.md` 2026-12-23
+     (third)) : prologue et queues de sortie de `native040` émis une fois
+     par tampon et partagés (`commons()`, x86-64) ; le garde d'écriture
+     sait qu'il ne garde rien (`CodeGuard::live`) ; une purge demandée
+     sous une suite est différée à son retour ; la purge sur tampon plein
+     a son gate (`jit_program_fuzz_040_native040_tinybuf_test`). Release,
+     contre la 0.3.6 : `direct040` −5,1 % et −3,9 %, `native040` −2,3 % et
+     −3,3 % (3 000 et 8 000 trames). Restent, par
+     rendement attendu : **dû sur un hôte AArch64** : la charge
      compacte et les cycles comptés dans l'émetteur A64, qui garde les
      formes d'avant (même contrat, les deux émetteurs ne se suivent plus
      membre à membre dans `charge()` et la sonde) ; un seul TLB de données
      pour la sonde et les suites ; le pas de `direct040` (≈ 280
      instructions hôte par instruction 68k dans le moteur, `runLoad` en
-     tête). Ouvert dans la preuve (`CHANGELOG.md` 2026-12-23 (release) et
+     tête). L'émetteur A64 n'a été que vérifié en syntaxe après
+     `enterRun()`/`commons()` et la purge différée (nightly aarch64 :
+     ses jeux de fuzz ; `tinybuf` n'y vérifie que `drops > 0`). La moitié
+     « après le retour » de la purge différée n'a pas de mutation rouge en
+     build de release (un passage ASan propre, qui n'est pas un gate).
+     Ouvert dans la preuve (`CHANGELOG.md` 2026-12-23 (release) et
      (second)) : huit lignes AArch64 de `STATUS.md` du 2026-12-10 au
      2026-12-16 comptent encore 13 gates désactivées comme exécutées (leurs
      logs sont sur le M4) ; le suivi d'écriture par pages de

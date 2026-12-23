@@ -122,6 +122,17 @@
 > from a table of the 4 KB pages it accepted before its memos, for
 > `direct040`'s handlers and the runs' out-of-line probes
 > (`CHANGELOG.md` 2026-12-22).
+> Since 2026-12-23 the x86-64 emitter places the prologue and the exit
+> tails once a code buffer (`commons()`: a run is entered through
+> `enterRun()` and leaves by an absolute jump; the frame is asserted at
+> compile time), the AArch64 emitter keeping one of each a run; a
+> `flushAll()` asked while a run is on the host stack is carried out when
+> the run returns (gate: `jit_program_fuzz`'s flush-in-run preflight), and
+> the drop of a full code buffer is executed by
+> `jit_program_fuzz_040_native040_tinybuf_test`. The write guard skips
+> its map while no block is cached (`CodeGuard::live`, `JitGuard.h`; gate:
+> the fuzz sets' write-guard preflight) (`CHANGELOG.md` 2026-12-23
+> (third)).
 
 A **second execution engine**, living beside the Moira interpreter and never
 in front of it. It is the default on the fully proved 68040 family **and,
