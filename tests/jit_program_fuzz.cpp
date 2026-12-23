@@ -1670,6 +1670,125 @@ void load(FuzzCpu& cpu, moira::CPUModel model, const Program& p, uint32_t ramSee
     cpu.setIRC(p.code[1]);
 }
 
+}  // namespace
+
+namespace jit {
+// The engine's guard map, for the two checks below (JitEngine.h befriends it)
+struct EngineGuardIndexProbe {
+    // CodeGuard::live's invariant (JitGuard.h): never false while a slice
+    // is marked, or note() skips the map and a store into translated code
+    // evicts nothing.
+    static bool liveCovers(const Engine& e) {
+        if (e.guard_.pageMap != (e.pageMap_.empty() ? nullptr : e.pageMap_.data())) return false;
+        if (e.guard_.live) return true;
+        for (uint8_t mark : e.pageMap_)
+            if (mark) return false;
+        return true;
+    }
+    static bool marked(const Engine& e, uint32_t phys) {
+        const uint32_t slice = phys >> CodeGuard::kShift;
+        return slice < e.pageMap_.size() && e.pageMap_[slice] != 0;
+    }
+};
+}  // namespace jit
+
+namespace {
+
+// Run by every set before its seeds, the block cache on whatever the set's
+// backend: a block in each of two slices, the first evicted by stores into
+// its own code, so its slice empties while the second stays marked; then
+// CodeGuard::live must still be set, and a store into the second block's
+// code must still evict it. What a stale `live` would break (cleared with
+// one slice, or never set), and what the comparisons cannot see: threaded
+// and direct040 run a block's live words, so a block the guard missed
+// leaves the architectural state right (JitGuard.h § live). The program
+// must also run the new instruction. Returns 0 when it held, 1 when it
+// failed (with `why`), 2 when the engine recorded no block to judge (the
+// 68000 and 68020, where it records none).
+int guardLivePreflight(moira::CPUModel m, uint32_t family, jit::ResolvedConfig config,
+                       std::string& why) {
+    config.blockCache = config.blockCacheExplicit = true;
+    config.hot = 1;
+    config.hotExplicit = true;
+    constexpr uint32_t kA = kCode, kB = kCode + 0x1000;   // two slices, two pages
+    auto cpu = std::make_unique<FuzzCpu>();
+    auto put16 = [&](uint32_t a, uint16_t v) { cpu->mem[a] = uint8_t(v >> 8); cpu->mem[a + 1] = uint8_t(v); };
+    auto put32 = [&](uint32_t a, uint32_t v) { put16(a, uint16_t(v >> 16)); put16(a + 2, uint16_t(v)); };
+    for (uint32_t v = 0; v < 256; v++) put32(v * 4, kHandler);
+    put32(0, kStack);
+    put32(4, kA);
+    put16(kHandler, 0x4EF9); put32(kHandler + 2, kA);          // JMP A.L
+    put16(kA + 0, 0x743F);                                     // MOVEQ #63,D2
+    put16(kA + 2, 0x5280);                                     // ADDQ.L #1,D0
+    put16(kA + 4, 0x51CA); put16(kA + 6, 0xFFFC);              // DBRA D2,A+2
+    put16(kA + 8, 0x4EF9); put32(kA + 10, kB);                 // JMP B.L
+    put16(kB + 0, 0x5281);                                     // ADDQ.L #1,D1
+    put16(kB + 2, 0x60FC);                                     // BRA.S B
+    put16(kB + 4, 0x4E71); put16(kB + 6, 0x4E71);
+    cpu->setModel(m);
+    cpu->setFPUModel(fpuModelFor(m));
+    cpu->reset();
+    cpu->setIPL(0);
+    cpu->setSR(0x2700);
+    cpu->setPC(kA);
+    cpu->setPC0(kA);
+    cpu->setIRD(0x743F);
+    cpu->setIRC(0x5280);
+    cpu->setFetchWindow(config.fetchWindow);
+    jit::Engine e(*cpu, hooks(cpu.get()), family, config);
+    e.setEnabled(true);
+    // A host store, as a board's write8/write16 makes it: the bytes, then the note
+    const auto store = [&](uint32_t a, uint16_t v) {
+        put16(a, v);
+        if (cpu->guard) cpu->guard->note(a, 2);
+    };
+    e.executeUntil(cpu->getClock() + 4000);    // A's loop, then B's
+    for (int i = 0; i < 4 && !jit::EngineGuardIndexProbe::marked(e, kA + 2); i++) {
+        // the first visit may only arm the window: visit A's loop again
+        cpu->setPC(kA); cpu->setPC0(kA); cpu->setIRD(0x743F); cpu->setIRC(0x5280);
+        e.executeUntil(cpu->getClock() + 4000);
+    }
+    if (!jit::EngineGuardIndexProbe::marked(e, kA + 2) || !jit::EngineGuardIndexProbe::marked(e, kB)) {
+        why = "no block in both slices";
+        return 2;
+    }
+    // Every word of A rewritten with itself (a redundant store is still a
+    // guard hit), so every block A recorded is evicted, from B's loop
+    for (uint32_t a = kA; a < kA + 14; a += 2)
+        store(a, uint16_t(cpu->mem[a] << 8 | cpu->mem[a + 1]));
+    e.executeUntil(cpu->getClock() + 200);     // the guard is serviced
+    if (jit::EngineGuardIndexProbe::marked(e, kA + 2) || !jit::EngineGuardIndexProbe::marked(e, kB)) {
+        char buf[160];
+        std::snprintf(buf, sizeof buf, "the store into A's code did not evict A alone (A %d B %d pc %08X blocks %llu evictions %llu)",
+                      int(jit::EngineGuardIndexProbe::marked(e, kA + 2)), int(jit::EngineGuardIndexProbe::marked(e, kB)),
+                      cpu->getPC0(), (unsigned long long)e.stats().snapshot().blocksCompiled,
+                      (unsigned long long)e.stats().snapshot().evictions);
+        why = buf;
+        return 1;
+    }
+    if (!jit::EngineGuardIndexProbe::liveCovers(e)) {
+        why = "CodeGuard::live false while B's slice is marked";
+        return 1;
+    }
+    cpu->setD(3, 0);
+    const uint64_t evicted = e.stats().snapshot().evictions;
+    store(kB, 0x762A);                         // MOVEQ #42,D3 in place of ADDQ.L #1,D1
+    const uint32_t d1 = cpu->getD(1);
+    e.executeUntil(cpu->getClock() + 2000);
+    if (e.stats().snapshot().evictions == evicted) {
+        why = "the store into B's code evicted nothing";
+        return 1;
+    }
+    if (cpu->getD(3) != 42) {
+        char buf[120];
+        std::snprintf(buf, sizeof buf, "B ran its recorded code after a store into it (D3=$%X, D1 +%u)",
+                      cpu->getD(3), cpu->getD(1) - d1);
+        why = buf;
+        return 1;
+    }
+    return 0;
+}
+
 bool same(FuzzCpu& a, FuzzCpu& b, std::string& why) {
     char buf[160];
     auto diff = [&](const char* what, unsigned long long x, unsigned long long y) {
@@ -1874,6 +1993,16 @@ int main(int argc, char** argv) {
         if (gBatch) e->setSyncTapsIdle([](void*) { return true; }, &cpu);
         return e;
     };
+    {
+        std::string why;
+        const int held = guardLivePreflight(m, family, config, why);
+        if (held == 1) {
+            std::printf("[jit_program_fuzz] FAIL: write-guard preflight: %s\n", why.c_str());
+            return 1;
+        }
+        std::printf("[jit_program_fuzz] write-guard preflight: %s\n",
+                    held == 0 ? "held" : ("not judged, " + why).c_str());
+    }
     auto engine = makeEngine(*nat);
     nat->setFetchWindow(config.fetchWindow);
     if (!std::getenv("FUZZ_CACR_FLUSH") || std::strcmp(std::getenv("FUZZ_CACR_FLUSH"), "0") != 0)
@@ -1974,6 +2103,10 @@ int main(int argc, char** argv) {
                 return false;
             }
             ok = same(*ref, *nat, why);
+            if (ok && !jit::EngineGuardIndexProbe::liveCovers(*engine)) {
+                why = "CodeGuard::live false while a slice is marked";
+                ok = false;
+            }
             if (ok && gSave && irqR.chance(400)) {
                 // --savestate: the translated side continues on a FRESH core
                 // and engine loaded from its own save state (the visitor the
