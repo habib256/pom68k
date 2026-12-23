@@ -18,9 +18,11 @@
         return true;
     }
 
-    // No code shared between runs here (the x86-64 emitter's commons())
+    // No code shared between runs here (the x86-64 emitter's commons()):
+    // a run is a function with its own prologue and tails
     void commonsDropped() {}
     bool commons() { return true; }
+    static POM_DIRECT_INLINE int enterRun(CpuSeam& cpu, const RunRec& r) { return r.code(&cpu); }
 
     // ── Emission ────────────────────────────────────────────────────────
     // x19 the CpuSeam, x20 its clock field (the hot fields follow it),

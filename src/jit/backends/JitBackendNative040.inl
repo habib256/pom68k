@@ -262,7 +262,6 @@ private:
         return static_cast<Native040Backend*>(static_cast<Backend*>(c->pomDirectBackend));
     }
 
-    int (*enter_)(CpuSeam*, void*) = nullptr;
     void dropAll() {
         for (Slot& s : slots_) s = Slot{};
         runs_.clear();
@@ -333,8 +332,7 @@ private:
             if constexpr (kStats) st_.notEnterable++;
             return 0;
         }
-        // through the emitter's common prologue where it has one
-        const int k = enter_ ? enter_(&cpu, reinterpret_cast<void*>(rec->code)) : rec->code(&cpu);
+        const int k = enterRun(cpu, *rec);   // the emitter's way in (x86-64: its common prologue)
         if (k) [[likely]] { rec->zeros = 0; rec->level = 0; }
         else if (++rec->zeros >= kZeroLimit) {
             rec->zeros = 0;

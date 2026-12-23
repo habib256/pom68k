@@ -26,6 +26,19 @@
 // the forms these replace (its charge()'s three stubs, its dcounterAdd()),
 // which are the same contract; porting them is owed on an AArch64 host. A
 // run is 40 % smaller for it (1 368 bytes instead of 2 296).
+//
+// And it shares, where the AArch64 emitter gives each run its own, the
+// prologue and the exit tails (commons()): emitted once a code buffer, at
+// its start, before the buffer's first run and again after every
+// dropAll() (commonsDropped()), so that no run is placed in a buffer
+// without them and no entry outlives the buffer it points into. The
+// engine calls a run through enter_ (rdi the CpuSeam, rsi the run's code),
+// which builds the frame, saves the six callee-saved registers and jumps
+// to the run; the run leaves by an absolute jump to `limit`, `exit` (esi
+// a post's index, r8 the run's posts) or `ret0`, each of which restores
+// them once and returns to the engine: bytes that stay in the instruction
+// cache whatever the run, where the late frames lose (CHANGELOG
+// 2026-12-22).
 
     using Asm = x64::Asm;
     using XReg = x64::Reg;
@@ -57,7 +70,8 @@
     // budget.accumulated (charge(); the six callee-saved registers of
     // System V). The frame: rsp + 0 the scratch slot, + 8 the RTS/JSR
     // target, + 16 the clock at entry, + 24 r15 at entry, + 32 a post's
-    // index across chargeDebt(). Temporaries: r8d-r11d (the
+    // index and + 40 the run's posts across chargeDebt(); the frame is
+    // built by the common prologue (commons()). Temporaries: r8d-r11d (the
     // A64 emitter's w9-w12), eax, ecx, edx, edi; esi the address a probe
     // takes (w1), rax the host byte it gives (x0). Every call returns (no
     // return address is dropped).
@@ -790,7 +804,14 @@
     struct Commons { const uint8_t* enter = nullptr; const uint8_t* limit = nullptr; const uint8_t* exit = nullptr; const uint8_t* ret0 = nullptr; };
     Commons cm_;
     bool cmReady_ = false;
-    void commonsDropped() { cmReady_ = false; enter_ = nullptr; }
+    int (*enter_)(CpuSeam*, void*) = nullptr;
+    void commonsDropped() { cmReady_ = false; enter_ = nullptr; cm_ = {}; }
+    // A run's code exists only in a buffer whose commons are placed (the
+    // two are dropped together, dropAll()): enter_ is never null where a
+    // run is entered, and a run is never called without it (no frame)
+    POM_DIRECT_INLINE int enterRun(CpuSeam& cpu, const RunRec& r) const {
+        return enter_(&cpu, reinterpret_cast<void*>(r.code));
+    }
     bool commons() {
         if (cmReady_) return true;
         if (asmBuf_.size() < kAsmBytes) asmBuf_.resize(kAsmBytes);
@@ -803,7 +824,9 @@
         Label& exitStored = *a.fresh();
         Label& dueStored = *a.fresh();
         Label& ret0L = *a.fresh();
-        // enter: six pushes and 56 bytes keep rsp 16-byte aligned at every call
+        // enter: called, rsp is 8 mod 16; six pushes (48) and the frame (56)
+        // leave it 0 mod 16 at every call the run and the tails make (the
+        // jumps between them push nothing). rsi is not touched before the jump.
         a.push(XReg::RBX); a.push(XReg::RBP); a.push(XReg::R12); a.push(XReg::R13);
         a.push(XReg::R14); a.push(XReg::R15);
         a.aluRI(AOp::SUB, Sz::Q, XReg::RSP, kXFrame);
@@ -1180,7 +1203,6 @@
             return uint32_t(posts.size() - 1);
         };
         Label& exitTail = *a.fresh();
-        Label& dueTail = *a.fresh();
         Label& limitTail = *a.fresh();
         for (size_t k = 0; k < stubs.size(); k++) {
             const XStub st = stubs[k];
@@ -1203,7 +1225,6 @@
             a.movRI(XReg::RSI, record(st.post)); a.jmp(exitTail);
         }
 
-        // The posts' address is final once every stub has recorded its own
         for (const ColdProbe& c : cold_) emitCold(a, c);
         cold_.clear();
         // The run's way to the common tails: its posts (their address is
@@ -1218,6 +1239,5 @@
         tail(limitTail, true, cm_.limit);
         tail(exitTail, true, cm_.exit);
         tail(ret0, false, cm_.ret0);
-        (void)dueTail;
         return true;
     }
