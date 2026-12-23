@@ -43,6 +43,74 @@ CONSOLE = """Test project /b
 """
 
 
+# What ctest writes for a gate with the DISABLED property: a LastTest block
+# with an empty command that says "Test Passed.", a console "Not Run" line,
+# and a `ctest -N` entry suffixed "(Disabled)" (20261222-205028-6ce7a8dd:
+# 13 held JIT gates counted as executed and as a -13 "never ran").
+def disabled_block(i, n, name):
+    return (f"{i}/{n} Testing: {name}\n{i}/{n} Test: {name}\n"
+            f"Command: \"\"\nDirectory: /b\n"
+            f"\"{name}\" start time: \nOutput:\n" + "-" * 58 +
+            "\n<end of output>\nTest time =   0.00 sec\n" + "-" * 58 +
+            f"\nTest Passed.\n\"{name}\" end time: Dec 03 20:42 +04\n"
+            f"\"{name}\" time elapsed: 00:00:00\n" + "-" * 58 + "\n\n")
+
+
+class DisabledTest(unittest.TestCase):
+    LISTING = ("Test project /b\n  Test  #12: a_test\n"
+               "  Test #453: held_test (Disabled)\n\nTotal Tests: 2\n")
+    CONSOLE = ("374/500 Test #453: held_test ......................"
+               "***Not Run (Disabled)   0.00 sec\n")
+
+    def test_the_listing_keeps_a_disabled_gate_in_the_roster(self):
+        self.assertEqual([m.group(2) for m in
+                          tier.LISTED.finditer(self.LISTING)],
+                         ["a_test", "held_test"])
+
+    def test_the_console_reports_it_finished_and_not_red(self):
+        r = tier.console_results(self.CONSOLE)
+        self.assertEqual(r["held_test"], (tier.DISABLED, 0.0))
+
+    def test_the_census_does_not_count_it_executed(self):
+        log = HEADER + block(1, 2, "a_test") + disabled_block(2, 2,
+                                                              "held_test")
+        rows = {n: s for n, s, _ in tier.census(log)}
+        self.assertEqual(rows, {"a_test": "executed",
+                                "held_test": "disabled"})
+        self.assertEqual(tier.remaining(["a_test", "held_test"], log), [])
+
+    def test_never_ran_is_membership_not_a_difference(self):
+        statuses = [("a_test", "executed"), ("held_test", "disabled")]
+        # A roster written before the fix lacks the DISABLED gate.
+        counts, never = tier.census_counts(statuses, ["a_test"])
+        self.assertEqual(never, [])
+        self.assertEqual((counts["executed"], counts["disabled"]), (1, 1))
+        counts, never = tier.census_counts(statuses[:1],
+                                           ["a_test", "held_test", "c"])
+        self.assertEqual(never, ["held_test", "c"])
+        self.assertEqual(tier.census_line(counts, never, 3),
+                         "1 executed, 0 soft-skipped, 0 failed, 0 disabled "
+                         "(not run), 2 of 3 never ran")
+
+    def test_status_md_records_it_in_the_log_column_only(self):
+        spec = importlib.util.spec_from_file_location(
+            "status_md", TOOLS / "status_md.py")
+        smd = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(smd)
+        log = HEADER + block(1, 2, "a_test") + disabled_block(2, 2,
+                                                              "held_test")
+        with tempfile.NamedTemporaryFile("w", suffix=".log",
+                                         delete=False) as f:
+            f.write(log)
+        try:
+            row = smd.record_run(f.name, "x86_64", "default", "tier")
+        finally:
+            Path(f.name).unlink()
+        self.assertEqual(row, "| Dec 03 20:42 +04 | x86_64 | default | 2 | "
+                              "1 | 0 | 0 | tier; 1 gate(s) DISABLED in "
+                              "CMake, in the log but not run |")
+
+
 class ConsoleTest(unittest.TestCase):
     def test_verdicts_and_times(self):
         r = tier.console_results(CONSOLE)
@@ -256,6 +324,14 @@ class StabilityTest(unittest.TestCase):
         ok, text = self.verdict(run("r1", t), run("r2", t))
         self.assertTrue(ok, text)
         self.assertIn("OUT  cd", text)
+
+    def test_a_gate_disabled_in_every_run_is_outside_the_verdict(self):
+        t = {"a": ("executed", 1.0), "held": ("disabled", 0.0)}
+        ok, text = self.verdict(run("r1", t), run("r2", t))
+        self.assertTrue(ok, text)
+        self.assertIn("OUT  held: DISABLED", text)
+        self.assertIn("1 executed, 0 soft-skipped, 0 failed, 1 disabled "
+                      "(not run), 0 of 2 never ran", text)
 
     def test_a_commit_of_the_tested_tree_is_the_same_tree(self):
         g = self.GREEN

@@ -243,6 +243,12 @@ def record_run(log_path, host, configuration, note):
     executed = sum(1 for r in rows if r[1] == "executed")
     skipped = sum(1 for r in rows if r[1] == "skipped")
     failed = sum(1 for r in rows if r[1] == "failed")
+    # A DISABLED gate has a block in the log and ran nothing: it is in the
+    # "in log" column and in none of the three counts, so the note says so.
+    disabled = sum(1 for r in rows if r[1] == "disabled")
+    if disabled:
+        note += (f"{'; ' if note else ''}{disabled} gate(s) DISABLED in "
+                 f"CMake, in the log but not run")
     note = note.replace("|", "\\|")  # a bare pipe would split the table row
     return (f"| {start} | {host} | {configuration} | {len(rows)} | "
             f"{executed} | {skipped} | {failed} | {note} |")

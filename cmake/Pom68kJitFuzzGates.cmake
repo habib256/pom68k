@@ -54,8 +54,8 @@ add_test(NAME jit_program_fuzz_040_fullext_test COMMAND jit_program_fuzz --model
 add_test(NAME jit_program_fuzz_040_fullext_ext_test COMMAND jit_program_fuzz --model 40 --fullext --ext --seeds 400)
 add_test(NAME jit_program_fuzz_040_fullext_mmuprot_test COMMAND jit_program_fuzz --model 40 --fullext --mmuprot --ext --seeds 400)
 set_tests_properties(jit_program_fuzz_040_fullext_test jit_program_fuzz_040_fullext_ext_test jit_program_fuzz_040_fullext_mmuprot_test PROPERTIES LABELS "jit;unit" TIMEOUT 900 ENVIRONMENT "POM68K_JIT_BACKEND=direct040")
-# 187 s alone on the x86-64 host, 300 s reached beside five other gates (2026-12-15)
-set_tests_properties(jit_program_fuzz_040_fine_test PROPERTIES TIMEOUT 900)
+# 187 s alone on the x86-64 host, 300 s reached beside five other gates (2026-12-15); 895 s in the release asset-none of 2026-12-22, where every fuzz set took 2 to 7 times its time in the machine tier
+set_tests_properties(jit_program_fuzz_040_fine_test PROPERTIES TIMEOUT 1800)
 set_tests_properties(jit_program_fuzz_040_direct040_test PROPERTIES
                      ENVIRONMENT "POM68K_JIT_BACKEND=direct040")
 set_tests_properties(jit_program_fuzz_040_t0_direct040_test PROPERTIES

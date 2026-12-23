@@ -2167,10 +2167,13 @@ engine needs inside the vendored core is in `extern/moira/POM68K_VENDOR.md`
   is never `auto`'s choice.
 - **…and what it is worth there**, because "wired" and "worth switching on"
   are not the same claim. On the current core, on the Quadra 605 bench in
-  the release configuration, `direct040` took 14 to 34 % less time than the
-  interpreter depending on host and run length, and `native040` 62 to 66 %
-  less than `direct040` over 3 000 frames, 36 to 38 % over 8 000
-  (`CHANGELOG.md` 2026-12-16 to 2026-12-18). The 68030 has no backend faster
+  the release configuration, `direct040` took 18 to 22 % less time than the
+  interpreter on the x86-64 host (2026-12-22, two runs a cell, host not
+  quiet) and 24 to 34 % on the M4 (2026-12-16 to 2026-12-18), depending on
+  run length; `native040` 68 % less than `direct040` over 3 000 frames,
+  40 % over 8 000 on the x86-64 host (2026-12-22), 62 % and 36 % on the M4
+  (2026-12-18 (third), its emitter unchanged since)
+  (`CHANGELOG.md` 2026-12-16 to 2026-12-22). The 68030 has no backend faster
   than its interpreter yet. On the 68020 and the 68000 the engine lost or
   did nothing on a fixed budget (2026-11-21) and no longer runs there. The
   fork's figures (68040 ×5.0, 68030 ×1.21 under the native generators) and

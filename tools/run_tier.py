@@ -91,11 +91,17 @@ LOCK = os.path.join(ROOT, "run", "tier.lock")
 # ctest's console line for a finished gate:
 #   " 12/92 Test  #40: docs_test .........   Passed    0.52 sec"
 #   "  3/92 Test   #7: foo_etalon ........***Failed   12.00 sec"
+#   "374/500 Test #453: jit_x_test ...***Not Run (Disabled)   0.00 sec"
 DONE = re.compile(
     r"^\s*(\d+)/(\d+) Test\s+#(\d+): (\S+) \.*\s*"
-    r"(Passed|\*\*\*[A-Za-z ]+?(?:: ?\S+)?)\s+([\d.]+) sec", re.M)
+    r"(Passed|\*\*\*[A-Za-z ]+?(?:: ?\S+)?(?: \([A-Za-z ]+\))?)"
+    r"\s+([\d.]+) sec", re.M)
 STARTED = re.compile(r"^\s*Start\s+(\d+): (\S+)$", re.M)
-LISTED = re.compile(r"^\s*Test\s+#(\d+): (\S+)$", re.M)
+# `ctest -N` lists a DISABLED gate as "  Test #453: name (Disabled)"; it is
+# selected by the label, ctest reports it, so it belongs to the roster.
+LISTED = re.compile(r"^\s*Test\s+#(\d+): (\S+)(?: \(Disabled\))?$", re.M)
+# The console verdict of a DISABLED gate: not run, and not a red either.
+DISABLED = "Not Run (Disabled)"
 BLOCK = re.compile(r"^(\d+)/(\d+) Test: (\S+)$", re.M)
 
 
@@ -161,6 +167,29 @@ def merge_logs(texts):
                 order.append(name)
             kept[name] = body
     return header + "".join(kept[n] for n in order)
+
+
+def census_counts(statuses, roster):
+    """({status: count}, never) for one run.
+
+    `statuses` holds one census status per gate in the log; `never` lists
+    the roster's gates absent from it. Membership, not a difference of
+    lengths: a gate in the log but missing from an older roster (the
+    DISABLED gates before 2026-12-23) is counted by its status, never as a
+    negative "never ran".
+    """
+    counts = {"executed": 0, "skipped": 0, "failed": 0, "disabled": 0}
+    names = set()
+    for name, status in statuses:
+        counts[status] = counts.get(status, 0) + 1
+        names.add(name)
+    return counts, [g for g in roster if g not in names]
+
+
+def census_line(counts, never, roster_size):
+    return (f"{counts['executed']} executed, {counts['skipped']} "
+            f"soft-skipped, {counts['failed']} failed, {counts['disabled']} "
+            f"disabled (not run), {len(never)} of {roster_size} never ran")
 
 
 def remaining(roster, merged_text):
@@ -323,13 +352,11 @@ def stability(runs):
         if any(r[field] != first[field] for r in runs[1:]):
             no(f"the runs differ in {what}: they are not runs of one thing")
     for r in runs:
-        counts = {"executed": 0, "skipped": 0, "failed": 0}
-        for status, _ in r["table"].values():
-            counts[status] = counts.get(status, 0) + 1
-        never = [g for g in r["roster"] if g not in r["table"]]
-        lines.append(f"     {r['name']}: {counts['executed']} executed, "
-                     f"{counts['skipped']} soft-skipped, {counts['failed']} "
-                     f"failed, {len(never)} never ran"
+        counts, never = census_counts(
+            ((g, s) for g, (s, _) in r["table"].items()), r["roster"])
+        size = len(set(r["roster"]) | set(r["table"]))
+        lines.append(f"     {r['name']}: "
+                     f"{census_line(counts, never, size)}"
                      f"{' — HOST BUSY, times provisional' if r['busy'] else ''}")
         names = sorted(g for g, (s, _) in r["table"].items() if s == "failed")
         if names:
@@ -344,15 +371,17 @@ def stability(runs):
         for g, ta, tb in drift:
             lines.append(f"TIME {g}: {ta:.1f} s -> {tb:.1f} s"
                          f"{'' if not (first['busy'] or r['busy']) else ' (a busy host)'}")
-    # A gate soft-skipped in EVERY run did not move, and proved nothing: it
-    # is outside the verdict, by name, never silently inside it. A gate
-    # skipped in one run only is a verdict change, refused above.
-    unproved = sorted(g for g, (s, _) in first["table"].items()
-                      if s == "skipped"
-                      and all(r["table"].get(g, ("",))[0] == "skipped"
+    # A gate soft-skipped (or DISABLED) in EVERY run did not move, and
+    # proved nothing: it is outside the verdict, by name, never silently
+    # inside it. A gate skipped in one run only is a verdict change, refused
+    # above.
+    why = {"skipped": "soft-skipped", "disabled": "DISABLED, not run,"}
+    unproved = sorted((g, s) for g, (s, _) in first["table"].items()
+                      if s in why
+                      and all(r["table"].get(g, ("",))[0] == s
                               for r in runs))
-    for g in unproved:
-        lines.append(f"OUT  {g}: soft-skipped in every run, not covered by "
+    for g, s in unproved:
+        lines.append(f"OUT  {g}: {why[s]} in every run, not covered by "
                      f"the verdict")
     return ok, lines
 
@@ -1026,7 +1055,8 @@ def cmd_status(args):
                       for k in segs)
     results = console_results(console)
     roster = meta.get("roster") or []
-    reds = sorted(g for g, (v, _) in results.items() if v != "Passed")
+    reds = sorted(g for g, (v, _) in results.items()
+                  if v not in ("Passed", DISABLED))
     cost = eta_cost(run, build_dir)
     base = run_baseline(run, build_dir)
     print(f"{run}\n  state     {state.upper()}"
@@ -1042,7 +1072,8 @@ def cmd_status(args):
         phase = "building" if state == "running" else "never reached ctest"
         print(f"  progress  {phase} (build.log)")
     else:
-        print(f"  progress  {len(results)}/{len(roster)} gates finished, "
+        print(f"  progress  {len(results)}/{len(set(roster) | set(results))}"
+              f" gates finished, "
               f"{len(reds)} not green")
     if state == "running" and segs:
         running = console_running(
@@ -1064,11 +1095,9 @@ def cmd_status(args):
               f"{base[g][1]} (x{secs / max(usual, 0.01):.1f})")
     if state in ("finished", "stopped", "dead") and segs:
         rows = census(merged_log(run, build_dir))
-        ex = sum(1 for r in rows if r[1] == "executed")
-        sk = sum(1 for r in rows if r[1] == "skipped")
-        fa = sum(1 for r in rows if r[1] == "failed")
-        print(f"  census    {ex} executed, {sk} soft-skipped, {fa} failed, "
-              f"{len(roster) - len(rows)} of {len(roster)} never ran")
+        counts, never = census_counts(((n, s) for n, s, _ in rows), roster)
+        size = len(set(roster) | {n for n, _, _ in rows})
+        print(f"  census    {census_line(counts, never, size)}")
         for name, status, reason in rows:
             if status == "skipped":
                 print(f"  SKIP      {name}: {reason}")
@@ -1092,9 +1121,10 @@ def run_note(run, build_dir):
     if meta.get("resumed_at"):
         note += f", resumed on {'/'.join(meta['resumed_at'])}"
     rows = census(merged_log(run, build_dir))
-    never = len(meta.get("roster") or []) - len(rows)
+    _, never = census_counts(((n, s) for n, s, _ in rows),
+                             meta.get("roster") or [])
     if never:
-        note += f", {never} gate(s) of the roster never ran"
+        note += f", {len(never)} gate(s) of the roster never ran"
     return note
 
 
@@ -1172,7 +1202,8 @@ def cmd_verdict(args):
           f"{last['head']}{'+' + last['tree'] if last['tree'] else ''}"
           f"{' (content ' + last['content'] + ')' if last['content'] else ''}"
           f"{', env ' + env_tag(last['env']) if last['env'] else ''}; "
-          f"{executed} of {len(last['roster'])} gates executed")
+          f"{executed} of {len(set(last['roster']) | set(last['table']))} "
+          f"gates executed")
     return 0 if ok else 1
 
 

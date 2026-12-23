@@ -40,6 +40,13 @@ def census(text):
         end = marks[i + 1].start() if i + 1 < len(marks) else len(text)
         body = text[m.start():end]
         name = m.group(3)
+        # A gate with the DISABLED property (the JIT gates held out of
+        # cmake/pom68k_jit_admitted.tsv) still gets a block in LastTest.log:
+        # empty command, no output, and "Test Passed.", while the console
+        # says "***Not Run (Disabled)". Nothing ran; it is not executed.
+        if re.search(r'^Command: ""$', body, re.M):
+            rows.append((name, "disabled", "DISABLED in CMake, not run"))
+            continue
         skip = re.search(r"^.*\bSKIP\b.*$", body, re.M)
         if skip:
             reason = skip.group(0).strip()
@@ -81,13 +88,15 @@ def main():
     skipped = [r for r in rows if r[1] == "skipped"]
     failed = [r for r in rows if r[1] == "failed"]
     executed = [r for r in rows if r[1] == "executed"]
+    disabled = [r for r in rows if r[1] == "disabled"]
 
     for name, _, reason in skipped:
         print(f"SKIP     {name:<34} {reason}")
     for name, _, _ in failed:
         print(f"FAIL     {name}")
     print(f"\n{len(executed)} executed, {len(skipped)} soft-skipped, "
-          f"{len(failed)} failed, {len(rows)} gates in the log")
+          f"{len(failed)} failed, {len(disabled)} disabled (not run), "
+          f"{len(rows)} gates in the log")
     if skipped:
         print("A soft-skipped gate exited 0 and was counted green. It proved "
               "nothing about the behaviour it names.")

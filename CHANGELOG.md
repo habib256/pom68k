@@ -635,6 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-23 (release) — 0.3.6's evidence, corrected before the tag: 13 disabled gates were counted as executed, `dir2hfs_selftest` had soft-skipped since October, the fine-slice fuzz set gets 1 800 s](#2026-12-23-release-036-evidence)
 - [2026-12-22 — `native040`'s late frames lose to the instruction cache, not to run entries: its x86-64 emitter emits runs 40 % smaller for the same contract; `pomDirectProbe()` answers from a table of accepted pages, which is `direct040`'s gain](#2026-12-22-native040-density)
 - [2026-12-20 (release) — 0.3.6](#2026-12-20-release-036)
 - [2026-12-20 — `direct040` forms the 68020 full-format indexed operand, memory-indirect JSR and MOVE #imm to -(An) and (d16,An) itself; `native040`'s run entry tests its TLB key in place; run chaining through a C++ helper measured neutral and left on its branch; the data-ATC hypothesis measured: true, and small](#2026-12-20-fullext)
@@ -1527,6 +1528,83 @@ Newest first.
 
 ---
 
+<a id="2026-12-23-release-036-evidence"></a>
+## 2026-12-23 (release) — 0.3.6's evidence, corrected before the tag: 13 disabled gates were counted as executed, `dir2hfs_selftest` had soft-skipped since October, the fine-slice fuzz set gets 1 800 s
+
+`VERSION` stays 0.3.6 and no tag exists yet: the candidate of
+[2026-12-20 (release)](#2026-12-20-release-036) moves to this tree, which
+adds [2026-12-22](#2026-12-22-native040-density)'s engine work. Three
+defects of the evidence itself were found while replaying the release
+tier, and are fixed here. No verdict changes.
+
+**The census counted 13 disabled gates as executed.** The machine tier
+of 2026-12-22 was written as "492 executed, 8 soft-skipped, −13 of 487
+never ran". It is 479 executed, 8 soft-skipped, 13 disabled.
+
+- The 13 are the held JIT gates that `cmake/Pom68kJitAdmission.cmake`
+  marks `DISABLED` because `pom68k_jit_admitted.tsv` does not list them:
+  `jit_restart_write_030_test`, `jit_asset_free_lockstep_test`, six
+  `jit_program_fuzz_040_*` sets (`dcache`, `dcache_cacr`, `mmu_dcache`,
+  `ext2`, `dcache_replay`, `mmutt`) and five `jit_copyback_*_040*`.
+- `ctest -N` lists such a gate as `name (Disabled)`: the roster's
+  pattern missed it, hence 487. The console says `***Not Run
+  (Disabled)`. `LastTest.log` gives it a block with `Command: ""` and
+  `Test Passed.`: the census took that for an execution, hence 500 rows,
+  and the subtraction 487 − 500.
+- `tools/gate_execution_census.py` now classes an empty command as
+  disabled. `tools/run_tier.py` lists and parses those gates, and
+  computes "never ran" by membership. `tools/status_md.py` keeps them out
+  of the executed column and names their count in the row.
+  `tests/run_tier_test.py` gains the case (30 tests).
+- The two rows of 2026-12-22 are corrected in `STATUS.md`. Ten older
+  rows (2026-12-10 to 2026-12-18) end in the same "−13 … never ran" and
+  count 13 too many as executed; most are AArch64 runs whose logs are not
+  on this host, and they are left as recorded. [F] for those rows:
+  settled by re-recording them from their run directories.
+
+**`dir2hfs_selftest` had not executed on this host since 2026-10-13.**
+Its `.venv-tools` was created under Python 3.12; that day's system
+upgrade removed 3.12 for 3.14, the venv's `python3` link followed, and
+`machfs` in `lib/python3.12` was no longer found. The gate's skip prints
+`SKIP:` and exits 0, so a bare `ctest` counts it passed: the "214 of 214"
+of [2026-12-20](#2026-12-20-fullext) and of the release entry was 213
+executed and one soft-skip. The venv is recreated (`machfs` 1.3,
+`macresources` 1.2) and the gate's command passes by hand. The README
+says to recreate the venv after a Python upgrade. Open: the skip still
+exits 0; only the tier runner's census sees it.
+
+**`jit_program_fuzz_040_fine_test` gets 1 800 s.** It passed in 895 s of
+its 900 s in the release `asset-none` of 2026-12-22. Alone on the same
+release build it takes 119.7 s (127.6 s in the machine tier of
+2026-12-20): no regression. In that `asset-none` every fuzz set took 2
+to 7 times its machine-tier time (`native040` plain 1 224 s against
+534 s, the 68030 `fpexc` set 82 s against 16 s). [F]: why six
+single-threaded gates on sixteen cores slow each other that much is not
+measured; memory bandwidth is the guess.
+
+**The release-facing figures** in `README.md` and `DEV.md` quoted
+2026-12-16 to 2026-12-18. They now give the release table of
+2026-12-22 for the x86-64 host: `direct040` 18 to 22 % under the
+interpreter (1 − 34.365/42.025 and 1 − 8.765/11.305, means of two runs),
+`native040` 68 % and 40 % under `direct040` at 3 000 and 8 000 frames.
+The M4's figures keep their dates: nothing was measured there since.
+
+**Validation** (x86-64 host, release configuration).
+
+- The machine tier of 2026-12-22 on `6ce7a8dd` stands: this tree changes
+  a timeout, tools and documents, and `cmake --build build` relinks
+  nothing after the reconfigure.
+- `asset-none` on this tree, `-j6`, the host otherwise idle
+  (`20261223-041446-8b490be2`): 214 of 214 executed, none soft-skipped,
+  none red, 1 213 s. `dir2hfs_selftest` printed its `PASS`.
+  `jit_program_fuzz_040_fine_test` took 888 s again, with nothing else on
+  the host: the six fuzz sets `ctest` starts together are the load.
+- The AArch64 leg is the nightly dispatched on `8b490be2`; the packages
+  are `release.yml`'s dry run on this tree. Neither result is in this
+  entry.
+- Not done here: the tag. `v0.3.6` fires the release workflow and is the
+  owner's to push.
+
 <a id="2026-12-22-native040-density"></a>
 ## 2026-12-22 — `native040`'s late frames lose to the instruction cache, not to run entries: its x86-64 emitter emits runs 40 % smaller for the same contract; `pomDirectProbe()` answers from a table of accepted pages, which is `direct040`'s gain
 
@@ -1768,8 +1846,8 @@ table above. `STATUS.md` has the rows.
   executed, none soft-skipped, none red, 3 880 s.
 - `asset-none`, twice: at `-j5` beside that first tier, then at `-j6` on
   the tree with this entry's documents. 213 of 214, then 212 executed
-  and `dir2hfs_selftest` soft-skipped (`machfs` is not installed on
-  this host; the main tree skips it too). Both times `jit_program_fuzz_040_fine_test` timed out
+  and `dir2hfs_selftest` soft-skipped (its `.venv-tools` was missing there
+  and stale in the main tree, [2026-12-23](#2026-12-23-release-036-evidence)). Both times `jit_program_fuzz_040_fine_test` timed out
   at 900 s; no set reported a divergence.
   - The gate takes 128 to 134 s in the recorded machine tiers, and 553 s
     on average over the main tree's ten `asset-none` runs, where the
@@ -1795,7 +1873,10 @@ table above. `STATUS.md` has the rows.
     `dir2hfs_selftest` soft-skipped. `jit_program_fuzz_040_fine_test`
     passed in 895 s of its 900 s: the budget is owed.
   - `-L 'm040|m030|etalon|jit'`, `-j12`
-    (`20261222-205028-6ce7a8dd`): 492 executed, none red, 11 295 s. By
+    (`20261222-205028-6ce7a8dd`): 479 executed, none red, 11 295 s; 13
+    more are the held JIT gates, disabled in CMake and not run
+    ([2026-12-23](#2026-12-23-release-036-evidence) corrects the 492
+    first written here). By
     `run_tier.py diff` against the tier of 2026-12-20
     (`20261220-030548-2b0df29c`): 500 verdicts equal, median time ×1.02.
     The 8 soft-skips are that tier's: the `.moof` and 1.44 MB media

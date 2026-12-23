@@ -333,15 +333,13 @@ son palier complet et se compare au précédent par `run_tier.py diff`
      instructions hôte par instruction 68k dans le moteur, `runLoad` en
      tête). [F] des gates, antérieurs à ce travail : le refus d'une adresse
      impaire au-dessus de l'octet par la sonde, et une page que la carte
-     donne en deux plages, ne sont vus par aucun jeu. Dû sur cet hôte :
-     `jit_program_fuzz_040_fine_test` a dépassé ses 900 s deux fois dans
-     `asset-none` (build sans LTO, à côté des autres jeux à tranches
-     fines ; 153 s seul, 553 s en moyenne dans `asset-none` sur l'arbre
-     principal) et y a passé en 895 s sur l'arbre de release : lui donner
-     les 1 800 s de ses voisins. Le palier de release LTO complet est
-     joué sur `6ce7a8dd` (`asset-none` 213 exécutés ; `m040|m030|etalon|jit`
-     492 exécutés, aucun rouge, 500 verdicts égaux à ceux du 2026-12-20 ;
-     `STATUS.md` du 2026-12-22).
+     donne en deux plages, ne sont vus par aucun jeu. Ouvert dans la
+     preuve elle-même (`CHANGELOG.md` 2026-12-23 (release)) : le saut de
+     `dir2hfs_selftest` sort en code 0 (seul le recensement de
+     `run_tier.py` le voit) ; dix lignes de `STATUS.md` du 2026-12-10 au
+     2026-12-18 comptent encore 13 gates désactivées comme exécutées ;
+     pourquoi les jeux de fuzz prennent 2 à 7 fois leur temps dans
+     `asset-none` n'est pas mesuré.
    Reste aussi la divergence de `MMU040::setTC`, qui
    vide l'ATC alors que MC68040UM § 3.7.4 dit le contraire (consignée, rien
    envoyé à Dirk pour l'instant). Historique de l'étape

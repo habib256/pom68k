@@ -1,6 +1,6 @@
 # CHANGELOG — index by subsystem
 
-**Generated** by `tools/changelog_index.py` from the 959 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
+**Generated** by `tools/changelog_index.py` from the 960 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
 
 `CHANGELOG.md` carries two indexes of its own — [by date](CHANGELOG.md#index-by-date), newest first, and [by topic](CHANGELOG.md#index-by-topic), phrased as the question a reader arrives with. This third one answers a different question: *everything that ever happened to one subsystem*.
 
@@ -18,7 +18,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 | [Save states](#save-states) | 11 |
 | [Machine bring-ups](#machine-bring-ups) | 112 |
 | [Build, packaging and release](#build-packaging-and-release) | 30 |
-| [Tests, gates and measurement](#tests-gates-and-measurement) | 47 |
+| [Tests, gates and measurement](#tests-gates-and-measurement) | 48 |
 | [Documentation, audits and reviews](#documentation-audits-and-reviews) | 10 |
 | [Cross-cutting](#cross-cutting) | 196 |
 
@@ -809,6 +809,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 - **2026-11-25 (second)** — [The PTEST limit cells tested an F-line: their FC field was reserved, and with %10101 all 48 pass](CHANGELOG.md#2026-11-25-ptest-fc-fixture)
 - **2026-11-26 (sixth)** — [Ten `moira_rules_test` rows that no longer fail, explained and removed: patch 14 and Dirk's #47](CHANGELOG.md#2026-11-26-moira-rules-stale-rows)
 - **2026-12-16** — [`direct040`: a gate holds both range terms of the fetch-window test (`--pagecross`); a direct instruction crashes when its own bus access closes the window, fixed on a branch and not merged](CHANGELOG.md#2026-12-16-direct040-pagecross)
+- **2026-12-23 (release)** — [0.3.6's evidence, corrected before the tag: 13 disabled gates were counted as executed, `dir2hfs_selftest` had soft-skipped since October, the fine-slice fuzz set gets 1 800 s](CHANGELOG.md#2026-12-23-release-036-evidence)
 
 ## Documentation, audits and reviews
 

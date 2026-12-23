@@ -116,11 +116,13 @@ capture dates from POM68K 0.2, on the previous CPU core and its JIT.*
   merged upstream. The interpreter is still the accuracy reference.
 - **Accelerated execution is being rebuilt on that core.** On 68040 Macs
   the portable `direct040` engine is the default. In the release
-  configuration it took 14 to 34 % less time than the interpreter on the
-  Quadra 605 bench, depending on host and run length (measured from 16 to
-  18 December 2026); it has since learned more instructions (MULU.W/MULS.W,
-  the 68020 full-format indexed operands, memory-indirect JSR, MOVE of an
-  immediate to `-(An)` and `(d16,An)`), with no further gain measured.
+  configuration it takes 18 to 22 % less time than the interpreter on the
+  Quadra 605 bench on the project's x86-64 host, depending on run length
+  (measured on 22 December 2026, after it learned more instructions —
+  MULU.W/MULS.W, the 68020 full-format indexed operands, memory-indirect
+  JSR, MOVE of an immediate to `-(An)` and `(d16,An)` — and a faster memory
+  probe); on an Apple M4 it took 24 to 34 % less (16 and 18 December 2026,
+  not measured since).
   `POM68K_CPU_ENGINE=jit POM68K_JIT_BACKEND=native040` compiles that 68040
   code to host code and is faster still, but it is not yet the default. It
   is compiled only for a single AArch64 or x86-64 target outside Windows:
@@ -519,7 +521,8 @@ To turn a host directory into one or more writable classic-HFS volumes:
 
 ```bash
 python3 -m venv .venv-tools
-.venv-tools/bin/pip install machfs
+.venv-tools/bin/pip install machfs   # the venv links the system python3:
+                                    # recreate it after a Python upgrade
 .venv-tools/bin/python tools/dir2hfs.py input hdv/INPUT
 ./build/POM68K roms/quadra605.rom hdv/MacOS-8.1-boot.vhd hdv/INPUT.vhd
 ```
@@ -636,8 +639,9 @@ and that family's gates are green under it. Today that is the 68040 alone.
 interpreter's state, with the interpreter's cycle accounting, and hands every
 other instruction to Moira. `native040` compiles the runs of instructions
 `direct040` executes to host code. On the Quadra 605 bench, in the release
-configuration (December 2026), `native040` took 62 to 66 % less time than
-`direct040` over 3 000 frames and 36 to 38 % less over 8 000; it is not yet
+configuration, `native040` takes 68 % less time than `direct040` over 3 000
+frames and 40 % less over 8 000 on the x86-64 host (22 December 2026), and
+took 62 % and 36 % less on the M4 (18 December 2026); it is not yet
 `auto`'s choice. It is not compiled into the Windows package or the Universal
 macOS package, and an explicit request for it there prints a warning and
 falls back to `auto`. `threaded` is the portable floor, always compiled in.
