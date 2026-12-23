@@ -510,6 +510,31 @@ public:
     }
     uint8_t* pomDirectProbeMemo(u32 logical, u32 size, bool write, u32& phys) {
         pomDirectLastDevice = false;
+        // An odd operand above a byte: refused, and only conservatively.
+        // No 68040 configuration modelled here can tell the refusal from an
+        // acceptance, so no gate fails without it and the table's test in
+        // pomDirectProbe(): inside one page Moira's read()/write() for
+        // Core::C68020 (MoiraDataflow_cpp.h) raise no address error
+        // (misaligned() is false for that core), translate once, and make
+        // the cycles of an even address — a word is read16()/write16() and
+        // SYNC(2) after SYNC(2); a long at addr & 3 != 0 is
+        // read2x16()/write2x16(), as an aligned one is under DSACK_16, the
+        // answer of every 68040 board (Moira040Cpu::dsack) and of Moira's
+        // default (MoiraInterface.h dsack(), which FuzzCpu keeps). The
+        // boards' RAM, VRAM and ROM read16/write16 assemble bytes at any
+        // address (Q605Memory, CentrisMemory, Q700Memory, Q630Memory,
+        // MscMemory), as load()/storeN() do, and the write guard is told
+        // the same bytes. jit_program_fuzz's 68040 sets pass with both odd
+        // tests removed, after accepting many odd operands.
+        // The refusal would matter with a DSACK_32 answer (the [F] of
+        // Moira040Cpu::dsack), where an aligned long is one read32 cycle —
+        // for every long at addr & 3 != 0 then, even ones too, which this
+        // test alone does not cover — or with a board read16 that drops A0.
+        // [F] Silicon's cost for a misaligned operand is not modelled:
+        // Moira splits only a page-crossing one into aligned cycles
+        // (readAcrossPages(), which cites MC68040UM 7.3) and charges an
+        // even address's cycles otherwise; the probe agrees with Moira, the
+        // oracle. Settled by: a timed misaligned MOVE.W/MOVE.L on a 68040.
         if (size > 1 && (logical & 1)) return nullptr;
         if (fcSource != 0 || dataCycle.completed) return nullptr;
         phys = logical;

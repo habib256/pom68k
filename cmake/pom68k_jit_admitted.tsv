@@ -131,6 +131,8 @@ jit_program_fuzz_040_fullext_test	S4b	CHANGELOG.md#2026-12-20-fullext
 jit_program_fuzz_040_fullext_ext_test	S4b	CHANGELOG.md#2026-12-20-fullext
 jit_program_fuzz_040_fullext_mmuprot_test	S4b	CHANGELOG.md#2026-12-20-fullext
 jit_program_fuzz_040_native040_fullext_test	S5	CHANGELOG.md#2026-12-20-fullext
+jit_program_fuzz_040_splitpage_test	S4b	CHANGELOG.md#2026-12-22-native040-density
+jit_program_fuzz_040_native040_splitpage_test	S5	CHANGELOG.md#2026-12-22-native040-density
 jit_lockstep_native040_test	S5	CHANGELOG.md#2026-12-17-native040
 jit_lockstep_board_duo280_native040_test	S5	CHANGELOG.md#2026-12-17-native040
 jit_lockstep_board_q700_native040_test	S5	CHANGELOG.md#2026-12-17-native040

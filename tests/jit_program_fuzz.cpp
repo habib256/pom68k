@@ -29,7 +29,7 @@
 //   jit_program_fuzz [--model 0|20|30|40] [--seeds N] [--first S] [--extra S,S..]
 //                    [--len N] [--raw PERMILLE] [--slices N] [--budget CYCLES]
 //                    [-v] [--trace] [--shrink] [--bisect] [--watch-jit]
-//                    [--patch ADDR=WORD] [--progress] [--smc] [--irq] [--irq-timed] [--fpu] [--ext] [--ext2] [--lc040] [--sys] [--fpexc] [--savestate] [--dcache] [--mmu] [--mmuprot] [--mmutt] [--mmupage] [--tcflip] [--vmrte] [--devport] [--overlay] [--overlaynow] [--pagecross] [--atcset] [--debt] [--fullext]
+//                    [--patch ADDR=WORD] [--progress] [--smc] [--irq] [--irq-timed] [--fpu] [--ext] [--ext2] [--lc040] [--sys] [--fpexc] [--savestate] [--dcache] [--mmu] [--mmuprot] [--mmutt] [--mmupage] [--tcflip] [--vmrte] [--devport] [--splitpage] [--overlay] [--overlaynow] [--pagecross] [--atcset] [--debt] [--fullext]
 //
 // A failure prints the seed; `--first S --seeds 1 -v` replays it alone.
 // `--shrink` turns body instructions into NOPs while a divergence remains,
@@ -295,6 +295,16 @@ void onSegv(int sig, siginfo_t* info, void* uc) {
 // translator reaches it through the bus as a board's I/O would be.
 bool gDevPort = false;
 constexpr uint32_t kPort = 0x00018000;
+// --splitpage: the same counter answers in a window in the middle of a RAM
+// page, [kSplitDev, kSplitDevEnd); the rest of the page is RAM. dataSpan()
+// gives the page in two spans, one ending inside it and one starting inside
+// it, as a board whose I/O window does not fill a 4 KB page.
+// CpuSeam::pomDirectProbe()'s table of 4 KB pages may take only a page its
+// span memo holds whole: an entry filled from either span would serve the
+// window's bytes from host memory, and its reads would go missing on the
+// translated side.
+bool gSplitPage = false;
+constexpr uint32_t kSplitPage = 0x00019000, kSplitDev = 0x00019800, kSplitDevEnd = 0x00019C00;
 
 // --overlay: an overlay over one page of the data area, the boards'
 // overlay_ (Q605Memory, CentrisMemory, Q700Memory, Q630Memory, MscMemory)
@@ -386,6 +396,7 @@ public:
     uint32_t ramEnd(uint32_t p, bool code) const {
         uint32_t end = uint32_t(mem.size());
         if (gDevPort && p < kPort) end = std::min(end, kPort);
+        if (gSplitPage && p < kSplitDev) end = std::min(end, kSplitDev);
         if (gOverlay && p < kSwitch) end = std::min(end, kSwitch);
         if (gOverlayNow && p < kRaise) end = std::min(end, kRaise);
         if (gOverlay && p < kOverlay && (code || overlayUp)) end = std::min(end, kOverlay);
@@ -474,10 +485,19 @@ private:
                                 getTC040(), getURP040());
     }
 public:
-    static bool inPort(moira::u32 a) { return gDevPort && (a & 0xFFF000) == kPort; }
+    static bool inPort(moira::u32 a) {
+        return (gDevPort && (a & 0xFFF000) == kPort) ||
+               (gSplitPage && (a & 0xFFFFFF) >= kSplitDev && (a & 0xFFFFFF) < kSplitDevEnd);
+    }
+    // --splitpage's proof: the window read (interpreter), the page's RAM
+    // given to the translated side (a span that ends or starts inside it)
+    mutable uint64_t splitReads = 0, splitSpans = 0;
 private:
     moira::u8 read8(moira::u32 a) const override {
-        if (inPort(a)) return moira::u8(portReads++ * 0x9D + 0x31);
+        if (inPort(a)) {
+            if (gSplitPage && (a & 0xFFF000) == kSplitPage) splitReads++;
+            return moira::u8(portReads++ * 0x9D + 0x31);
+        }
         auto& self = *const_cast<FuzzCpu*>(this);
         if (inSwitch(a)) {
             if (overlayUp && gOverlayNow) { self.overlayNowMoves++; self.lowerOverlay(); }
@@ -615,6 +635,7 @@ jit::MemoryHooks hooks(FuzzCpu* cpu) {
             c.overlaySpans++;
         }
         len = c.ramEnd(p, false) - p;   // stop before the port and the overlay's pages
+        if (gSplitPage && (p & ~0xFFFu) == kSplitPage) c.splitSpans++;
         return c.mem.data() + p;
     };
     h.setGuard = [](void* s, jit::CodeGuard* g) { static_cast<FuzzCpu*>(s)->guard = g; };
@@ -1361,6 +1382,8 @@ Program build(uint64_t seed, uint32_t len, uint32_t rawPermille) {
         // translated code all the time (the write guard's whole job).
         if (gSmc && a < 4) l(p.base + 0x40 + (r.below(0x100) & ~1u));
         else if (gAtcSet) l(kAtcSetBase + 0x10000 * a + (r.below(0x800) & ~1u) + 0x400);
+        // --splitpage: A6 starts inside the split page, either side of its window
+        else if (gSplitPage && a == 6) l(kSplitPage + (r.below(0x1000) & ~1u));
         else l(kData + (r.below(0x8000) & ~1u) + 0x2000);
     }
     c.push_back(0x2E7C); l(kStack);                // MOVEA.L #stack,A7
@@ -1780,6 +1803,7 @@ int main(int argc, char** argv) {
         else if (a == "--tracebit") gTraceBit = true;
         else if (a == "--t0only") gTraceBit = gT0Only = true;
         else if (a == "--devport") gDevPort = true;
+        else if (a == "--splitpage") gSplitPage = true;
         else if (a == "--overlay") gOverlay = true;
         else if (a == "--overlaynow") gOverlay = gOverlayNow = true;
         else if (a == "--pagecross") gMmu = gPageCross = true;
@@ -1969,6 +1993,7 @@ int main(int argc, char** argv) {
                 fresh->overlayDowns = nat->overlayDowns;
                 fresh->overlayNowMoves = nat->overlayNowMoves;
                 fresh->overlaySpans = nat->overlaySpans;
+                fresh->splitSpans = nat->splitSpans;
                 fresh->pomDirectFullExt = nat->pomDirectFullExt;   // --fullext's proof counters
                 fresh->pomDirectFullIndirect = nat->pomDirectFullIndirect;
                 fresh->setModel(m);
@@ -2302,6 +2327,16 @@ int main(int argc, char** argv) {
                 std::printf("[jit_program_fuzz] FAIL: no access moved the overlay\n");
                 return 1;
             }
+        }
+    }
+    // --splitpage proves something only if the window was read and the
+    // translated side was given the page's RAM, in spans the page splits
+    if (gSplitPage) {
+        std::printf("[jit_program_fuzz] splitpage: window reads %llu, spans given in the page %llu\n",
+                    (unsigned long long)ref->splitReads, (unsigned long long)nat->splitSpans);
+        if (ref->splitReads == 0 || nat->splitSpans == 0) {
+            std::printf("[jit_program_fuzz] FAIL: the split page was never read through its window, or never given in a span\n");
+            return 1;
         }
     }
     // --debt proves something only if the backend it judges took the

@@ -46,6 +46,9 @@ set_tests_properties(jit_program_fuzz_040_overlaynow_test PROPERTIES LABELS "jit
 # --atcset: A0..A6 on seven pages of one data-ATC set, so a source access that misses evicts the destination's entry.
 add_test(NAME jit_program_fuzz_040_atcset_test COMMAND jit_program_fuzz --model 40 --atcset --ext --seeds 300)
 set_tests_properties(jit_program_fuzz_040_atcset_test PROPERTIES LABELS "jit;unit" TIMEOUT 300 ENVIRONMENT "POM68K_JIT_BACKEND=direct040")
+# --splitpage: a device window inside a RAM page, so dataSpan() gives the page in two spans; pomDirectProbe()'s page table must refuse it.
+add_test(NAME jit_program_fuzz_040_splitpage_test COMMAND jit_program_fuzz --model 40 --splitpage --ext --seeds 3000)
+set_tests_properties(jit_program_fuzz_040_splitpage_test PROPERTIES LABELS "jit;unit" TIMEOUT 300 ENVIRONMENT "POM68K_JIT_BACKEND=direct040")
 # --batch --debt: the engine charges direct instructions itself (pomDirectCharge), from a cycle debt set at slice boundaries, so its stalled branch runs: a 68040 charge alone never reaches it (CHANGELOG 2026-12-19).
 add_test(NAME jit_program_fuzz_040_debt_test COMMAND jit_program_fuzz --model 40 --batch --debt --irq-timed --slices 200 --seeds 100)
 set_tests_properties(jit_program_fuzz_040_debt_test PROPERTIES LABELS "jit;unit" TIMEOUT 1800 ENVIRONMENT "POM68K_JIT_BACKEND=direct040")
