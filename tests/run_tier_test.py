@@ -111,6 +111,142 @@ class DisabledTest(unittest.TestCase):
                               "CMake, in the log but not run |")
 
 
+# What ctest writes for a gate it skipped itself, measured with cmake 4.2.3
+# on 2026-12-23 (a throw-away project: one add_test exiting 77 under
+# SKIP_RETURN_CODE 77, one matching its SKIP_REGULAR_EXPRESSION): the
+# console says ***Skipped for both; LastTest.log says "Test Passed." for the
+# return code and a "Test Pass Reason:" for the expression; `ctest -N` lists
+# both like any other gate. ctest exits 0.
+def regex_skip_block(i, n, name, output):
+    return (f"{i}/{n} Testing: {name}\n{i}/{n} Test: {name}\n"
+            f"Command: \"/b/{name}\"\nDirectory: /b\n"
+            f"\"{name}\" start time: Dec 03 20:42 +04\nOutput:\n" + "-" * 58 +
+            f"\n{output}\n<end of output>\nTest time =   0.00 sec\n" + "-" * 58 +
+            "\nTest Pass Reason:\nSkip regular expression found in output. "
+            "Regex=[^machfs missing]\n"
+            f"\"{name}\" end time: Dec 03 20:42 +04\n"
+            f"\"{name}\" time elapsed: 00:00:00\n" + "-" * 58 + "\n\n")
+
+
+class CtestSkippedTest(unittest.TestCase):
+    LISTING = ("Test project /b\n  Test  #12: a_test\n"
+               "  Test  #35: dir2hfs_selftest\n\nTotal Tests: 2\n")
+    CONSOLE = ("    Start 35: dir2hfs_selftest\n"
+               "1/3 Test #35: dir2hfs_selftest .................***Skipped"
+               "   0.01 sec\n"
+               "2/3 Test #36: quiet_skip_test ..................***Skipped"
+               "   0.00 sec\n"
+               "3/3 Test #12: a_test ...........................   Passed"
+               "    1.00 sec\n")
+
+    def log(self):
+        return (HEADER + block(1, 4, "dir2hfs_selftest",
+                               output="SKIP: machfs not installed "
+                                      "(.venv-tools)")
+                # exit 77 under SKIP_RETURN_CODE and no SKIP line printed
+                + block(2, 4, "quiet_skip_test", output="")
+                + regex_skip_block(3, 4, "regex_skip_test",
+                                   "machfs missing")
+                + block(4, 4, "a_test"))
+
+    def test_the_listing_keeps_it_in_the_roster(self):
+        self.assertEqual([m.group(2) for m in
+                          tier.LISTED.finditer(self.LISTING)],
+                         ["a_test", "dir2hfs_selftest"])
+
+    def test_the_console_reports_it_finished_and_not_red(self):
+        r = tier.console_results(self.CONSOLE)
+        self.assertEqual(r["dir2hfs_selftest"], (tier.SKIPPED, 0.01))
+        self.assertNotIn("dir2hfs_selftest", tier.console_running(
+            self.CONSOLE))
+        self.assertEqual([g for g, (v, _) in r.items()
+                          if v not in tier.NOT_RED], [])
+
+    def test_the_census_counts_it_skipped_never_executed(self):
+        rows = tier.census(self.log())
+        self.assertEqual({n: (s, why) for n, s, why in rows}, {
+            "dir2hfs_selftest": ("skipped", "machfs not installed "
+                                            "(.venv-tools)"),
+            # LastTest.log alone cannot tell this one from a pass ...
+            "quiet_skip_test": ("executed", ""),
+            "regex_skip_test": ("skipped", "ctest SKIP_REGULAR_EXPRESSION"),
+            "a_test": ("executed", "")})
+        # ... the console can, and decides.
+        rows = tier.overlay_console(rows, tier.console_results(self.CONSOLE))
+        counts, never = tier.census_counts(((n, s) for n, s, _ in rows),
+                                           ["a_test", "dir2hfs_selftest",
+                                            "quiet_skip_test",
+                                            "regex_skip_test"])
+        self.assertEqual(tier.census_line(counts, never, 4),
+                         "1 executed, 3 soft-skipped, 0 failed, 0 disabled "
+                         "(not run), 0 of 4 never ran")
+        self.assertEqual(dict((n, s) for n, s, _ in rows)["quiet_skip_test"],
+                         "skipped")
+
+    def test_a_skip_line_does_not_hide_a_red(self):
+        # exit 77 WITHOUT SKIP_RETURN_CODE: ctest says ***Failed.
+        log = HEADER + block(1, 1, "no_prop_test", output="SKIP: x",
+                             passed=False)
+        self.assertEqual([s for _, s, _ in tier.census(log)], ["failed"])
+
+    def test_status_and_table_of_a_finished_run(self):
+        import contextlib
+        import io
+        import json
+        with tempfile.TemporaryDirectory() as d:
+            run_dir = Path(d) / "tier-runs" / "20261223-000000-abc"
+            run_dir.mkdir(parents=True)
+            roster = ["a_test", "dir2hfs_selftest", "quiet_skip_test",
+                      "regex_skip_test"]
+            (run_dir / "meta.json").write_text(json.dumps(
+                {"build_dir": d, "roster": roster, "label": "asset-none",
+                 "jobs": 1, "head": "abc", "tree": ""}))
+            (run_dir / "end.json").write_text(json.dumps(
+                {"end": 1.0, "interrupted": False}))
+            (run_dir / "segment.1.json").write_text("{}")
+            (run_dir / "LastTest.1.log").write_text(self.log())
+            (run_dir / "ctest.1.log").write_text(
+                self.CONSOLE + "4/4 Test #37: regex_skip_test ....."
+                "***Skipped   0.00 sec\n")
+            table = tier.gate_table(str(run_dir), d)
+            self.assertEqual({g: s for g, (s, _) in table.items()},
+                             {"a_test": "executed",
+                              "dir2hfs_selftest": "skipped",
+                              "quiet_skip_test": "skipped",
+                              "regex_skip_test": "skipped"})
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = tier.cmd_status(type("A", (), {"build_dir": d,
+                                                    "run": None})())
+            text = out.getvalue()
+            self.assertEqual(rc, 0, text)
+            self.assertNotIn("RED", text)
+            self.assertIn("4/4 gates finished, 0 not green", text)
+            self.assertIn("1 executed, 3 soft-skipped, 0 failed", text)
+
+    def test_status_md_records_it_skipped(self):
+        spec = importlib.util.spec_from_file_location(
+            "status_md", TOOLS / "status_md.py")
+        smd = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(smd)
+        # The log alone: the SKIP line and the pass reason are seen; a
+        # quiet exit 77 is not (only the console says so).
+        log = HEADER + "".join(b for b in (
+            block(1, 3, "dir2hfs_selftest", output="SKIP: machfs not "
+                                                   "installed (.venv-tools)"),
+            regex_skip_block(2, 3, "regex_skip_test", "machfs missing"),
+            block(3, 3, "a_test")))
+        with tempfile.NamedTemporaryFile("w", suffix=".log",
+                                         delete=False) as f:
+            f.write(log)
+        try:
+            row = smd.record_run(f.name, "x86_64", "default", "tier")
+        finally:
+            Path(f.name).unlink()
+        self.assertEqual(row, "| Dec 03 20:42 +04 | x86_64 | default | 3 | "
+                              "1 | 2 | 0 | tier |")
+
+
 class ConsoleTest(unittest.TestCase):
     def test_verdicts_and_times(self):
         r = tier.console_results(CONSOLE)

@@ -92,6 +92,7 @@ LOCK = os.path.join(ROOT, "run", "tier.lock")
 #   " 12/92 Test  #40: docs_test .........   Passed    0.52 sec"
 #   "  3/92 Test   #7: foo_etalon ........***Failed   12.00 sec"
 #   "374/500 Test #453: jit_x_test ...***Not Run (Disabled)   0.00 sec"
+#   "  1/5 Test   #1: dir2hfs_selftest ...***Skipped   0.01 sec"
 DONE = re.compile(
     r"^\s*(\d+)/(\d+) Test\s+#(\d+): (\S+) \.*\s*"
     r"(Passed|\*\*\*[A-Za-z ]+?(?:: ?\S+)?(?: \([A-Za-z ]+\))?)"
@@ -102,6 +103,10 @@ STARTED = re.compile(r"^\s*Start\s+(\d+): (\S+)$", re.M)
 LISTED = re.compile(r"^\s*Test\s+#(\d+): (\S+)(?: \(Disabled\))?$", re.M)
 # The console verdict of a DISABLED gate: not run, and not a red either.
 DISABLED = "Not Run (Disabled)"
+# The console verdict of a gate ctest itself skipped (its SKIP_RETURN_CODE,
+# or its SKIP_REGULAR_EXPRESSION): green, and never counted executed.
+SKIPPED = "Skipped"
+NOT_RED = ("Passed", DISABLED, SKIPPED)
 BLOCK = re.compile(r"^(\d+)/(\d+) Test: (\S+)$", re.M)
 
 
@@ -167,6 +172,22 @@ def merge_logs(texts):
                 order.append(name)
             kept[name] = body
     return header + "".join(kept[n] for n in order)
+
+
+def overlay_console(rows, results):
+    """Census rows with ctest's own console verdict of Skipped applied.
+
+    A gate that exits with its SKIP_RETURN_CODE leaves "Test Passed." in
+    LastTest.log; only its own SKIP line, or the console's ***Skipped,
+    tells it from an executed gate (cmake 4.2.3, 2026-12-23). The console
+    decides where the log alone would say executed.
+    """
+    out = []
+    for name, status, reason in rows:
+        if status == "executed" and results.get(name, ("",))[0] == SKIPPED:
+            status, reason = "skipped", "ctest reported Skipped"
+        out.append((name, status, reason))
+    return out
 
 
 def census_counts(statuses, roster):
@@ -548,13 +569,13 @@ def run_state(run):
 
 def gate_table(run, build_dir):
     """{gate: (census_status, seconds)} over every segment of a run."""
-    times = {}
+    results = {}
     for k in segments(run):
-        for g, (_, secs) in console_results(
-                read_text(os.path.join(run, f"ctest.{k}.log"))).items():
-            times[g] = secs
-    return {name: (status, times.get(name))
-            for name, status, _ in census(merged_log(run, build_dir))}
+        results.update(console_results(
+            read_text(os.path.join(run, f"ctest.{k}.log"))))
+    rows = overlay_console(census(merged_log(run, build_dir)), results)
+    return {name: (status, results.get(name, (None, None))[1])
+            for name, status, _ in rows}
 
 
 # --------------------------------------------------------------------------
@@ -1055,8 +1076,7 @@ def cmd_status(args):
                       for k in segs)
     results = console_results(console)
     roster = meta.get("roster") or []
-    reds = sorted(g for g, (v, _) in results.items()
-                  if v not in ("Passed", DISABLED))
+    reds = sorted(g for g, (v, _) in results.items() if v not in NOT_RED)
     cost = eta_cost(run, build_dir)
     base = run_baseline(run, build_dir)
     print(f"{run}\n  state     {state.upper()}"
@@ -1094,7 +1114,7 @@ def cmd_status(args):
         print(f"  SLOW      {g}: {secs:.0f} s against {usual:.0f} s in "
               f"{base[g][1]} (x{secs / max(usual, 0.01):.1f})")
     if state in ("finished", "stopped", "dead") and segs:
-        rows = census(merged_log(run, build_dir))
+        rows = overlay_console(census(merged_log(run, build_dir)), results)
         counts, never = census_counts(((n, s) for n, s, _ in rows), roster)
         size = len(set(roster) | {n for n, _, _ in rows})
         print(f"  census    {census_line(counts, never, size)}")

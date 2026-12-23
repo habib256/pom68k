@@ -47,13 +47,24 @@ def census(text):
         if re.search(r'^Command: ""$', body, re.M):
             rows.append((name, "disabled", "DISABLED in CMake, not run"))
             continue
+        # A red verdict outranks a SKIP line: a gate that printed SKIP and
+        # still failed (an exit 77 without SKIP_RETURN_CODE on its add_test
+        # is one) is red on ctest's console and must be red here.
+        if "Test Failed" in body or "***Failed" in body:
+            rows.append((name, "failed", ""))
+            continue
         skip = re.search(r"^.*\bSKIP\b.*$", body, re.M)
         if skip:
             reason = skip.group(0).strip()
             reason = reason.split("SKIP", 1)[1].lstrip(": ").strip()
             rows.append((name, "skipped", reason))
-        elif "Test Failed" in body or "***Failed" in body:
-            rows.append((name, "failed", ""))
+        # ctest's own skips, measured with cmake 4.2.3 (2026-12-23): a gate
+        # that matched its SKIP_REGULAR_EXPRESSION leaves this pass reason;
+        # one that exited with its SKIP_RETURN_CODE leaves only "Test
+        # Passed." here (the console says ***Skipped), so it is seen by its
+        # own SKIP line above, or by run_tier.py's console overlay.
+        elif "Skip regular expression found in output" in body:
+            rows.append((name, "skipped", "ctest SKIP_REGULAR_EXPRESSION"))
         else:
             rows.append((name, "executed", ""))
     return rows
@@ -98,8 +109,9 @@ def main():
           f"{len(failed)} failed, {len(disabled)} disabled (not run), "
           f"{len(rows)} gates in the log")
     if skipped:
-        print("A soft-skipped gate exited 0 and was counted green. It proved "
-              "nothing about the behaviour it names.")
+        print("A soft-skipped gate exited 0 (or was reported Skipped by "
+              "ctest) and broke no tier. It proved nothing about the "
+              "behaviour it names.")
     # A census that reports a failure and exits 0 is the same shape of lie as
     # a green tier full of skips: report it, and say so in the exit code.
     if failed:

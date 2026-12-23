@@ -19,8 +19,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake g++ libglfw3-dev libgl1-mesa-dev
-          # The repo's tools venv: without machfs, dir2hfs_selftest soft-skips,
-          # exits 0 and counts green -- and the census step below is strict.
+          # The repo's tools venv: without machfs, dir2hfs_selftest skips
+          # (exit 77, ctest: Skipped) -- and the census step below is strict.
           python3 -m venv .venv-tools
           .venv-tools/bin/pip install --quiet machfs
 

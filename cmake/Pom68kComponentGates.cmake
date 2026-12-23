@@ -282,15 +282,14 @@ target_link_libraries(scsi_hfs_facade_test PRIVATE pom68k_core)
 add_test(NAME scsi_hfs_facade_test COMMAND scsi_hfs_facade_test
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
-# Gate: tools/dir2hfs.py fixture bake (MacBinary decode, data-only bare
-# volume for the flat-HFS façade, machfs round-trip). Soft-skips if machfs is
-# missing. The interpreter is chosen by the wrapper at RUN time: binding it
-# here with if(EXISTS .venv-tools/...) meant a tree configured before the venv
-# existed kept calling the system python3, so the gate skipped and counted
-# green until somebody happened to reconfigure (2026-08-27).
+# Gate: tools/dir2hfs.py fixture bake (MacBinary decode, data-only bare HFS
+# volume, machfs round-trip). Without machfs it exits 77: ctest says Skipped,
+# not Passed. The wrapper picks the interpreter at RUN time (a configure-time
+# pick kept a pre-venv tree on the system python3, 2026-08-27).
 add_test(NAME dir2hfs_selftest
          COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tools/run_dir2hfs_selftest.sh"
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+set_tests_properties(dir2hfs_selftest PROPERTIES SKIP_RETURN_CODE 77)
 
 # The M0110A $79 keypad/arrow framing, byte for byte (no assets).
 add_executable(m0110_keypad_test tests/m0110_keypad_test.cpp)

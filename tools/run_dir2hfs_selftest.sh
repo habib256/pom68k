@@ -9,6 +9,10 @@
 # directory was reconfigured, which nothing tells you to do.
 #
 # Choosing here costs nothing and cannot go stale.
+#
+# `exec` hands dir2hfs.py's exit code to ctest unchanged: 77 when machfs is
+# missing (the gate's SKIP_RETURN_CODE, so ctest reports ***Skipped), 0 on
+# PASS, anything else red.
 
 set -uo pipefail
 cd "$(dirname "$0")/.."

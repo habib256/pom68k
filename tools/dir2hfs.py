@@ -171,10 +171,15 @@ def bake(volname, files, out_path):
           f'{len(image) // MB} MB')
 
 
+# The skip exit code: CTest's dir2hfs_selftest has SKIP_RETURN_CODE 77, so a
+# missing machfs reads ***Skipped on ctest's own console, not Passed.
+SKIP_EXIT = 77
+
+
 def selftest():
     if machfs is None:
         print('SKIP: machfs not installed (.venv-tools)')
-        return 0
+        return SKIP_EXIT
     import tempfile
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
