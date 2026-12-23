@@ -80,6 +80,10 @@
     static constexpr XReg T9 = XReg::R8, T10 = XReg::R9, T11 = XReg::R10, T12 = XReg::R11;
     static constexpr XReg kAddr = XReg::RSI, kRes = XReg::RAX;
     static constexpr int32_t kXScratch = 0, kXTarget = 8, kXClock0 = 16, kXSum0 = 24, kXIdx = 32, kXPosts = 40, kXFrame = 56;
+    // The common prologue's frame: rsp 0 mod 16 at every call out of a run
+    // or a tail (the return address, six pushes, the frame), the slots in it
+    static_assert((8 + 6 * 8 + kXFrame) % 16 == 0 && kXIdx + 4 <= kXPosts && kXPosts + 8 <= kXFrame,
+                  "native040's x86-64 frame");
 
     // rbx is the CpuSeam plus bias(): the data registers' middle, so that
     // the register file, the flags, the program counters, the queue and
