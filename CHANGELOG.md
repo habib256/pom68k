@@ -1599,9 +1599,16 @@ The M4's figures keep their dates: nothing was measured there since.
   none red, 1 213 s. `dir2hfs_selftest` printed its `PASS`.
   `jit_program_fuzz_040_fine_test` took 888 s again, with nothing else on
   the host: the six fuzz sets `ctest` starts together are the load.
-- The AArch64 leg is the nightly dispatched on `8b490be2`; the packages
-  are `release.yml`'s dry run on this tree. Neither result is in this
-  entry.
+- AArch64: the nightly dispatched on `8b490be2` (run 51206112298) is
+  green on its five jobs. Its aarch64 LTO leg ran `asset-none`, 214 of
+  214 passed, the five `jit_program_fuzz_040_native040*` sets among
+  them: the AArch64 emitter holds against 2026-12-22's shared changes
+  (`PostRec`'s two fields, `StubKind::Limit`, `pomNativeExit()`'s
+  parameter, the probe's table). Its three board locksteps and an `m040`
+  tier under `native040` need assets and stay owed on the M4.
+- Packages: `release.yml` dispatched on `1a0e65f0` (run 51209808153,
+  dry run, `publish` skipped) built the four: the x86_64 and aarch64
+  AppImages, the macOS dmg and the Windows zip.
 - Not done here: the tag. `v0.3.6` fires the release workflow and is the
   owner's to push.
 
