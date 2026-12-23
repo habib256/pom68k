@@ -1543,7 +1543,14 @@ the prologue and the exit tails once a code buffer (`commons()`: `enter`,
 through `enterRun()` and leaves by an absolute jump. `dropAll()` drops the
 commons with the runs (`commonsDropped()`), so no run sits in a buffer
 without them. The AArch64 emitter keeps one prologue a run; it was checked
-by syntax only (`clang++ --target=aarch64-linux-gnu -fsyntax-only`).
+by syntax here (`clang++ --target=aarch64-linux-gnu -fsyntax-only`) and is
+compiled by the macOS arm64 job (the POM68K target, no `-Werror`), which
+does not build the fuzz harness; it has not run yet — the aarch64 nightly
+after `0aa81583` is its first run. (That nightly's run on `c054d626`,
+51300200317, was the first of the page write tracking on AArch64:
+216 of 216. The harness's whole-compare fallback for macOS and Windows is
+built by no job; [2026-12-23 (second)](#2026-12-23-fuzz-write-tracking)
+did not say so.)
 Mutations, each reverted: the epilogue's pops swapped, the posts' slot
 over another slot (two placements), `commonsDropped()` empty — all red in
 the `native040` fuzz sets (the last as a timeout before the preflight
@@ -1592,7 +1599,8 @@ dropping an empty buffer at every compilation. On AArch64 the gate checks
 only that a drop happened.
 
 **Measured** (release LTO, Quadra 605, quiet host, mirrored order, the
-0.3.6 `jit_bench` against this tree's; every run's `backend` field and
+`jit_bench` linked 2026-12-22 16:10 — sources as of `037680a7`, from which
+the 0.3.6 tag differs in `src/` by one comment — against this tree's; every run's `backend` field and
 fingerprint checked, `ab22180f604bf087` at 3 000 frames and
 `fc197b1a5905735e` at 8 000, the interpreter's):
 

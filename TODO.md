@@ -334,7 +334,7 @@ son palier complet et se compare au précédent par `run_tier.py diff`
      sait qu'il ne garde rien (`CodeGuard::live`) ; une purge demandée
      sous une suite est différée à son retour ; la purge sur tampon plein
      a son gate (`jit_program_fuzz_040_native040_tinybuf_test`). Release,
-     contre la 0.3.6 : `direct040` −5,1 % et −3,9 %, `native040` −2,3 % et
+     contre le `jit_bench` du 2026-12-22 (sources de la 0.3.6) : `direct040` −5,1 % et −3,9 %, `native040` −2,3 % et
      −3,3 % (3 000 et 8 000 trames). Restent, par
      rendement attendu : **dû sur un hôte AArch64** : la charge
      compacte et les cycles comptés dans l'émetteur A64, qui garde les
@@ -342,17 +342,21 @@ son palier complet et se compare au précédent par `run_tier.py diff`
      membre à membre dans `charge()` et la sonde) ; un seul TLB de données
      pour la sonde et les suites ; le pas de `direct040` (≈ 280
      instructions hôte par instruction 68k dans le moteur, `runLoad` en
-     tête). L'émetteur A64 n'a été que vérifié en syntaxe après
-     `enterRun()`/`commons()` et la purge différée (nightly aarch64 :
-     ses jeux de fuzz ; `tinybuf` n'y vérifie que `drops > 0`). La moitié
+     tête). L'émetteur A64, après `enterRun()`/`commons()` et la purge
+     différée, est compilé par le job macOS arm64 (cible POM68K, sans
+     `-Werror`) et n'a pas encore tourné : première exécution par la
+     nightly aarch64 qui suit `0aa81583` (ses jeux de fuzz, les deux
+     pré-vols ; `tinybuf` n'y vérifie que `drops > 0`) — lire son verdict. La moitié
      « après le retour » de la purge différée n'a pas de mutation rouge en
      build de release (un passage ASan propre, qui n'est pas un gate).
      Ouvert dans la preuve (`CHANGELOG.md` 2026-12-23 (release) et
      (second)) : huit lignes AArch64 de `STATUS.md` du 2026-12-10 au
      2026-12-16 comptent encore 13 gates désactivées comme exécutées (leurs
      logs sont sur le M4) ; le suivi d'écriture par pages de
-     `jit_program_fuzz` n'a tourné que sur Linux x86-64 (AArch64 : par la
-     nightly ; macOS et Windows gardent la comparaison entière) ; les
+     `jit_program_fuzz` tourne sur Linux x86-64 et AArch64 (nightly
+     51300200317 sur `c054d626`, 216/216) ; son repli à comparaison
+     entière (macOS, Windows) n'est compilé par aucun job — le job macOS
+     ne bâtit pas `jit_program_fuzz` ; les
      autres sauts de l'arbre sortent toujours en code 0 (environ 188
      sites ; `dir2hfs_selftest` et les trois `gui_*smoke_test` sortent en
      77).
