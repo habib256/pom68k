@@ -63,8 +63,9 @@
 // instruction ATC's counter) is stored only at its exit, the state there
 // being exactly the one direct040 leaves after the same instruction.
 // Gates: cmake/Pom68kJitNativeGates.cmake (the 68040 fuzz sets with every
-// run compiled at its first visit, the Quadra 605, Quadra 700 and Duo 280
-// locksteps).
+// run compiled at its first visit, among them tinybuf's full code buffer,
+// each set after jit_program_fuzz's flush-in-run preflight; the Quadra 605,
+// Quadra 700 and Duo 280 locksteps).
 
 #if POM68K_NATIVE040
 
@@ -126,7 +127,11 @@ public:
         return c;
     }
     // One code buffer and one run table per CPU
-    Backend* clone() const override { return new Native040Backend(); }
+    Backend* clone() const override {
+        auto* b = new Native040Backend();
+        b->codeBytes_ = codeBytes_;
+        return b;
+    }
     DirectStep directStep() const override { return &nativeStep; }
     // A flush asked while a run is on the host stack (inRun_: the only
     // callout that reaches a device is its exit at the deadline, exitAt()
@@ -142,6 +147,9 @@ public:
         dropAll();
     }
     CodeCounters codeCounters() const override { return cc_; }
+    // Gate: jit_program_fuzz_040_native040_tinybuf_test (a buffer of a few
+    // runs, so that compileRun drops it and the shared code is placed again)
+    void setCodeBytes(size_t n) override { if (!layoutTried_) codeBytes_ = n ? n : kCodeBytes; }
 
 private:
     static constexpr int kMaxInstrs = 64;
@@ -176,6 +184,11 @@ public:
     }
 private:
     static constexpr size_t kCodeBytes = 32u << 20;
+    // The buffer's size, compared with in place of its capacity (rounded
+    // up to a page): setCodeBytes()
+    size_t codeBytes_ = kCodeBytes;
+    bool bufHasRuns_ = false;    // a run is placed in the buffer (a drop would free room)
+    bool afterDrop_ = false;     // the buffer was dropped full: the shared code is due again
 
     // A compiled run (or a refusal) of one logical address: kept for the
     // life of the code buffer, so that a run the hot index evicts is found
@@ -282,6 +295,7 @@ private:
         for (Slot& s : slots_) s = Slot{};
         runs_.clear();
         if (bufReady_) buf_.reset();
+        bufHasRuns_ = false;
         commonsDropped();
     }
 
@@ -462,7 +476,7 @@ private:
             layoutOk_ = static_cast<void*>(static_cast<moira::Moira*>(&cpu)) == static_cast<void*>(&cpu) &&
                         L_.r > L_.clock && L_.pc > L_.clock && L_.irc > L_.clock &&
                         L_.flags > L_.clock && L_.penalty > L_.clock;
-            bufReady_ = layoutOk_ && buf_.reserve(kCodeBytes);
+            bufReady_ = layoutOk_ && buf_.reserve(codeBytes_);
         }
         return layoutOk_ && bufReady_;
     }
@@ -574,12 +588,24 @@ private:
         if (!commons()) return false;
         std::vector<uint8_t>& code = code_;
         if (!assemble(Run{pc0, lo, sn.words, sn.bytes}, items, loop, rec.posts, code)) return false;
-        if (buf_.used() + code.size() + 64 > buf_.capacity()) { if constexpr (kStats) st_.drops++; dropAll(); return false; }
+        if (buf_.used() + code.size() + 64 > codeBytes_) {
+            // A run that no drop makes room for is refused; else every run
+            // goes, and the next compilation starts an empty buffer
+            if (!bufHasRuns_) return false;
+            if constexpr (kStats) st_.drops++;
+            cc_.drops++;
+            afterDrop_ = true;
+            dropAll();
+            return false;
+        }
         if (!buf_.makeWritable()) return false;
         uint8_t* at = buf_.alloc(code.size(), 16);
         if (!at) { buf_.makeExecutable(); return false; }
         std::memcpy(at, code.data(), code.size());
         if constexpr (kStats) st_.bytes += code.size();
+        cc_.bytes += code.size();
+        if (code.size() > cc_.largest) cc_.largest = code.size();
+        bufHasRuns_ = true;
         if (!buf_.makeExecutable()) return false;
         rec.code = reinterpret_cast<int (*)(CpuSeam*)>(at);
         return true;

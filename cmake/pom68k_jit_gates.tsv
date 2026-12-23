@@ -101,6 +101,7 @@ jit_program_fuzz_040_native040_modes_test	unit,jit,asset-none,host-native,scope-
 jit_program_fuzz_040_native040_debt_test	unit,jit,asset-none,host-native,scope-engine,tier-daily
 jit_program_fuzz_040_native040_fullext_test	unit,jit,asset-none,host-native,scope-engine,tier-daily
 jit_program_fuzz_040_native040_splitpage_test	unit,jit,asset-none,host-native,scope-engine,tier-daily
+jit_program_fuzz_040_native040_tinybuf_test	unit,jit,asset-none,host-native,scope-engine,tier-daily
 jit_program_fuzz_040_mmu_combined_test	unit,jit,asset-none,host-any,scope-engine,tier-daily
 jit_program_fuzz_040_tcflip_test	unit,jit,asset-none,host-any,scope-engine,tier-daily
 jit_program_fuzz_040_overlay_test	unit,jit,asset-none,host-any,scope-engine,tier-daily

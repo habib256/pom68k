@@ -26,6 +26,7 @@
 #include "JitIr.h"
 #include "JitStats.h"
 
+#include <cstddef>
 #include <cstdint>
 
 namespace moira { class Moira; }
@@ -325,6 +326,10 @@ public:
         uint64_t bytes = 0, largest = 0; // run code placed, and its largest run
     };
     virtual CodeCounters codeCounters() const { return {}; }
+    // Tests only (tests/jit_program_fuzz.cpp --codebytes): the code
+    // buffer's size, honoured before its first compilation and carried by
+    // clone(); 0 the backend's own. A backend without one ignores it.
+    virtual void setCodeBytes(std::size_t) {}
 };
 
 // Picks a backend for `pref` ("auto", "threaded", "x64", "a64", …) that is

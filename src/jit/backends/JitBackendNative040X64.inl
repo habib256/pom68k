@@ -929,7 +929,7 @@
         a.aluRR(AOp::XOR, Sz::L, XReg::RAX, XReg::RAX);
         epilogue();
         if (!a.finish()) return false;
-        if (buf_.used() + a.size() + 64 > buf_.capacity() || !buf_.makeWritable()) return false;
+        if (buf_.used() + a.size() + 64 > codeBytes_ || !buf_.makeWritable()) return false;
         uint8_t* at = buf_.alloc(a.size(), 64);
         if (!at) { buf_.makeExecutable(); return false; }
         std::memcpy(at, asmBuf_.data(), a.size());
@@ -937,6 +937,8 @@
         cm_ = {at, at + limitL.bound, at + exitL.bound, at + ret0L.bound};
         enter_ = reinterpret_cast<int (*)(CpuSeam*, void*)>(at);
         cmReady_ = true;
+        cc_.commons++;
+        if (afterDrop_) { cc_.commonsAfterDrop++; afterDrop_ = false; }
         return true;
     }
 

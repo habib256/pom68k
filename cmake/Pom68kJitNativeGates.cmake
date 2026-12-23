@@ -54,6 +54,15 @@ if(POM68K_JIT_NATIVE040)
              --splitpage --ext --seeds 3000)
     set_tests_properties(jit_program_fuzz_040_native040_splitpage_test PROPERTIES LABELS "jit;unit" TIMEOUT 300
                          ENVIRONMENT "POM68K_JIT_BACKEND=native040;POM68K_JIT_HOT=1")
+    # --codebytes: an 8 KiB code buffer (two or three runs), so that
+    # compileRun finds it full and drops every run, and on x86-64 places the
+    # shared prologue and tails again (commons()); the set fails unless it
+    # did. 7 s alone on the x86-64 host (2026-12-23); a drop that forgets the
+    # shared code crashes within its first seeds
+    add_test(NAME jit_program_fuzz_040_native040_tinybuf_test COMMAND jit_program_fuzz --model 40 --batch
+             --codebytes 8192 --ext --mmu --slices 50 --seeds 3000)
+    set_tests_properties(jit_program_fuzz_040_native040_tinybuf_test PROPERTIES LABELS "jit;unit" TIMEOUT 120
+                         ENVIRONMENT "POM68K_JIT_BACKEND=native040;POM68K_JIT_HOT=1")
     add_test(NAME jit_lockstep_native040_test COMMAND jit_lockstep_test WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
     set_tests_properties(jit_lockstep_native040_test PROPERTIES ENVIRONMENT "POM68K_JIT_BACKEND=native040" TIMEOUT 1800)
     foreach(board IN ITEMS duo280 q700)
@@ -72,6 +81,7 @@ else()
         "jit_program_fuzz_040_native040_debt_test\tunit,jit,asset-none,host-native,scope-engine,tier-daily\n"
         "jit_program_fuzz_040_native040_fullext_test\tunit,jit,asset-none,host-native,scope-engine,tier-daily\n"
         "jit_program_fuzz_040_native040_splitpage_test\tunit,jit,asset-none,host-native,scope-engine,tier-daily\n"
+        "jit_program_fuzz_040_native040_tinybuf_test\tunit,jit,asset-none,host-native,scope-engine,tier-daily\n"
         "jit_lockstep_native040_test\tunit,jit,asset-required,host-native,scope-engine,tier-full\n"
         "jit_lockstep_board_duo280_native040_test\tunit,jit,m040,asset-required,host-native,scope-engine,tier-full\n"
         "jit_lockstep_board_q700_native040_test\tunit,jit,m040,asset-required,host-native,scope-engine,tier-full\n")

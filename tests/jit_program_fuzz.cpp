@@ -304,6 +304,12 @@ constexpr uint32_t kPort = 0x00018000;
 // window's bytes from host memory, and its reads would go missing on the
 // translated side.
 bool gSplitPage = false;
+
+// --codebytes N: the backend's code buffer is N bytes (Backend::setCodeBytes;
+// native040's own is 32 MiB, which no set fills), so that compilation finds
+// it full and drops it; the set fails unless it did (on x86-64, unless the
+// runs' shared code was placed again after a drop)
+size_t gCodeBytes = 0;
 constexpr uint32_t kSplitPage = 0x00019000, kSplitDev = 0x00019800, kSplitDevEnd = 0x00019C00;
 
 // --overlay: an overlay over one page of the data area, the boards'
@@ -1997,6 +2003,7 @@ int main(int argc, char** argv) {
         auto num = [&]() { return i + 1 < argc ? std::strtoull(argv[++i], nullptr, 0) : 0ull; };
         if (a == "--model") model = int(num());
         else if (a == "--seeds") seeds = num();
+        else if (a == "--codebytes") gCodeBytes = size_t(num());
         else if (a == "--first") first = num();
         else if (a == "--len") len = uint32_t(num());
         else if (a == "--raw") raw = uint32_t(num());
@@ -2100,6 +2107,7 @@ int main(int argc, char** argv) {
     const jit::ResolvedConfig config = testjit::resolveFromEnvironment();
     auto makeEngine = [&](FuzzCpu& cpu) {
         auto e = std::make_unique<jit::Engine>(cpu, hooks(&cpu), family, config);
+        if (gCodeBytes) jit::EngineGuardIndexProbe::backend(*e)->setCodeBytes(gCodeBytes);
         e->setEnabled(true);
         if (gIrqTimed || gBatch)
             e->setPeriphDeadline(&cpu.deadline, [](moira::Moira* c) {
@@ -2622,6 +2630,26 @@ int main(int argc, char** argv) {
             (nat->pomDirectFullExt == 0 || (gExt && nat->pomDirectFullIndirect == 0))) {
             std::printf("[jit_program_fuzz] FAIL: the %s backend never formed a full-format operand%s\n",
                         be.c_str(), gExt ? " (or no memory-indirect JSR under --ext)" : "");
+            return 1;
+        }
+    }
+    // --codebytes proves something only if the buffer was found full and
+    // dropped, and (x86-64) the shared prologue and tails placed again after
+    if (gCodeBytes) {
+        const auto cc = jit::EngineGuardIndexProbe::backend(*engine)->codeCounters();
+        std::printf("[jit_program_fuzz] codebytes %zu: drops %llu, commons %llu (after a drop %llu), "
+                    "run bytes %llu, largest run %llu\n", gCodeBytes,
+                    (unsigned long long)cc.drops, (unsigned long long)cc.commons,
+                    (unsigned long long)cc.commonsAfterDrop, (unsigned long long)cc.bytes,
+                    (unsigned long long)cc.largest);
+#if defined(__x86_64__)
+        const bool commonsAgain = cc.commonsAfterDrop > 0;
+#else
+        const bool commonsAgain = true;   // no code shared between runs (JitBackendNative040A64.inl)
+#endif
+        if (cc.drops == 0 || !commonsAgain) {
+            std::printf("[jit_program_fuzz] FAIL: the %s backend never dropped a full buffer%s\n",
+                        engine->backendName(), cc.drops ? ", or never placed its shared code again" : "");
             return 1;
         }
     }
