@@ -1556,19 +1556,23 @@ never ran". It is 479 executed, 8 soft-skipped, 13 disabled.
   computes "never ran" by membership. `tools/status_md.py` keeps them out
   of the executed column and names their count in the row.
   `tests/run_tier_test.py` gains the case (30 tests).
-- The two rows of 2026-12-22 are corrected in `STATUS.md`. Ten older
-  rows (2026-12-10 to 2026-12-18) end in the same "−13 … never ran" and
-  count 13 too many as executed; most are AArch64 runs whose logs are not
-  on this host, and they are left as recorded. [F] for those rows:
-  settled by re-recording them from their run directories.
+- The two rows of 2026-12-22 are corrected in `STATUS.md`, and so are
+  the two older x86-64 rows whose run directories are on this host
+  (2026-12-16 00:14: 458 executed; 2026-12-18 15:50: 467). Eight AArch64
+  rows (2026-12-10 to 2026-12-16) end in the same "−13 … never ran" and
+  count 13 too many as executed; their logs are on the M4 and they are
+  left as recorded. [F] for those rows: settled by re-recording them
+  from their run directories.
 
 **`dir2hfs_selftest` had not executed on this host since 2026-10-13.**
 Its `.venv-tools` was created under Python 3.12; that day's system
 upgrade removed 3.12 for 3.14, the venv's `python3` link followed, and
 `machfs` in `lib/python3.12` was no longer found. The gate's skip prints
-`SKIP:` and exits 0, so a bare `ctest` counts it passed: the "214 of 214"
-of [2026-12-20](#2026-12-20-fullext) and of the release entry was 213
-executed and one soft-skip. The venv is recreated (`machfs` 1.3,
+`SKIP:` and exits 0, so a bare `ctest` counts it passed. No log of the
+"214 of 214" of [2026-12-20](#2026-12-20-fullext) and of the release
+entry was kept; by the upgrade's date (`/var/log/dpkg.log`: `python3`
+3.12.3 to 3.14.3, `python3.12` removed) it was 213 executed and one
+soft-skip. Every soft-skip in the tree exits 0 by convention. The venv is recreated (`machfs` 1.3,
 `macresources` 1.2) and the gate's command passes by hand. The README
 says to recreate the venv after a Python upgrade. Open: the skip still
 exits 0; only the tier runner's census sees it.
@@ -1604,8 +1608,12 @@ The M4's figures keep their dates: nothing was measured there since.
   214 passed, the five `jit_program_fuzz_040_native040*` sets among
   them: the AArch64 emitter holds against 2026-12-22's shared changes
   (`PostRec`'s two fields, `StubKind::Limit`, `pomNativeExit()`'s
-  parameter, the probe's table). Its three board locksteps and an `m040`
-  tier under `native040` need assets and stay owed on the M4.
+  parameter, the probe's table). That is asset-free evidence only. The
+  last machine tier on AArch64 is 2026-12-16 on `09cd8a0d`: no 68040
+  board has booted there on `direct040` with what it gained since
+  (MULU.W/MULS.W, the full-format operands, the probe's table), nor
+  under `native040` since 2026-12-18. That tier is owed on the M4, and
+  the release ships a macOS dmg and an aarch64 AppImage.
 - Packages: `release.yml` dispatched on `1a0e65f0` (run 51209808153,
   dry run, `publish` skipped) built the four: the x86_64 and aarch64
   AppImages, the macOS dmg and the Windows zip.

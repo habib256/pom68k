@@ -336,10 +336,14 @@ son palier complet et se compare au précédent par `run_tier.py diff`
      donne en deux plages, ne sont vus par aucun jeu. Ouvert dans la
      preuve elle-même (`CHANGELOG.md` 2026-12-23 (release)) : le saut de
      `dir2hfs_selftest` sort en code 0 (seul le recensement de
-     `run_tier.py` le voit) ; dix lignes de `STATUS.md` du 2026-12-10 au
-     2026-12-18 comptent encore 13 gates désactivées comme exécutées ;
+     `run_tier.py` le voit) ; huit lignes AArch64 de `STATUS.md` du 2026-12-10 au
+     2026-12-16 comptent encore 13 gates désactivées comme exécutées ;
      pourquoi les jeux de fuzz prennent 2 à 7 fois leur temps dans
      `asset-none` n'est pas mesuré.
+     **Dû sur le M4 avant ou après le tag 0.3.6 (décision du propriétaire)** :
+     un palier machines AArch64 sur cet arbre — le dernier est du
+     2026-12-16 sur `09cd8a0d`, avant MULU.W/MULS.W, les opérandes plein
+     format et la table de la sonde de `direct040`.
    Reste aussi la divergence de `MMU040::setTC`, qui
    vide l'ATC alors que MC68040UM § 3.7.4 dit le contraire (consignée, rien
    envoyé à Dirk pour l'instant). Historique de l'étape
