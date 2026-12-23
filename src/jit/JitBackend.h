@@ -313,6 +313,18 @@ public:
     // Null: the backend has no such path.
     using DirectStep = int (*)(CpuSeam&);
     virtual DirectStep directStep() const { return nullptr; }
+
+    // What a backend's code buffer went through, always counted (no
+    // statistics switch): the gates that must reach a path read them.
+    struct CodeCounters {
+        uint64_t drops = 0;        // the buffer full: every run dropped by a compilation
+        uint64_t flushes = 0;      // flushAll() carried out
+        uint64_t deferred = 0;     // flushAll() that arrived while a run was on the host stack
+        uint64_t commons = 0;      // code shared by every run emitted (once a buffer)
+        uint64_t commonsAfterDrop = 0;   // ...of which the first after a drop for a full buffer
+        uint64_t bytes = 0, largest = 0; // run code placed, and its largest run
+    };
+    virtual CodeCounters codeCounters() const { return {}; }
 };
 
 // Picks a backend for `pref` ("auto", "threaded", "x64", "a64", …) that is

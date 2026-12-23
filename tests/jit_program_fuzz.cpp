@@ -1689,6 +1689,8 @@ struct EngineGuardIndexProbe {
         const uint32_t slice = phys >> CodeGuard::kShift;
         return slice < e.pageMap_.size() && e.pageMap_[slice] != 0;
     }
+    // The engine's own backend instance (a native backend's clone)
+    static Backend* backend(Engine& e) { return e.backend_; }
 };
 }  // namespace jit
 
@@ -1852,6 +1854,112 @@ bool same(FuzzCpu& a, FuzzCpu& b, std::string& why) {
     return true;
 }
 
+// The deadline handler of the flush-in-run preflight: a flush asked from
+// inside a native run (the handler runs from the run's exit), each call's
+// drop counter sampled around it
+struct FlushInRun {
+    jit::Engine* engine = nullptr;
+    jit::Backend* backend = nullptr;
+    FuzzCpu* cpu = nullptr;
+    uint64_t calls = 0, inRun = 0, early = 0;
+};
+FlushInRun gFlushInRun;
+void flushInRunDue(moira::Moira*) {
+    FlushInRun& f = gFlushInRun;
+    const auto before = f.backend->codeCounters();
+    f.engine->flushAll();
+    const auto after = f.backend->codeCounters();
+    f.calls++;
+    if (after.deferred != before.deferred) {
+        f.inRun++;
+        if (after.flushes != before.flushes) f.early++;   // dropped under the run
+    }
+    f.cpu->deadline = f.cpu->getClock() + 150;
+}
+
+// Run by every set before its seeds, native040 only (its runs are the
+// host frames a flush could free): a loop compiled into a run whose
+// deadline handler calls Engine::flushAll() at every deadline. The backend
+// must carry no drop out while the run is on the host stack (its exit still
+// reads the run's posts, tryRun its record), carry every one out by the
+// time the run returns, and the program must run as the interpreter runs
+// it. Release builds see no use after free, so the drop counter decides:
+// it must not move inside the handler. Returns 0 when it held, 1 when it
+// failed (with `why`), 2 when the backend is not judged.
+int flushInRunPreflight(moira::CPUModel m, uint32_t family, jit::ResolvedConfig config,
+                        std::string& why) {
+    config.hot = 1;
+    config.hotExplicit = true;
+    auto ref = std::make_unique<FuzzCpu>();
+    auto nat = std::make_unique<FuzzCpu>();
+    for (FuzzCpu* c : {ref.get(), nat.get()}) {
+        auto put16 = [&](uint32_t a, uint16_t v) { c->mem[a] = uint8_t(v >> 8); c->mem[a + 1] = uint8_t(v); };
+        auto put32 = [&](uint32_t a, uint32_t v) { put16(a, uint16_t(v >> 16)); put16(a + 2, uint16_t(v)); };
+        for (uint32_t v = 0; v < 256; v++) put32(v * 4, kHandler);
+        put32(0, kStack);
+        put32(4, kCode);
+        put16(kHandler, 0x4EF9); put32(kHandler + 2, kCode);   // JMP kCode.L
+        put16(kCode + 0, 0x5280);                              // ADDQ.L #1,D0
+        put16(kCode + 2, 0x5281);                              // ADDQ.L #1,D1
+        put16(kCode + 4, 0x60FA);                              // BRA.S kCode
+        put16(kCode + 6, 0x4E71); put16(kCode + 8, 0x4E71);
+        c->setModel(m);
+        c->setFPUModel(fpuModelFor(m));
+        c->reset();
+        c->setIPL(0);
+        c->setSR(0x2700);
+        c->setPC(kCode);
+        c->setPC0(kCode);
+        c->setIRD(0x5280);
+        c->setIRC(0x5281);
+        c->setFetchWindow(config.fetchWindow);
+    }
+    const auto engine = std::make_unique<jit::Engine>(*nat, hooks(nat.get()), family, config);
+    jit::Engine& e = *engine;
+    if (!e.executionAvailable() || std::strcmp(e.backendName(), "native040") != 0) {
+        why = std::string("backend ") + e.backendName();
+        return 2;
+    }
+    e.setEnabled(true);
+    e.setPeriphDeadline(&nat->deadline, &flushInRunDue);
+    e.setSyncTapsIdle([](void*) { return true; }, nat.get());
+    gFlushInRun = FlushInRun{&e, jit::EngineGuardIndexProbe::backend(e), nat.get()};
+    const uint64_t flushes0 = gFlushInRun.backend->codeCounters().flushes;
+    nat->deadline = nat->getClock() + 150;
+    moira::i64 target = ref->getClock();
+    for (int k = 0; k < 40; k++) {
+        target += 1000;
+        ref->executeUntil(target);
+        e.executeUntil(target);
+        const FlushInRun& f = gFlushInRun;
+        const uint64_t done = f.backend->codeCounters().flushes - flushes0;
+        char buf[200];
+        if (f.early) {
+            std::snprintf(buf, sizeof buf, "%llu of %llu flushes asked inside a run were carried out under it",
+                          (unsigned long long)f.early, (unsigned long long)f.inRun);
+            why = buf;
+            return 1;
+        }
+        if (done != f.calls) {
+            std::snprintf(buf, sizeof buf, "%llu flushes asked, %llu carried out once the runs returned",
+                          (unsigned long long)f.calls, (unsigned long long)done);
+            why = buf;
+            return 1;
+        }
+        if (!same(*ref, *nat, why)) {
+            why = "after a flush inside a run: " + why;
+            return 1;
+        }
+    }
+    if (gFlushInRun.inRun < 10) {
+        why = "the handler ran inside a run " + std::to_string(gFlushInRun.inRun) + " times of " +
+              std::to_string(gFlushInRun.calls) + ": nothing proved";
+        return 1;
+    }
+    why = std::to_string(gFlushInRun.inRun) + " of " + std::to_string(gFlushInRun.calls) + " inside a run";
+    return 0;
+}
+
 // Engine counters summed across the engines a --savestate run replaces.
 struct Totals {
     unsigned long long blocksCompiled = 0, blocksRun = 0, instrs = 0,
@@ -2009,6 +2117,16 @@ int main(int argc, char** argv) {
         }
         std::printf("[jit_program_fuzz] write-guard preflight: %s\n",
                     held == 0 ? "held" : ("not judged, " + why).c_str());
+    }
+    {
+        std::string why;
+        const int held = flushInRunPreflight(m, family, config, why);
+        if (held == 1) {
+            std::printf("[jit_program_fuzz] FAIL: flush-in-run preflight: %s\n", why.c_str());
+            return 1;
+        }
+        std::printf("[jit_program_fuzz] flush-in-run preflight: %s%s\n", held == 0 ? "held, " : "not judged, ",
+                    why.c_str());
     }
     auto engine = makeEngine(*nat);
     nat->setFetchWindow(config.fetchWindow);

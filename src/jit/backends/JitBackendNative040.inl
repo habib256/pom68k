@@ -128,7 +128,20 @@ public:
     // One code buffer and one run table per CPU
     Backend* clone() const override { return new Native040Backend(); }
     DirectStep directStep() const override { return &nativeStep; }
-    void flushAll() override { dropAll(); }
+    // A flush asked while a run is on the host stack (inRun_: the only
+    // callout that reaches a device is its exit at the deadline, exitAt()
+    // → pomNativeExit() → the handler) is carried out when the run returns
+    // (tryRun): the exit still reads the run's posts, tryRun its record,
+    // and the run's tail still executes in the buffer. No guest instruction
+    // runs between the handler and that return, so the drop is the same
+    // as an immediate one. Gate: jit_program_fuzz's flush-in-run preflight
+    // (every native040 set).
+    void flushAll() override {
+        if (inRun_) [[unlikely]] { cc_.deferred++; dropPending_ = true; return; }
+        cc_.flushes++;
+        dropAll();
+    }
+    CodeCounters codeCounters() const override { return cc_; }
 
 private:
     static constexpr int kMaxInstrs = 64;
@@ -146,6 +159,9 @@ private:
     static inline std::unordered_map<uint32_t, uint64_t> zeroPc_;
     struct Stats { uint64_t looked = 0, entered = 0, zero = 0, instrs = 0, compiled = 0, refused = 0, invalid = 0, notEnterable = 0, evicted = 0, drops = 0, bytes = 0; };
     Stats st_;
+    CodeCounters cc_;            // always counted (Backend::codeCounters)
+    bool inRun_ = false;         // a run is on the host stack (tryRun)
+    bool dropPending_ = false;   // a flushAll() arrived then
 public:
     ~Native040Backend() override {
         if (kStats && st_.looked)
@@ -332,7 +348,17 @@ private:
             if constexpr (kStats) st_.notEnterable++;
             return 0;
         }
+        inRun_ = true;
         const int k = enterRun(cpu, *rec);   // the emitter's way in (x86-64: its common prologue)
+        inRun_ = false;
+        if (dropPending_) [[unlikely]] {
+            // the flush the deadline handler asked for (flushAll()): rec and
+            // s are gone with it, the retired count is the run's own
+            dropPending_ = false;
+            cc_.flushes++;
+            dropAll();
+            return k;
+        }
         if (k) [[likely]] { rec->zeros = 0; rec->level = 0; }
         else if (++rec->zeros >= kZeroLimit) {
             rec->zeros = 0;
