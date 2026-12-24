@@ -60,7 +60,12 @@ le 68040 sur `direct040` (les gates JIT admis s'enregistrent). Bascule et
 Tout le reste (jalons produit, vitesse hors CPU, NeoST, dépôt) est après les
 deux phases, hors du chemin principal.
 
-**Reprendre ici (état au 2026-12-23, sur l'hôte x86-64 ; avant, 2026-12-17 sur le M4).**
+**Reprendre ici (état au 2026-12-24, sur le M4 ; avant, 2026-12-23 sur l'hôte x86-64).**
+Le 2026-12-24 (`CHANGELOG.md` 2026-12-24) : la jambe AArch64 due est faite
+et verte (locksteps et palier `m040` sous `native040`, palier
+`m040|m030|etalon|jit` en release sur `0d6a8ae6`) ; prochaine étape sur ce
+Mac : la charge compacte et les cycles comptés dans l'émetteur A64
+(« JIT : suite de S4 »).
 Le 2026-12-23 (`CHANGELOG.md` 2026-12-23 (release), (second), (third)) :
 release 0.3.6 publiée (tag sur `0a2636ba`) ; harnais de fuzz borné par les
 pages écrites ; queues partagées de `native040`, `CodeGuard::live`, purge
@@ -72,12 +77,8 @@ Le 2026-12-18 sur l'hôte x86-64 (`CHANGELOG.md` 2026-12-18 (fourth) à
 (sixth)) : palier de release `m040|m030|etalon|jit` sur `cdf25d22`, aucun
 rouge ; `native040` porté sur x86-64 (machinerie commune, un émetteur par
 hôte), paliers `m040` sous `native040` 114/114 ; trois fonctions du pas
-direct forcées en ligne sous GCC (−4,1 % pour `direct040`). **Dû sur le
-M4** : l'émetteur AArch64 de `native040`, déplacé sans changement, a passé
-ses quatre jeux de fuzz dans la nightly aarch64 du 2026-12-19 (`3f55674c`,
-dont `jit_program_fuzz_040_native040_debt_test` : son chemin de charge
-bloquée a tourné) ; restent ses trois locksteps (assets) et un palier
-`m040` sous `native040`.
+direct forcées en ligne sous GCC (−4,1 % pour `direct040`). L'émetteur
+AArch64 est qualifié sur le M4 depuis le 2026-12-24.
 La base de Moira est `990e3d5` depuis le 2026-12-15 (`CHANGELOG.md`
 2026-12-15) avec 23 correctifs locaux : Dirk a fusionné cinq PR 68030 du
 fork du propriétaire (#63-#67 : temps de CMP/CMPA, de JSR/BSR/RTS et de
@@ -305,8 +306,8 @@ son palier complet et se compare au précédent par `run_tier.py diff`
      (fifth)) : la machinerie des suites est commune
      (`JitBackendNative040.inl`), un émetteur par hôte ; l'émetteur AArch64
      y a été déplacé sans changement ; ses jeux de fuzz sont verts dans la
-     nightly aarch64 du 2026-12-19 ; dû sur le M4 : les trois locksteps
-     `native040` et un palier `m040` sous `native040`.
+     nightly aarch64 du 2026-12-19, ses locksteps et le palier `m040`
+     sur le M4 le 2026-12-24.
      Sur l'hôte x86-64 : −66,1 % contre `direct040` sur 3 000 trames,
      −38,0 % sur 8 000 (release, empreintes de l'interpréteur) ; palier
      `m040` sous `native040` 114/114 (build sans LTO, puis en release sur
@@ -342,28 +343,18 @@ son palier complet et se compare au précédent par `run_tier.py diff`
      membre à membre dans `charge()` et la sonde) ; un seul TLB de données
      pour la sonde et les suites ; le pas de `direct040` (≈ 280
      instructions hôte par instruction 68k dans le moteur, `runLoad` en
-     tête). L'émetteur A64, après `enterRun()`/`commons()` et la purge
-     différée, est compilé par le job macOS arm64 (cible POM68K, sans
-     `-Werror`) et n'a pas encore tourné : première exécution par la
-     nightly aarch64 qui suit `0aa81583` (ses jeux de fuzz, les deux
-     pré-vols ; `tinybuf` n'y vérifie que `drops > 0`) — lire son verdict. La moitié
+     tête). La moitié
      « après le retour » de la purge différée n'a pas de mutation rouge en
      build de release (un passage ASan propre, qui n'est pas un gate).
      Ouvert dans la preuve (`CHANGELOG.md` 2026-12-23 (release) et
      (second)) : huit lignes AArch64 de `STATUS.md` du 2026-12-10 au
      2026-12-16 comptent encore 13 gates désactivées comme exécutées (leurs
-     logs sont sur le M4) ; le suivi d'écriture par pages de
-     `jit_program_fuzz` tourne sur Linux x86-64 et AArch64 (nightly
-     51300200317 sur `c054d626`, 216/216) ; son repli à comparaison
-     entière (macOS, Windows) n'est compilé par aucun job — le job macOS
-     ne bâtit pas `jit_program_fuzz` ; les
+     logs sont sur le M4) ; la comparaison
+     entière de `jit_program_fuzz` ne reste que sous Windows, où aucun job
+     ne la compile ; les
      autres sauts de l'arbre sortent toujours en code 0 (environ 188
      sites ; `dir2hfs_selftest` et les trois `gui_*smoke_test` sortent en
      77).
-     **Dû sur le M4 avant ou après le tag 0.3.6 (décision du propriétaire)** :
-     un palier machines AArch64 sur cet arbre — le dernier est du
-     2026-12-16 sur `09cd8a0d`, avant MULU.W/MULS.W, les opérandes plein
-     format et la table de la sonde de `direct040`.
    Reste aussi la divergence de `MMU040::setTC`, qui
    vide l'ATC alors que MC68040UM § 3.7.4 dit le contraire (consignée, rien
    envoyé à Dirk pour l'instant). Historique de l'étape

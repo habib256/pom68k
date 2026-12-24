@@ -635,6 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-24 — `native040`'s AArch64 emitter passes its locksteps and the `m040` tier on the M4; `jit_program_fuzz` records written pages on macOS too (52 sets, 738 s → 89 s), after the full-buffer gate timed out there](#2026-12-24-m4-legs)
 - [2026-12-23 (third) — `native040`'s prologue and exit tails are shared on x86-64, the write guard knows when it guards nothing (`CodeGuard::live`), a flush asked under a run is deferred, and the drop of a full code buffer has a gate](#2026-12-23-native040-commons)
 - [2026-12-23 (second) — The fuzz sets were bound by memory, not by the CPU: `jit_program_fuzz` compared two 16 MB images at every slice; it now compares the pages written (`jit_program_fuzz_040_fine_test` 120 s → 3.4 s). A page the map gives in two spans gets its gates; `dir2hfs_selftest`'s skip is `ctest`'s](#2026-12-23-fuzz-write-tracking)
 - [2026-12-23 (release) — 0.3.6's evidence, corrected before the tag: 13 disabled gates were counted as executed, `dir2hfs_selftest` had soft-skipped since October, the fine-slice fuzz set gets 1 800 s](#2026-12-23-release-036-evidence)
@@ -1529,6 +1530,55 @@ Newest first.
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
 
 ---
+
+<a id="2026-12-24-m4-legs"></a>
+## 2026-12-24 — `native040`'s AArch64 emitter passes its locksteps and the `m040` tier on the M4; `jit_program_fuzz` records written pages on macOS too (52 sets, 738 s → 89 s), after the full-buffer gate timed out there
+
+**What was due on AArch64** since the emitter was split per host
+(2026-12-18) and 0.3.6. Release configuration (LTO, native), M4:
+
+| Run | Tree | Executed | Result |
+|---|---|---|---|
+| nightly 51560278670, Linux aarch64, asset-free | `527d5217` | 216 of 217 | green, `dir2hfs_selftest` skipped |
+| the ten `native040` gates, three locksteps with their ROMs | `527d5217`, `0d6a8ae6` | 10 of 10 | green |
+| `m040` under `native040` | `527d5217` | 114 of 114 | green |
+| `asset-none` | `527d5217` | 216 green, 1 timed out | **red** (below) |
+| `asset-none` | `0d6a8ae6` | 217 of 217 | green |
+| `m040\|m030\|etalon\|jit`, default engines | `0d6a8ae6` | 489, 1 soft-skipped (no pressed disc), 13 disabled | green |
+
+The nightly is the first run of `enterRun()`, the deferred flush and the
+two preflights on the A64 emitter
+([2026-12-23 (third)](#2026-12-23-native040-commons)). `0d6a8ae6` changes
+the fuzz harness and one gate's timeout only, so the `m040` run stands for
+it.
+
+**The red.** `jit_program_fuzz_040_native040_tinybuf_test` timed out at
+120 s: 67 s alone, nearly all of it in `memcmp`. macOS still compared both
+16 MB images at every slice; the page write tracking of
+[2026-12-23 (second)](#2026-12-23-fuzz-write-tracking) was Linux only.
+Not the emitter: 0 failures, 2 291 drops.
+
+**The tracking on macOS.** A store to a page `mprotect()` closed raises
+SIGBUS there (SIGSEGV on Linux), with `si_addr` the faulting byte, and
+the store restarts on return: measured on Darwin 27.2, arm64, 16 KB
+pages. Both signals now reach the handler. The gate takes 7.5 s; its
+timeout goes to 300 s, the other sets' own, for the whole-RAM compare
+that remains (`FUZZ_FULL_COMPARE=1`, Windows).
+
+- The 52 enabled `jit_program_fuzz*` commands print the same output from
+  the old binary and the new one, 738 s against 89 s (two at a time,
+  beside a tier).
+- Three mutations, whole compare against tracked, same `-v` output: a
+  byte at `$FFF123` from `direct040`'s store; `native040`'s generated word
+  store without its byte swap, in `memBody()` and in `storeBE()`. The two
+  `native040` ones stay green without `--batch`, under which alone the
+  compiled runs execute: a `native040` command line without it proves
+  nothing about the emitter.
+- `FUZZ_AUDIT_WRITES=1` on nine reduced sets: every changed page recorded.
+  It crashed every `native040` set since the flush-in-run preflight, which
+  compared before the audit had its first copies; fixed.
+
+The host was busy: no time here is a speed measurement of the emulator.
 
 <a id="2026-12-23-native040-commons"></a>
 ## 2026-12-23 (third) — `native040`'s prologue and exit tails are shared on x86-64, the write guard knows when it guards nothing (`CodeGuard::live`), a flush asked under a run is deferred, and the drop of a full code buffer has a gate
