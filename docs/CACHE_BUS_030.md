@@ -245,10 +245,10 @@ defaults to `DSACK_16`. Every model on the `Core::C68020` path (68020,
 - data reads and writes: `readLongSplit` at `extern/moira/Moira/MoiraDataflow_cpp.h:694-718`, plus the word paths;
 - the 020/030 cache fills (`burstFill()` reads through `read32`);
 - the code-fetch charge, `portSize` at `extern/moira/Moira/MoiraDataflow_cpp.h:1023-1038`: +2 for a fill, +4 more on a narrow port;
-- the 68030 burst decision, `burstAcknowledged()` at `extern/moira/Moira/Cache/Cache.cpp:89-94`.
+- the 68030 burst decision, `burstAcknowledged()` at `extern/moira/Moira/Cache/Cache.cpp:101-106`.
 
 Queue patch 17 (2026-12-03) adds the `sterm()` delegate
-(`extern/moira/Moira/MoiraInterface.h:185`): 0 for a DSACK-terminated port,
+(`extern/moira/Moira/MoiraInterface.h:209`): 0 for a DSACK-terminated port,
 `STERM`, or `STERM | CBACK`. A 68030 miss with IBE or DBE set bursts only
 from a 32-bit port answering both (`burstAcknowledged()`, UM030 § 6.1.3.2,
 § 7.3.7), and a 68030 instruction fill from a 32-bit DSACK port costs one
@@ -259,11 +259,11 @@ before the patch. It is asked on a 68030 miss from a 32-bit port only.
 `burstFill()` (`extern/moira/Moira/Cache/Cache.cpp:96-113`) charges no
 cycle for the three extra long words ([F], § 8). `ciin()`
 (`extern/moira/Moira/MoiraInterface.h:182`) is asked on a 68030 miss
-(`externallyInhibited`, `extern/moira/Moira/Cache/Cache.cpp:84-87`).
+(`externallyInhibited`, `extern/moira/Moira/Cache/Cache.cpp:94-97`).
 
 Moira's /CDIS input is queue patch 16: `ICache::refresh()` and
-`DCache::refresh()` (`extern/moira/Moira/Cache/Cache.cpp:115-119`,
-`:215-219`) compute `active` from `emulated`, the CACR and `!cdis`, and
+`DCache::refresh()` (`extern/moira/Moira/Cache/Cache.cpp:124-128`,
+`:224-228`) compute `active` from `emulated`, the CACR and `!cdis`, and
 `Moira::setCDIS()` calls both on a change. The data paths test it before
 `readDataCache` (`extern/moira/Moira/MoiraDataflow_cpp.h:1241`) and
 `writeDataCache` (`extern/moira/Moira/MoiraDataflow_cpp.h:1276`).
