@@ -147,6 +147,7 @@ void RbvMemory::recalcFrame() {
 
 void RbvMemory::reset() {
     overlay_ = true;
+    jitMapChanged();             // as Q605Memory::reset(): the overlay is a map move
     restartPending_ = false;   // a cold reset supersedes a warm one
     sccIrq_ = false;
     scc_.reset();
@@ -321,7 +322,7 @@ uint8_t* RbvMemory::dataSpan(uint32_t phys, uint32_t& len, bool write) {
 
 void RbvMemory::jitMapChanged() {
     if (jitGuard_) jitGuard_->invalidate();
-    if (cpu_) cpu_->pomJitDtlbFlush();
+    if (cpu_) { cpu_->pomJitDtlbFlush(); cpu_->closeFetchWindow(); }
 }
 
 uint8_t RbvMemory::read8(uint32_t addr) {
@@ -438,7 +439,7 @@ uint16_t RbvMemory::read16(uint32_t addr) {
         return 0xFFFF;
     }
     if (addr < 0x50000000) {
-        if (overlay_) overlay_ = false;
+        if (overlay_) { overlay_ = false; jitMapChanged(); }
         uint32_t o = addr & (kRomSize - 1);
         return uint16_t(rom_[o] << 8 | rom_[(o + 1) & (kRomSize - 1)]);
     }

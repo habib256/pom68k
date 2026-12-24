@@ -479,7 +479,7 @@ public:
             // cannot express that, so the JIT has to be told explicitly
             // (JitGuard.h § invalidate) or it would replay blocks recorded
             // against the previous session's memory.
-            if (jitGuard_) jitGuard_->invalidate();
+            jitMapChanged();
         }
     }
 

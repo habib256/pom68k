@@ -113,13 +113,15 @@ MOIRA_DEFAULT(u16 read16OnReset(u32 addr) const, return read16(addr);)
  */
 MOIRA_DEFAULT(u16 read16Dasm(u32 addr) const, return read16(addr);)
 
-/** @brief Returns host memory holding the instructions of a physical page (68040)
+/** @brief Returns host memory backing a physical page
  *
  * The CPU calls this function if the fetch window is enabled (see
- * Moira::setFetchWindow()), after an instruction fetch from a page without a
+ * Moira::setFetchWindow()). A 68040 asks after an instruction fetch from a page without a
  * window has passed the MMU and the bus. If the application returns a
  * pointer p, the following instruction words of the same logical page are
  * read from it: The word at physical address addr + i is p[i] << 8 | p[i + 1].
+ * A 68020 or 68030 asks on a cache miss, for a 4 KB page, and fills its
+ * caches from the memory.
  *
  * The memory has to deliver what read16() delivers, the port size (dsack())
  * has to be the same for the entire page, and reading it must have no side

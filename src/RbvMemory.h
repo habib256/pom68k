@@ -362,7 +362,7 @@ public:
            vblStart_, vblState_, frameTotalLines_, frameCount_,
            restartPending_);
         if constexpr (Ar::loading) {
-            if (jitGuard_) jitGuard_->invalidate();
+            jitMapChanged();
         }
     }
 

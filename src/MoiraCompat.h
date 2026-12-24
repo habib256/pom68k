@@ -213,8 +213,11 @@ public:
     // fetch_window040_test, jit_lockstep_board_test, jit_lockstep_test.
     moira::u64 pomChecksumKeepingWindow() {
         const moira::FetchWindow window = fetchWindow;
+        moira::FillWindow fills[FILL_WINDOWS];
+        for (int i = 0; i < FILL_WINDOWS; i++) fills[i] = fillWindows[i];
         const moira::u64 sum = checksum();
         fetchWindow = window;
+        for (int i = 0; i < FILL_WINDOWS; i++) fillWindows[i] = fills[i];
         return sum;
     }
 

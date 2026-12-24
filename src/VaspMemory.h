@@ -332,7 +332,7 @@ public:
         ar(viaAcc_, tickAcc_, c15Acc_, framePos_, vblState_, frameCount_,
            restartPending_);
         if constexpr (Ar::loading) {
-            if (jitGuard_) jitGuard_->invalidate();
+            jitMapChanged();
         }
     }
 

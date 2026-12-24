@@ -248,6 +248,12 @@ JIT translations directly, via `jitMapChanged()` ([§4](#4-jit--the-second-execu
   the MMU lookup and `read16()`: same clock, same ATC replacement counter.
   Gates: `fetch_window040_test`, and the locksteps whose reference runs
   without it (`jit_lockstep_test`, `jit_lockstep_board_test`).
+- **68020/68030 cache fills** (queue patch 25): `MoiraCpu` arms the same
+  switch on those boards. A miss passes the MMU, then reads its longword
+  from the board's `codeSpan()`, asked once per physical 4 KB page. The
+  board must announce every move of its map with `jitMapChanged()`, its own
+  `reset()` and a state load included. Gates: `fill_window030_test`, and the
+  68030 fuzz sets and board locksteps, whose reference runs without it.
 - Debugger seam: `MoiraDebugSeam.h`, the common base under `MoiraSnapshot`,
   turns Moira's breakpoint/soft-stop delegates into a host hook and lets a
   disassembly read through a caller's fetch. No vendored change; the

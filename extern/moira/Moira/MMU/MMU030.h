@@ -159,6 +159,20 @@ public:
     /// it is set if the access must bypass the on-chip caches.
     std::optional<u32> translate(u32 addr, u8 fc, bool write, bool *ci = nullptr, bool rmw = false);
 
+    /// Returns the ATC entry of an access that translate() would serve from the ATC
+    /// without changing any state, or nullptr if translate() has to be called.
+    const AtcEntry *lookup(u32 addr, u8 fc, bool update) const {
+
+        // Transparent translation comes first, and CPU space is not translated
+        if (!isEnabled() || ((tt0 | tt1) & 0x8000) || fc == 7) return nullptr;
+
+        // Look at the line of the last hit (see atcFind()). A set history bit means that
+        // atcTouch() has nothing to do.
+        auto &e = atc[atcHint[fc & 7][update][addr >> (tc >> 20 & 0xF) & 15]];
+        if (!e.valid || !e.history || e.logical != (addr & ~pageMask()) || e.fc != fc || e.busError) return nullptr;
+        return !update || (e.modified && !e.wp) ? &e : nullptr;
+    }
+
     /// Translates an address like translate(), but without side effects: The ATC
     /// is not changed, the U and M bits are not set, and the descriptors are read
     /// with read16Dasm(). Returns std::nullopt if the access would cause a bus error.

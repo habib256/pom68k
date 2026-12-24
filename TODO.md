@@ -60,7 +60,14 @@ le 68040 sur `direct040` (les gates JIT admis s'enregistrent). Bascule et
 Tout le reste (jalons produit, vitesse hors CPU, NeoST, dépôt) est après les
 deux phases, hors du chemin principal.
 
-**Reprendre ici (état au 2026-12-24, sur le M4 ; avant, 2026-12-23 sur l'hôte x86-64).**
+**Reprendre ici (état au 2026-12-25, sur le M4 ; avant, 2026-12-23 sur l'hôte x86-64).**
+Le 2026-12-25 (`CHANGELOG.md` 2026-12-25) : JIT 68030 ouvert, étape S6a
+faite (chemin mémoire, correctif 25 : −34 % et −37 % sur `jit_bench_lcii`
+sous l'interpréteur). Suite, S6b : un pas direct pour le 68030 sur le
+modèle de `direct040`. À reprendre de `direct040` : le décodage, les
+drapeaux, l'échéance. À écrire : le fetch par le cache d'instructions
+(`ICache::served()`), les données par `DCache`, la pénalité de remplissage.
+`threaded` y perd 6 % contre l'interpréteur : le mesurer d'abord.
 Le 2026-12-24 (`CHANGELOG.md` 2026-12-24) : la jambe AArch64 due est faite
 et verte (locksteps et palier `m040` sous `native040`, palier
 `m040|m030|etalon|jit` en release sur `0d6a8ae6`) ; puis la charge

@@ -54,7 +54,7 @@ int Pb030Memory::iplLevel() const {
 void Pb030Memory::updateIrq() { if(cpu_) cpu_->updateIpl(); }
 void Pb030Memory::mapChanged() {
     if(guard_) guard_->invalidate();
-    if(cpu_) cpu_->pomJitDtlbFlush();
+    if(cpu_) { cpu_->pomJitDtlbFlush();cpu_->closeFetchWindow(); }
 }
 void Pb030Memory::viaSync() {
     if(!cpu_) return;

@@ -370,7 +370,7 @@ public:
            restartPending_);
         if constexpr (Ar::loading) {
             mode_ = modeline(vidMode_);
-            if (jitGuard_) jitGuard_->invalidate();
+            jitMapChanged();
         }
     }
 

@@ -597,6 +597,17 @@ struct FetchWindow {
     bool narrow;                ///< The port is narrower than 32 bits
 };
 
+/// A physical 4 KB page whose longwords fill the caches from host memory (68020, 68030)
+///
+/// The application has been asked for the page (see fetchSpan()) and has
+/// answered with host memory or with none. The entry is keyed by the physical
+/// address, so no change of the MMU state concerns it.
+struct FillWindow {
+
+    const u8 *host;             ///< Host memory of the first byte, or nullptr (read from the bus)
+    u32 tag;                    ///< Physical page number plus 1 (0: unused)
+};
+
 /// Describes an instruction by its mnemonic, addressing mode and operand size
 struct InstrInfo
 {

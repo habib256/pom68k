@@ -138,6 +138,9 @@ private:
     // Selected layout
     Layout layout = Layout::M68020;
 
+    // Number of address bits that select a longword inside a line (derived from the layout)
+    int lineShift = 0;
+
 
     //
     // Constructing
@@ -163,8 +166,8 @@ public:
 
     // Returns layout properties
     Layout getLayout() const { return layout; }
-    int numLongs() const { return layout == Layout::M68030 ? 4 : 1; }
-    int numLines() const { return capacity / numLongs(); }
+    int numLongs() const { return 1 << lineShift; }
+    int numLines() const { return capacity >> lineShift; }
 
     // Indicates whether this cache is part of the emulated CPU (change via setEmulated)
     bool emulated = false;
@@ -196,7 +199,7 @@ protected:
     int slot(u32 addr) const { return int(addr >> 2) & 63; }
 
     // Maps an address to the corresponding cache line
-    int index(u32 addr) const { return slot(addr) / numLongs(); }
+    int index(u32 addr) const { return slot(addr) >> lineShift; }
 
     // Returns the position of the longword inside its line
     int longword(u32 addr) const { return slot(addr) & (numLongs() - 1); }
@@ -215,10 +218,13 @@ protected:
 protected:
     
     // Checks if the longword of an address is valid and carries the matching tag
-    bool hit(u32 addr, bool supervisor) const;
+    bool hit(u32 addr, bool supervisor) const { return valid[slot(addr)] && tags[index(addr)] == tag(addr, supervisor); }
 
     // Stores a longword
     void insert(u32 addr, bool supervisor, u32 value);
+
+    // Reads the missing longword from its physical address
+    u32 load(u32 physical);
 
     // Fetches the missing longwords of a line right behind the longword that has just been loaded
     void burstFill(u32 logical, u32 physical, bool supervisor);
@@ -316,6 +322,21 @@ public:
     // Without cache emulation, records the longword of an instruction fetch (for timing only).
     // Returns true if the fetch starts a new longword, i.e., if the CPU would fill the latch.
     bool trackFetch(u32 addr) { auto base = addr & ~3u; bool fill = latch.addr != base; latch.addr = base; return fill; }
+
+    // Serves an instruction fetch from the latch or the cache. Returns false on a miss
+    // (nothing has changed then, and fetch() has to be called).
+    bool served(u32 addr, bool supervisor, u16 &result) {
+
+        auto base = addr & ~3u;
+
+        if (latch.addr != base) {
+
+            if (!active || !hit(base, supervisor)) return false;
+            latch = { base, data[slot(base)] };
+        }
+        result = (addr & 2) ? u16(latch.data & 0xFFFF) : u16(latch.data >> 16);
+        return true;
+    }
 
     // Reads an instruction word via the latch and the cache
     u16 fetch(u32 addr, bool &busAccess, u32 &phys);

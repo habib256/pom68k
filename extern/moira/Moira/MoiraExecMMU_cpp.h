@@ -163,13 +163,23 @@ Moira::translate(u32 addr, u8 fc, bool *ci)
         return addr;
     } else {
 
-        // On the 68030, TT0 and TT1 can inhibit cache fills even with TC.E clear.
-        if (!mmu.isEnabled() && (!ci || mmu.getModel() != MMUModel::M68030)) return addr;
-
         // Only the operand cycles are read-modify-write cycles. CAS, CAS2, and TAS
         // access data space, so everything in program space is a prefetch.
         bool prog = (fc & 3) == 2;
         bool rmw = rmwCycle && !prog;
+
+        // Most accesses find their ATC entry and change nothing (68030)
+        if (mmu.getModel() == MMUModel::M68030) {
+
+            if (auto *e = mmu.mmu030.lookup(addr, fc, write || rmw)) {
+
+                if (ci) *ci = e->ci;
+                return e->physical | (addr & mmu.mmu030.pageMask());
+            }
+        }
+
+        // On the 68030, TT0 and TT1 can inhibit cache fills even with TC.E clear.
+        if (!mmu.isEnabled() && (!ci || mmu.getModel() != MMUModel::M68030)) return addr;
 
         std::optional<u32> physical = mmu.translate(addr, fc, write, ci, rmw);
     

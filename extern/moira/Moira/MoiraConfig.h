@@ -103,13 +103,14 @@
 #define MOIRA_NOTIFY_PC false
 #endif
 
-/* Set to true to let the 68040 fetch instructions from host memory.
+/* Set to true to let the CPU read instructions and cache fills from host memory.
  *
  * If enabled, the application can let the 68LC040 and the 68040 read their
  * instruction words directly from host memory, without passing the MMU and
  * the bus (see Moira::setFetchWindow() and fetchSpan()). The option compiles
- * the fetch window in. It is used only after setFetchWindow(true) and does
- * not change the behavior of the CPU.
+ * the fetch window in, and the 68020 and 68030 fill their caches the same way.
+ * It is used only after setFetchWindow(true) and does not change the behavior
+ * of the CPU.
  *
  * Enable to gain speed if the application provides fetchSpan().
  */

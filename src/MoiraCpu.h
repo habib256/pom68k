@@ -131,7 +131,12 @@ public:
 protected:
     MoiraCpu(Memory& mem, jit::GuestFamily family,
              const jit::ResolvedConfig& jitConfig)
-        : mem_(mem), jit_(*this, makeJitMemoryHooks(mem), family, jitConfig) {}
+        : mem_(mem), jit_(*this, makeJitMemoryHooks(mem), family, jitConfig) {
+        // Queue patch 25: the cache fills of a 68020/68030 read plain memory
+        // through fetchSpan() below. The 68040 wrappers arm their own window.
+        if (family == jit::kGuest68020 || family == jit::kGuest68030)
+            setFetchWindow(jitConfig.fetchWindow);
+    }
 
     // pomBusAddr: the address a host bus error reports (MoiraCompat.h).
     moira::u8  read8(moira::u32 addr)  const override { this->pomBusAddr = addr; return mem_.read8(addr); }
@@ -147,10 +152,10 @@ protected:
 
     // Queue patch 19's delegate: the host bytes behind a physical page, for
     // the 68040's instruction-fetch window (Moira::setFetchWindow, armed by
-    // Moira040Cpu). codeSpan() is the contract the delegate asks for: plain
+    // Moira040Cpu) and, since patch 25, behind a 68020/68030 cache fill. codeSpan() is the contract the delegate asks for: plain
     // RAM or ROM only, read exactly as read16() reads it, no side effect,
     // nothing while a ROM overlay is up. The core asks once per page and
-    // MMU epoch, on a 68LC040/68040 only; each map's jitMapChanged() closes
+    // MMU epoch on a 68LC040/68040, once per 4 KB page on the others; each map's jitMapChanged() closes
     // the window when the bytes behind a physical address change meaning.
     // pomFetchSpans counts the spans served, so a differential gate can tell
     // a window that ran from one that never opened.

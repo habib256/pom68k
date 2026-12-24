@@ -13,8 +13,8 @@ MscCpu::MscCpu(MscMemory& mem, const jit::ResolvedConfig& jitConfig,
     // Queue patch 19 on the Duo 280's 68LC040, as Moira040Cpu arms it on the
     // Quadra boards: instruction words from MscMemory::codeSpan(), under both
     // engines; without it direct040 declines every instruction (it reads only
-    // through the window). POM68K_JIT_FETCH=0 turns it off. The 68030 Duos
-    // ignore it (Moira: 68LC040/68040 only).
+    // through the window). POM68K_JIT_FETCH=0 turns it off. MoiraCpu
+    // arms the 68030 Duos' cache fills (queue patch 25).
     if (mem.is040()) setFetchWindow(jitConfig.fetchWindow);
     // ...and Moira040Cpu's two engine hooks: the inline deadline test and,
     // since no tap listens to this wrapper's sync() (no onSyncCharge), a

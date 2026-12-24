@@ -144,6 +144,19 @@ Moira::setFetchWindow(bool enable)
     closeFetchWindow();
 }
 
+bool
+Moira::openFillWindow(FillWindow &w, u32 phys)
+{
+    if (!fetchWindowEnabled) return false;
+
+    u32 len = 0;
+    auto *host = fetchSpan(phys & ~0xFFF, len);
+
+    w.host = host && len >= 0x1000 ? host : nullptr;
+    w.tag = (phys >> 12) + 1;
+    return true;
+}
+
 void
 Moira::openFetchWindow(u32 addr, u32 phys)
 {

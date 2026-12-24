@@ -121,6 +121,7 @@ bool MacIIMemory::installSe30Video(const std::string& vromPath) {
 
 void MacIIMemory::reset() {
     overlay_ = true;
+    jitMapChanged();             // as Q605Memory::reset(): the overlay is a map move
     // MAME m_glue_ram_size starts 0; overlay-clear calls via2_out_a(0x3f)
     // which stores (0x3f & 0xc0) == 0 → bank B at 1 MiB.
     glueRamSize_ = 0x00;
@@ -552,7 +553,7 @@ uint8_t* MacIIMemory::dataSpan(uint32_t phys, uint32_t& len, bool write) {
 
 void MacIIMemory::jitMapChanged() {
     if (jitGuard_) jitGuard_->invalidate();
-    if (cpu_) cpu_->pomJitDtlbFlush();
+    if (cpu_) { cpu_->pomJitDtlbFlush(); cpu_->closeFetchWindow(); }
 }
 
 uint8_t MacIIMemory::read8Mapped(uint32_t addr) {

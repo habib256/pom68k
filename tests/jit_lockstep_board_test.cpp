@@ -263,9 +263,9 @@ int run(const char* name, std::function<std::unique_ptr<Mem>()> makeMem,
                     name, bad, steps);
         return 1;
     }
-    // The 68040 window must have opened on the windowed side, and never on
-    // a reference that runs without it.
-    if (cpuJit->getModel() >= moira::CPUModel::M68LC040 && !self) {
+    // The 68040 fetch window, or the 68030 cache fills' page table, must have
+    // opened on the windowed side, and never on a reference without it.
+    if (!self) {
         if (refConfig.fetchWindow != (cpuRef->pomFetchSpans > 0) ||
             jitConfig.fetchWindow != (cpuJit->pomFetchSpans > 0)) {
             std::printf("FAIL: [jit_lockstep_board] %s: fetch spans reference %llu, "

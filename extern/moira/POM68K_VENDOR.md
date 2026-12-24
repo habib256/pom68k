@@ -16,13 +16,13 @@ its 158 rows against Dirk's rewrite).
 | distinct `pom*` extension identifiers | **0** (0 of them `pomJit*`) | `grep -rhoE '\bpom[A-Za-z0-9_]*' Moira/ \| sort -u \| wc -l` |
 | `POM68K`-marked lines | **0** | `grep -rn POM68K Moira/ \| wc -l` |
 | source files carrying a marker | **0 of 50** | `grep -rln POM68K Moira/ \| wc -l` |
-| patches in the queue below | **24** | `ls extern/moira/patches/*.patch` |
+| patches in the queue below | **25** | `ls extern/moira/patches/*.patch` |
 
 Each patch is one commit on top of the base, with its gate or reproducer
 listed below. Patches 1-4, 7, 12-20 and 23 cite the manual passages they
 implement (12's 68040 half is [F]); patch 9 infers its rule from three
 passages;
-5, 6, 8, 21 (speed only) and 22 (visibility only) cite none (19 is a host interface whose counter step and root-pointer rule cite MC68040UM 3.3 and 3.1.1); 10 and 11 rest on SingleStepTests only. `patches/queue.tsv` records
+5, 6, 8, 21, 25 (speed only) and 22 (visibility only) cite none (19 is a host interface whose counter step and root-pointer rule cite MC68040UM 3.3 and 3.1.1); 10 and 11 rest on SingleStepTests only. `patches/queue.tsv` records
 each patch's evidence, upstream pull request and gates, and
 `tools/moira_queue.py check` (`moira_queue_test`) proves that `Moira/` is
 `patches/BASE` plus this queue. Dirk agreed to small PRs against `master`
@@ -260,6 +260,7 @@ on the pristine and the patched tree, then the machine tiers.
 | 22 | Expose the dataflow, the jump tables and advancePC0 to a derived class | `Moira.h` | a host interface (stage S4a of the JIT rebuild): three access specifiers change from private to protected, so `jit::CpuSeam` can run an instruction handler with `execute()`'s idle-boundary contract (register snapshot, `processException`, the completed data cycle, `advancePC0`) without its flag tests, and later call the dataflow templates. No code change, no state; not for upstream | `jit_lockstep_direct040_test`, `jit_program_fuzz_040_direct040_test` |
 | 23 | Halt on a bus error while an address error frame is stacked | `MoiraExceptions_cpp.h` | MC68040UM 8.2.2: "If an address error occurs during the exception processing for a bus error, address error, or reset, a double bus fault occurs"; 7.6.3: the processor halts until reset. `processException()` halted on a bus error raised while `execBusError()` stacks its frame, not while `execAddressError()` does: the `BusError` left `execute()` and reached the host (`jit_program_fuzz --mmu --mmuprot --mmupage --mmutt` seed 239, both engines). Same gap in upstream `master` `8668f3d`. Now guarded alike; every model halts; no state | `moira_double_fault_test` |
 | 24 | 68040: a data-translation epoch | `MMU/MMU040.h`, `MMU/MMU040.cpp` | a host interface, no CPU behaviour (JIT, `direct040`): `MMU040::depoch` moves on DTT0/DTT1, every data-ATC insert, the flushes (TC flushes), reset and an archived state, as `epoch` does for instruction fetches, so `CpuSeam::pomDirectProbe`'s memo is valid while page, S and `depoch` hold: −3.0 % on the Quadra 605 bench (release, M4, 2026-12-17). Granted by the owner on 2026-12-17 | `jit_program_fuzz_040_atcset_test`, `jit_lockstep_board_q700_direct040_test` |
+| 25 | 68020/68030: cache fills from host memory, ATC and cache hits inline | `Cache/Cache.h`, `Cache/Cache.cpp`, `MMU/MMU030.h`, `Moira.h`, `Moira.cpp`, `MoiraConfig.h`, `MoiraDataflow_cpp.h`, `MoiraExecMMU_cpp.h`, `MoiraInterface.h`, `MoiraTypes.h` | speed only (stage S6a of the JIT rebuild): two thirds of the LC II's interpreter time was the memory path. A miss still passes the MMU, then reads its longword through patch 19's `fetchSpan()`, asked once per physical 4 KB page and kept in a table of 64 (`closeFetchWindow()` empties it; no MMU change concerns a physical address). `MMU030::lookup()` answers the accesses `translate()` would serve without changing any state (hint line, history bit set, no TT register enabled, no fault, no M bit to set). `ICache::served()` answers a latch or cache hit, which has no bus cycle and no charge. CIIN, DSACK, STERM and the charges are evaluated as before; no state. `jit_bench_lcii` −34 to −37 %, fingerprints identical | `fill_window030_test`, `jit_program_fuzz_030_test`, `jit_lockstep_030_test`, `lcii_boot_etalon` |
 
 Patch 11 is exercised alone by `sst68000 --only DIVS,DIVU` on the
 SingleStepTests 68000/v1 corpus; `system_boot_etalon` is the Plus boot

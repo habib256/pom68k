@@ -15,6 +15,7 @@ void
 Cache::reset(Layout l)
 {
     layout = l;
+    lineShift = l == Layout::M68030 ? 2 : 0;
     flush();
 }
 
@@ -24,16 +25,23 @@ Cache::reset(CPUModel model)
     reset(model >= CPUModel::M68EC030 ? Layout::M68030 : Layout::M68020);
 }
 
-bool
-Cache::hit(u32 addr, bool supervisor) const
+u32
+Cache::load(u32 physical)
 {
-    return valid[slot(addr)] && tags[index(addr)] == tag(addr, supervisor);
+    // Plain memory can be read without the bus (see Moira::setFetchWindow())
+    if constexpr (MOIRA_FETCH_WINDOW) {
+        if (auto *p = moira.fillWindow(physical)) return u32(p[0]) << 24 | u32(p[1]) << 16 | u32(p[2]) << 8 | p[3];
+    }
+    return moira.readLongSplit<Core::C68020>(physical);
 }
 
 void
 Cache::invalidateLine(u32 addr)
 {
-    for (int i = 0; i < numLongs(); i++) valid[first(addr) + i] = false;
+    // A line has one longword (68020) or four (68030)
+    auto *v = &valid[first(addr)];
+    v[0] = false;
+    if (lineShift) v[1] = v[2] = v[3] = false;
 }
 
 void
@@ -174,7 +182,7 @@ ICache::fill(u32 base, u32 &phys)
         
         // Read new value from memory
         phys = moira.translate<Core::C68020, false, Word>(base, moira.getFC(), &ci) & moira.getAddrMask() & ~3;
-        u32 value = moira.readLongSplit<Core::C68020>(phys);
+        u32 value = load(phys);
         
         // Update the cache
         if (active && !frozen && !ci && !externallyInhibited(phys)) {
@@ -265,7 +273,7 @@ DCache::read(u32 addr, u8 fc, u32 &result)
     if (externallyInhibited(phys)) return false;
 
     // Load the entire longword, regardless of the size of the access
-    result = moira.readLongSplit<Core::C68020>(phys);
+    result = load(phys);
 
     if (!frozen) {
 

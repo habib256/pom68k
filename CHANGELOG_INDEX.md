@@ -1,6 +1,6 @@
 # CHANGELOG — index by subsystem
 
-**Generated** by `tools/changelog_index.py` from the 964 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
+**Generated** by `tools/changelog_index.py` from the 965 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
 
 `CHANGELOG.md` carries two indexes of its own — [by date](CHANGELOG.md#index-by-date), newest first, and [by topic](CHANGELOG.md#index-by-topic), phrased as the question a reader arrives with. This third one answers a different question: *everything that ever happened to one subsystem*.
 
@@ -9,7 +9,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 | Subsystem | Entries |
 |---|---:|
 | [JIT — the second execution engine](#jit--the-second-execution-engine) | 140 |
-| [CPU cores, MMU, FPU and the WinUAE oracle](#cpu-cores-mmu-fpu-and-the-winuae-oracle) | 198 |
+| [CPU cores, MMU, FPU and the WinUAE oracle](#cpu-cores-mmu-fpu-and-the-winuae-oracle) | 199 |
 | [MCU firmware LLE — Egret, Cuda, PIC, PG&E](#mcu-firmware-lle--egret-cuda-pic-pge) | 38 |
 | [Storage — SCSI, IWM, SWIM, media](#storage--scsi-iwm-swim-media) | 106 |
 | [Video — decoders, the raster beam, DAFB](#video--decoders-the-raster-beam-dafb) | 32 |
@@ -367,6 +367,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 - **2026-12-18 (third)** — [BFxxx on Dn joins `direct040` and the runs; RTD and MOVE16 stay with Moira (the shared IR describes neither). `execBitFieldDn` charges its cycles before its last prefetch: on the Quadra 605, the deadline handler then runs before the IPL is sampled. Three native040 gates rearranged after mutations they missed](CHANGELOG.md#2026-12-18-bitfield-move16)
 - **2026-12-19 (second)** — [Where `native040` spends the bench's late frames: not coverage, not the code buffer, but run entries and exits under a churning data ATC; runs that keep retiring nothing are skipped with a backoff, and MULU.W/MULS.W on Dn or #imm join `direct040` (no gain established: −1.4 % for `native040` at 3 000 frames, the size of a layout effect); the `--debt` gates prove `direct040`'s branch too](CHANGELOG.md#2026-12-19-native040-census)
 - **2026-12-20** — [`direct040` forms the 68020 full-format indexed operand, memory-indirect JSR and MOVE #imm to -(An) and (d16,An) itself; `native040`'s run entry tests its TLB key in place; run chaining through a C++ helper measured neutral and left on its branch; the data-ATC hypothesis measured: true, and small](CHANGELOG.md#2026-12-20-fullext)
+- **2026-12-25** — [The 68030's time is its memory path: cache fills from host memory and inline ATC and cache hits take a third off the LC II, before any instruction is translated](CHANGELOG.md#2026-12-25-030-memory-path)
 
 ## MCU firmware LLE — Egret, Cuda, PIC, PG&E
 

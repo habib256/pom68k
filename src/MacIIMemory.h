@@ -377,7 +377,7 @@ public:
             // no write guard can express (V8Memory pattern) — say so, or
             // the engine replays blocks recorded against the previous
             // session's memory.
-            if (jitGuard_) jitGuard_->invalidate();
+            jitMapChanged();
             updateCdis();                    // VIA2 PB0 was just restored
         }
     }

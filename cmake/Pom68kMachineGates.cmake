@@ -173,6 +173,13 @@ target_link_libraries(fetch_window040_test PRIVATE pom68k_core)
 add_test(NAME fetch_window040_test COMMAND fetch_window040_test)
 set_tests_properties(fetch_window040_test PROPERTIES LABELS "m040;unit" TIMEOUT 300)
 
+# Queue patch 25: the 68030's inline ATC hit against translate(), and the
+# cache fills' page table on every 68020/68030 board (asset-free).
+add_executable(fill_window030_test tests/fill_window030_test.cpp)
+target_link_libraries(fill_window030_test PRIVATE pom68k_core)
+add_test(NAME fill_window030_test COMMAND fill_window030_test)
+set_tests_properties(fill_window030_test PROPERTIES LABELS "m030;unit" TIMEOUT 300)
+
 add_executable(q605_dafb_test tests/q605_dafb_test.cpp)
 target_link_libraries(q605_dafb_test PRIVATE pom68k_core)
 add_test(NAME q605_dafb_test COMMAND q605_dafb_test)

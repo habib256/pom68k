@@ -135,6 +135,17 @@
 > its map while no block is cached (`CodeGuard::live`, `JitGuard.h`; gate:
 > the fuzz sets' write-guard preflight) (`CHANGELOG.md` 2026-12-23
 > (third)).
+>
+> **Stage S6a (2026-12-25), the 68030.** The memory path first: on the
+> LC II two thirds of the interpreter's time went to instruction fetches
+> and data reads through the emulated caches, 19 % to the instructions
+> themselves. Queue patch 25 reads a cache fill from host memory
+> (`Moira::fillWindow`, a table of physical pages filled by `fetchSpan()`)
+> and answers an ATC hit and a cache hit inline. It ships in every build,
+> under both engines, on every 68020/68030 board; `POM68K_JIT_FETCH=0`
+> turns the table off. −34 % at 3 000 frames and −37 % at 9 000 on the LC II
+> bench, fingerprints unchanged. The 68030 still runs the interpreter by
+> default: `threaded` is slower there (`CHANGELOG.md` 2026-12-25).
 
 A **second execution engine**, living beside the Moira interpreter and never
 in front of it. It is the default on the fully proved 68040 family **and,
@@ -1549,7 +1560,7 @@ do not affect an injected session.
 | `POM68K_PERF_HOST_PROFILE` | host architecture | stable performance-policy identity written to metrics; use a named measured host such as `reference_x86_64` or `apple_m4` for wall-clock baselines, never one architecture-wide threshold |
 | `POM68K_JIT_METRICS_FILE` | unset | write the flat `pom68k.jit.metrics.v1` JSON artifact used by CI and fixed-cycle benches |
 | `POM68K_JIT_UNSAFE_BACKEND` | `0` | force an explicitly named backend onto a guest family it does not declare (`JitBackend.cpp`) — for developing that family's support, never for use |
-| `POM68K_JIT_FETCH` | `1` | the instruction-fetch window. On `main` since stage S2b (2026-12-09) it is the core's own 68040 window (queue patch 19, `Moira::setFetchWindow`), armed by `Moira040Cpu` (and `MscCpu` on the Duo 280) under both engines; `0` leaves the 68040 fetching through the MMU and `read16()` (the fork armed its J1a window from the engine, and from the interpreter via `pomSetInterpWindow`) |
+| `POM68K_JIT_FETCH` | `1` | the instruction-fetch window. On `main` since stage S2b (2026-12-09) it is the core's own 68040 window (queue patch 19, `Moira::setFetchWindow`), armed by `Moira040Cpu` (and `MscCpu` on the Duo 280) under both engines; `0` leaves the 68040 fetching through the MMU and `read16()`; since 2026-12-25 it also covers the 68020/68030 cache fills (queue patch 25, armed by `MoiraCpu`) (the fork armed its J1a window from the engine, and from the interpreter via `pomSetInterpWindow`) |
 | `POM68K_JIT_BLOCKS` | *backend* | block discovery and replay (J1b). The default is the ACTIVE BACKEND's answer, not a constant (`blockCacheEnabled(dflt)`): OFF for `threaded`, which measured slower with blocks than with the window alone, ON for a code generator, which has nothing to run without them |
 | `POM68K_JIT_BLOCK_MAX` | `64` | straight-line instruction ceiling per block, itself capped by `caps().maxBlockInstrs` |
 | `POM68K_JIT_HOT` | native `1`, threaded `512` | visits before a recorded block is translated |

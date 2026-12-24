@@ -980,6 +980,9 @@ Moira::readInstr(u32 addr)
         u32 phys;
         u16 result;
 
+        // A hit has no bus cycle and no charge
+        if (iCache.emulated && iCache.served(addr & addrMask<C>(), reg.sr.s, result)) return result;
+
         try {
 
             if (iCache.emulated) {

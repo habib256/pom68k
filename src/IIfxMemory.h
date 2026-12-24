@@ -272,7 +272,7 @@ public:
         if constexpr (Ar::loading) {
             // RAM and the overlay state just changed wholesale, which no
             // write can express (JitGuard.h § invalidate).
-            if (jitGuard_) jitGuard_->invalidate();
+            jitMapChanged();
         }
     }
 

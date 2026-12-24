@@ -197,6 +197,21 @@ protected:
     bool fetchWindowEnabled {};
     FetchWindow fetchWindow {};
 
+    // Cache fills from host memory (68020 and 68030, see setFetchWindow())
+    static constexpr int FILL_WINDOWS = 64;
+    FillWindow fillWindows[FILL_WINDOWS] {};
+
+    // Returns the host memory of a longword that fills a cache, or nullptr
+    const u8 *fillWindow(u32 phys) {
+
+        auto &w = fillWindows[(phys >> 12) % FILL_WINDOWS];
+        if (w.tag != (phys >> 12) + 1 && !openFillWindow(w, phys)) return nullptr;
+        return w.host ? w.host + (phys & 0xFFF) : nullptr;
+    }
+
+    // Asks the application for the host memory of a physical page
+    bool openFillWindow(FillWindow &w, u32 phys);
+
     
     //
     // Lookup tables
@@ -330,9 +345,9 @@ public:
      */
     void setCPModel(CPModel model);
 
-    /** @brief Lets the 68040 fetch instructions directly from host memory
+    /** @brief Lets the CPU read instructions and cache fills directly from host memory
      *
-     * If enabled, the CPU asks the application for host memory backing the
+     * If enabled, the 68040 asks the application for host memory backing the
      * physical page of an instruction fetch (see fetchSpan()). If there is
      * some, the following fetches from the same logical page are served from
      * it, without passing the MMU and without calling read16(). Everything
@@ -342,15 +357,20 @@ public:
      * translation of the page cannot have changed (see MMU040::epoch) and
      * the CPU runs with the same supervisor bit.
      *
-     * The window is a cache, not CPU state. It is not part of a snapshot.
-     * Only the 68LC040 and the 68040 use it. It is disabled by default.
+     * The 68020 and the 68030 fetch through their emulated caches. If enabled,
+     * a miss passes the MMU as before and then reads the longword from the host
+     * memory backing the physical page instead of the bus. The delegate is asked
+     * once per 4 KB page. Everything else is done as before.
+     *
+     * The windows are a cache, not CPU state. They are not part of a snapshot,
+     * and they are disabled by default.
      *
      * @param enable  Enables or disables the window
      * @see closeFetchWindow()
      */
     void setFetchWindow(bool enable);
 
-    /** @brief Forgets the host memory of the current fetch window
+    /** @brief Forgets the host memory of the fetch window and the cache fills
      *
      * The CPU closes the window whenever the MMU state changes through its
      * own interface. The application has to call this function if the host
@@ -358,7 +378,7 @@ public:
      * address (e.g., when a ROM overlay is switched off), and after it has
      * modified the ATC entries directly.
      */
-    void closeFetchWindow() { fetchWindow = { }; }
+    void closeFetchWindow() { fetchWindow = { }; for (auto &w : fillWindows) w = { }; }
 
     /** @brief Returns the visual style of the disassembler output
      *

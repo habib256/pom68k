@@ -260,6 +260,7 @@ void V8Memory::reset() {
     devClock_ = 0;
     forgetDeviceBounds();
     overlay_ = true;
+    jitMapChanged();             // as Q605Memory::reset(): the overlay is a map move
     restartPending_ = false;         // a cold reset supersedes a warm one
     config_ = 0;
     videoConfig_ = 0;
@@ -702,7 +703,7 @@ uint32_t V8Memory::jitAliasCodeMask(uint32_t physSlice,
 
 void V8Memory::jitMapChanged() {
     if (jitGuard_) jitGuard_->invalidate();
-    if (cpu_) cpu_->pomJitDtlbFlush();
+    if (cpu_) { cpu_->pomJitDtlbFlush(); cpu_->closeFetchWindow(); }
 }
 
 void V8Memory::write8(uint32_t addr, uint8_t v) {

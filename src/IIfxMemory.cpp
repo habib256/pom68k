@@ -104,6 +104,7 @@ bool IIfxMemory::installTobyVideo(const std::string& declRomPath) {
 
 void IIfxMemory::reset() {
     overlay_ = true;
+    jitMapChanged();             // as Q605Memory::reset(): the overlay is a map move
     scsiDmaCtl_ = 0;
     scsiDmaCount_ = 0;
     scsiDmaAddr_ = 0;
@@ -340,7 +341,7 @@ uint8_t* IIfxMemory::dataSpan(uint32_t phys, uint32_t& len, bool write) {
 
 void IIfxMemory::jitMapChanged() {
     if (jitGuard_) jitGuard_->invalidate();
-    if (cpu_) cpu_->pomJitDtlbFlush();
+    if (cpu_) { cpu_->pomJitDtlbFlush(); cpu_->closeFetchWindow(); }
 }
 
 uint8_t IIfxMemory::read8(uint32_t addr) { return read8Decoded(addr); }

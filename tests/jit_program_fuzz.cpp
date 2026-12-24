@@ -2564,10 +2564,11 @@ int main(int argc, char** argv) {
                 failures ? "FAIL" : "OK", (unsigned long long)failures,
                 (unsigned long long)st.blocksCompiled, (unsigned long long)st.blocksRun,
                 (unsigned long long)st.instrs, native, (unsigned long long)st.slowInstrs);
-    // The 68040 fetch window must have opened on the translated side and
-    // never on the reference (queue patch 19).
-    if (family == jit::kGuest68040) {
-        std::printf("[jit_program_fuzz] 68040 fetch spans: reference %llu, translated side %llu\n",
+    // The 68040 fetch window (queue patch 19) and the 68030 cache fills'
+    // page table (queue patch 25) must have opened on the translated side
+    // and never on the reference.
+    if (family == jit::kGuest68040 || family == jit::kGuest68030) {
+        std::printf("[jit_program_fuzz] fetch spans: reference %llu, translated side %llu\n",
                     (unsigned long long)ref->fetchSpans, (unsigned long long)nat->fetchSpans);
         if (ref->fetchSpans != 0 || config.fetchWindow != (nat->fetchSpans > 0)) {
             std::printf("[jit_program_fuzz] FAIL: the fetch window did not run as configured\n");

@@ -1,0 +1,401 @@
+From c0b2576dfb8f6d28fb7cfbb2d6f97450044135e6 Mon Sep 17 00:00:00 2001
+From: VERHILLE Arnaud <gist974@gmail.com>
+Date: Fri, 25 Dec 2026 00:43:58 +0400
+Subject: [PATCH 25/25] 68020/68030: cache fills from host memory, ATC and cache hits
+ inline
+
+A 68020 or 68030 fetches and reads through its emulated caches. Three
+shortcuts, none of which changes what the CPU does:
+
+setFetchWindow() now serves these models, too. A cache miss passes the MMU
+as before and then reads the longword through fetchSpan(), asked once per
+physical 4 KB page and kept in a table of 64 pages until closeFetchWindow().
+The table is keyed by the physical address, so no change of the MMU state
+concerns it. CIIN, DSACK, STERM and the charges are evaluated as before.
+
+MMU030::lookup() answers an access that translate() would serve from the ATC
+without changing any state: the entry of the last hit matches, its history
+bit is set, no transparent translation register is enabled, the entry is
+neither a bus error nor, for a write, protected or unmodified. Everything
+else goes to translate().
+
+ICache::served() answers a fetch from the latch or a cache hit, which has no
+bus cycle and no charge. The line geometry is a shift, not a division.
+---
+ Moira/Cache/Cache.cpp     | 20 ++++++++++++++------
+ Moira/Cache/Cache.h       | 29 +++++++++++++++++++++++++----
+ Moira/MMU/MMU030.h        | 14 ++++++++++++++
+ Moira/Moira.cpp           | 13 +++++++++++++
+ Moira/Moira.h             | 32 ++++++++++++++++++++++++++------
+ Moira/MoiraConfig.h       |  7 ++++---
+ Moira/MoiraDataflow_cpp.h |  3 +++
+ Moira/MoiraExecMMU_cpp.h  | 16 +++++++++++++---
+ Moira/MoiraInterface.h    |  6 ++++--
+ Moira/MoiraTypes.h        | 11 +++++++++++
+ 10 files changed, 127 insertions(+), 24 deletions(-)
+
+diff --git a/Moira/Cache/Cache.cpp b/Moira/Cache/Cache.cpp
+index cea0fcf7..23d6cef7 100644
+--- a/Moira/Cache/Cache.cpp
++++ b/Moira/Cache/Cache.cpp
+@@ -15,6 +15,7 @@ void
+ Cache::reset(Layout l)
+ {
+     layout = l;
++    lineShift = l == Layout::M68030 ? 2 : 0;
+     flush();
+ }
+ 
+@@ -24,16 +25,23 @@ Cache::reset(CPUModel model)
+     reset(model >= CPUModel::M68EC030 ? Layout::M68030 : Layout::M68020);
+ }
+ 
+-bool
+-Cache::hit(u32 addr, bool supervisor) const
++u32
++Cache::load(u32 physical)
+ {
+-    return valid[slot(addr)] && tags[index(addr)] == tag(addr, supervisor);
++    // Plain memory can be read without the bus (see Moira::setFetchWindow())
++    if constexpr (MOIRA_FETCH_WINDOW) {
++        if (auto *p = moira.fillWindow(physical)) return u32(p[0]) << 24 | u32(p[1]) << 16 | u32(p[2]) << 8 | p[3];
++    }
++    return moira.readLongSplit<Core::C68020>(physical);
+ }
+ 
+ void
+ Cache::invalidateLine(u32 addr)
+ {
+-    for (int i = 0; i < numLongs(); i++) valid[first(addr) + i] = false;
++    // A line has one longword (68020) or four (68030)
++    auto *v = &valid[first(addr)];
++    v[0] = false;
++    if (lineShift) v[1] = v[2] = v[3] = false;
+ }
+ 
+ void
+@@ -174,7 +182,7 @@ ICache::fill(u32 base, u32 &phys)
+         
+         // Read new value from memory
+         phys = moira.translate<Core::C68020, false, Word>(base, moira.getFC(), &ci) & moira.getAddrMask() & ~3;
+-        u32 value = moira.readLongSplit<Core::C68020>(phys);
++        u32 value = load(phys);
+         
+         // Update the cache
+         if (active && !frozen && !ci && !externallyInhibited(phys)) {
+@@ -265,7 +273,7 @@ DCache::read(u32 addr, u8 fc, u32 &result)
+     if (externallyInhibited(phys)) return false;
+ 
+     // Load the entire longword, regardless of the size of the access
+-    result = moira.readLongSplit<Core::C68020>(phys);
++    result = load(phys);
+ 
+     if (!frozen) {
+ 
+diff --git a/Moira/Cache/Cache.h b/Moira/Cache/Cache.h
+index 061b9585..4844c4cf 100644
+--- a/Moira/Cache/Cache.h
++++ b/Moira/Cache/Cache.h
+@@ -138,6 +138,9 @@ private:
+     // Selected layout
+     Layout layout = Layout::M68020;
+ 
++    // Number of address bits that select a longword inside a line (derived from the layout)
++    int lineShift = 0;
++
+ 
+     //
+     // Constructing
+@@ -163,8 +166,8 @@ public:
+ 
+     // Returns layout properties
+     Layout getLayout() const { return layout; }
+-    int numLongs() const { return layout == Layout::M68030 ? 4 : 1; }
+-    int numLines() const { return capacity / numLongs(); }
++    int numLongs() const { return 1 << lineShift; }
++    int numLines() const { return capacity >> lineShift; }
+ 
+     // Indicates whether this cache is part of the emulated CPU (change via setEmulated)
+     bool emulated = false;
+@@ -196,7 +199,7 @@ protected:
+     int slot(u32 addr) const { return int(addr >> 2) & 63; }
+ 
+     // Maps an address to the corresponding cache line
+-    int index(u32 addr) const { return slot(addr) / numLongs(); }
++    int index(u32 addr) const { return slot(addr) >> lineShift; }
+ 
+     // Returns the position of the longword inside its line
+     int longword(u32 addr) const { return slot(addr) & (numLongs() - 1); }
+@@ -215,11 +218,14 @@ protected:
+ protected:
+     
+     // Checks if the longword of an address is valid and carries the matching tag
+-    bool hit(u32 addr, bool supervisor) const;
++    bool hit(u32 addr, bool supervisor) const { return valid[slot(addr)] && tags[index(addr)] == tag(addr, supervisor); }
+ 
+     // Stores a longword
+     void insert(u32 addr, bool supervisor, u32 value);
+ 
++    // Reads the missing longword from its physical address
++    u32 load(u32 physical);
++
+     // Fetches the missing longwords of a line right behind the longword that has just been loaded
+     void burstFill(u32 logical, u32 physical, bool supervisor);
+ 
+@@ -317,6 +323,21 @@ public:
+     // Returns true if the fetch starts a new longword, i.e., if the CPU would fill the latch.
+     bool trackFetch(u32 addr) { auto base = addr & ~3u; bool fill = latch.addr != base; latch.addr = base; return fill; }
+ 
++    // Serves an instruction fetch from the latch or the cache. Returns false on a miss
++    // (nothing has changed then, and fetch() has to be called).
++    bool served(u32 addr, bool supervisor, u16 &result) {
++
++        auto base = addr & ~3u;
++
++        if (latch.addr != base) {
++
++            if (!active || !hit(base, supervisor)) return false;
++            latch = { base, data[slot(base)] };
++        }
++        result = (addr & 2) ? u16(latch.data & 0xFFFF) : u16(latch.data >> 16);
++        return true;
++    }
++
+     // Reads an instruction word via the latch and the cache
+     u16 fetch(u32 addr, bool &busAccess, u32 &phys);
+ 
+diff --git a/Moira/MMU/MMU030.h b/Moira/MMU/MMU030.h
+index 5ff25948..68b8809a 100644
+--- a/Moira/MMU/MMU030.h
++++ b/Moira/MMU/MMU030.h
+@@ -159,6 +159,20 @@ public:
+     /// it is set if the access must bypass the on-chip caches.
+     std::optional<u32> translate(u32 addr, u8 fc, bool write, bool *ci = nullptr, bool rmw = false);
+ 
++    /// Returns the ATC entry of an access that translate() would serve from the ATC
++    /// without changing any state, or nullptr if translate() has to be called.
++    const AtcEntry *lookup(u32 addr, u8 fc, bool update) const {
++
++        // Transparent translation comes first, and CPU space is not translated
++        if (!isEnabled() || ((tt0 | tt1) & 0x8000) || fc == 7) return nullptr;
++
++        // Look at the line of the last hit (see atcFind()). A set history bit means that
++        // atcTouch() has nothing to do.
++        auto &e = atc[atcHint[fc & 7][update][addr >> (tc >> 20 & 0xF) & 15]];
++        if (!e.valid || !e.history || e.logical != (addr & ~pageMask()) || e.fc != fc || e.busError) return nullptr;
++        return !update || (e.modified && !e.wp) ? &e : nullptr;
++    }
++
+     /// Translates an address like translate(), but without side effects: The ATC
+     /// is not changed, the U and M bits are not set, and the descriptors are read
+     /// with read16Dasm(). Returns std::nullopt if the access would cause a bus error.
+diff --git a/Moira/Moira.cpp b/Moira/Moira.cpp
+index d3e9df16..5f9edfa3 100644
+--- a/Moira/Moira.cpp
++++ b/Moira/Moira.cpp
+@@ -144,6 +144,19 @@ Moira::setFetchWindow(bool enable)
+     closeFetchWindow();
+ }
+ 
++bool
++Moira::openFillWindow(FillWindow &w, u32 phys)
++{
++    if (!fetchWindowEnabled) return false;
++
++    u32 len = 0;
++    auto *host = fetchSpan(phys & ~0xFFF, len);
++
++    w.host = host && len >= 0x1000 ? host : nullptr;
++    w.tag = (phys >> 12) + 1;
++    return true;
++}
++
+ void
+ Moira::openFetchWindow(u32 addr, u32 phys)
+ {
+diff --git a/Moira/Moira.h b/Moira/Moira.h
+index dd3999ea..f3943c68 100644
+--- a/Moira/Moira.h
++++ b/Moira/Moira.h
+@@ -197,6 +197,21 @@ protected:
+     bool fetchWindowEnabled {};
+     FetchWindow fetchWindow {};
+ 
++    // Cache fills from host memory (68020 and 68030, see setFetchWindow())
++    static constexpr int FILL_WINDOWS = 64;
++    FillWindow fillWindows[FILL_WINDOWS] {};
++
++    // Returns the host memory of a longword that fills a cache, or nullptr
++    const u8 *fillWindow(u32 phys) {
++
++        auto &w = fillWindows[(phys >> 12) % FILL_WINDOWS];
++        if (w.tag != (phys >> 12) + 1 && !openFillWindow(w, phys)) return nullptr;
++        return w.host ? w.host + (phys & 0xFFF) : nullptr;
++    }
++
++    // Asks the application for the host memory of a physical page
++    bool openFillWindow(FillWindow &w, u32 phys);
++
+     
+     //
+     // Lookup tables
+@@ -330,9 +345,9 @@ public:
+      */
+     void setCPModel(CPModel model);
+ 
+-    /** @brief Lets the 68040 fetch instructions directly from host memory
++    /** @brief Lets the CPU read instructions and cache fills directly from host memory
+      *
+-     * If enabled, the CPU asks the application for host memory backing the
++     * If enabled, the 68040 asks the application for host memory backing the
+      * physical page of an instruction fetch (see fetchSpan()). If there is
+      * some, the following fetches from the same logical page are served from
+      * it, without passing the MMU and without calling read16(). Everything
+@@ -342,15 +357,20 @@ public:
+      * translation of the page cannot have changed (see MMU040::epoch) and
+      * the CPU runs with the same supervisor bit.
+      *
+-     * The window is a cache, not CPU state. It is not part of a snapshot.
+-     * Only the 68LC040 and the 68040 use it. It is disabled by default.
++     * The 68020 and the 68030 fetch through their emulated caches. If enabled,
++     * a miss passes the MMU as before and then reads the longword from the host
++     * memory backing the physical page instead of the bus. The delegate is asked
++     * once per 4 KB page. Everything else is done as before.
++     *
++     * The windows are a cache, not CPU state. They are not part of a snapshot,
++     * and they are disabled by default.
+      *
+      * @param enable  Enables or disables the window
+      * @see closeFetchWindow()
+      */
+     void setFetchWindow(bool enable);
+ 
+-    /** @brief Forgets the host memory of the current fetch window
++    /** @brief Forgets the host memory of the fetch window and the cache fills
+      *
+      * The CPU closes the window whenever the MMU state changes through its
+      * own interface. The application has to call this function if the host
+@@ -358,7 +378,7 @@ public:
+      * address (e.g., when a ROM overlay is switched off), and after it has
+      * modified the ATC entries directly.
+      */
+-    void closeFetchWindow() { fetchWindow = { }; }
++    void closeFetchWindow() { fetchWindow = { }; for (auto &w : fillWindows) w = { }; }
+ 
+     /** @brief Returns the visual style of the disassembler output
+      *
+diff --git a/Moira/MoiraConfig.h b/Moira/MoiraConfig.h
+index 29f2a715..3ae72a5e 100644
+--- a/Moira/MoiraConfig.h
++++ b/Moira/MoiraConfig.h
+@@ -103,13 +103,14 @@
+ #define MOIRA_NOTIFY_PC false
+ #endif
+ 
+-/* Set to true to let the 68040 fetch instructions from host memory.
++/* Set to true to let the CPU read instructions and cache fills from host memory.
+  *
+  * If enabled, the application can let the 68LC040 and the 68040 read their
+  * instruction words directly from host memory, without passing the MMU and
+  * the bus (see Moira::setFetchWindow() and fetchSpan()). The option compiles
+- * the fetch window in. It is used only after setFetchWindow(true) and does
+- * not change the behavior of the CPU.
++ * the fetch window in, and the 68020 and 68030 fill their caches the same way.
++ * It is used only after setFetchWindow(true) and does not change the behavior
++ * of the CPU.
+  *
+  * Enable to gain speed if the application provides fetchSpan().
+  */
+diff --git a/Moira/MoiraDataflow_cpp.h b/Moira/MoiraDataflow_cpp.h
+index b735ba49..2ffabf31 100644
+--- a/Moira/MoiraDataflow_cpp.h
++++ b/Moira/MoiraDataflow_cpp.h
+@@ -980,6 +980,9 @@ Moira::readInstr(u32 addr)
+         u32 phys;
+         u16 result;
+ 
++        // A hit has no bus cycle and no charge
++        if (iCache.emulated && iCache.served(addr & addrMask<C>(), reg.sr.s, result)) return result;
++
+         try {
+ 
+             if (iCache.emulated) {
+diff --git a/Moira/MoiraExecMMU_cpp.h b/Moira/MoiraExecMMU_cpp.h
+index 9183db10..4923e57f 100644
+--- a/Moira/MoiraExecMMU_cpp.h
++++ b/Moira/MoiraExecMMU_cpp.h
+@@ -163,14 +163,24 @@ Moira::translate(u32 addr, u8 fc, bool *ci)
+         return addr;
+     } else {
+ 
+-        // On the 68030, TT0 and TT1 can inhibit cache fills even with TC.E clear.
+-        if (!mmu.isEnabled() && (!ci || mmu.getModel() != MMUModel::M68030)) return addr;
+-
+         // Only the operand cycles are read-modify-write cycles. CAS, CAS2, and TAS
+         // access data space, so everything in program space is a prefetch.
+         bool prog = (fc & 3) == 2;
+         bool rmw = rmwCycle && !prog;
+ 
++        // Most accesses find their ATC entry and change nothing (68030)
++        if (mmu.getModel() == MMUModel::M68030) {
++
++            if (auto *e = mmu.mmu030.lookup(addr, fc, write || rmw)) {
++
++                if (ci) *ci = e->ci;
++                return e->physical | (addr & mmu.mmu030.pageMask());
++            }
++        }
++
++        // On the 68030, TT0 and TT1 can inhibit cache fills even with TC.E clear.
++        if (!mmu.isEnabled() && (!ci || mmu.getModel() != MMUModel::M68030)) return addr;
++
+         std::optional<u32> physical = mmu.translate(addr, fc, write, ci, rmw);
+     
+         if (!physical) {
+diff --git a/Moira/MoiraInterface.h b/Moira/MoiraInterface.h
+index 03faa654..9d2e6758 100644
+--- a/Moira/MoiraInterface.h
++++ b/Moira/MoiraInterface.h
+@@ -113,13 +113,15 @@ MOIRA_DEFAULT(u16 read16OnReset(u32 addr) const, return read16(addr);)
+  */
+ MOIRA_DEFAULT(u16 read16Dasm(u32 addr) const, return read16(addr);)
+ 
+-/** @brief Returns host memory holding the instructions of a physical page (68040)
++/** @brief Returns host memory backing a physical page
+  *
+  * The CPU calls this function if the fetch window is enabled (see
+- * Moira::setFetchWindow()), after an instruction fetch from a page without a
++ * Moira::setFetchWindow()). A 68040 asks after an instruction fetch from a page without a
+  * window has passed the MMU and the bus. If the application returns a
+  * pointer p, the following instruction words of the same logical page are
+  * read from it: The word at physical address addr + i is p[i] << 8 | p[i + 1].
++ * A 68020 or 68030 asks on a cache miss, for a 4 KB page, and fills its
++ * caches from the memory.
+  *
+  * The memory has to deliver what read16() delivers, the port size (dsack())
+  * has to be the same for the entire page, and reading it must have no side
+diff --git a/Moira/MoiraTypes.h b/Moira/MoiraTypes.h
+index c2a16287..05e10ef8 100644
+--- a/Moira/MoiraTypes.h
++++ b/Moira/MoiraTypes.h
+@@ -597,6 +597,17 @@ struct FetchWindow {
+     bool narrow;                ///< The port is narrower than 32 bits
+ };
+ 
++/// A physical 4 KB page whose longwords fill the caches from host memory (68020, 68030)
++///
++/// The application has been asked for the page (see fetchSpan()) and has
++/// answered with host memory or with none. The entry is keyed by the physical
++/// address, so no change of the MMU state concerns it.
++struct FillWindow {
++
++    const u8 *host;             ///< Host memory of the first byte, or nullptr (read from the bus)
++    u32 tag;                    ///< Physical page number plus 1 (0: unused)
++};
++
+ /// Describes an instruction by its mnemonic, addressing mode and operand size
+ struct InstrInfo
+ {
+-- 
+2.54.0 (Apple Git-157)
+

@@ -635,6 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-25 — The 68030's time is its memory path: cache fills from host memory and inline ATC and cache hits take a third off the LC II, before any instruction is translated](#2026-12-25-030-memory-path)
 - [2026-12-24 (second) — `native040`'s AArch64 emitter takes the x86-64 one's compact charge, counted data cycles and out-of-line probe: runs 35 % smaller, −15.6 % at 3 000 frames and −10.0 % at 8 000 on the M4](#2026-12-24-a64-density)
 - [2026-12-24 — `native040`'s AArch64 emitter passes its locksteps and the `m040` tier on the M4; `jit_program_fuzz` records written pages on macOS too (52 sets, 738 s → 89 s), after the full-buffer gate timed out there](#2026-12-24-m4-legs)
 - [2026-12-23 (third) — `native040`'s prologue and exit tails are shared on x86-64, the write guard knows when it guards nothing (`CodeGuard::live`), a flush asked under a run is deferred, and the drop of a full code buffer has a gate](#2026-12-23-native040-commons)
@@ -1531,6 +1532,61 @@ Newest first.
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
 
 ---
+
+<a id="2026-12-25-030-memory-path"></a>
+## 2026-12-25 — The 68030's time is its memory path: cache fills from host memory and inline ATC and cache hits take a third off the LC II, before any instruction is translated
+
+First stage (S6a) of the 68030 JIT, asked for by the owner on 2026-12-25.
+Ruling Q1 of 2026-12-04 had left the 68030 on the interpreter until a
+measurement.
+
+**Where the time goes.** LC II bench, interpreter, 20 s of samples on the
+M4: instruction fetches 48 % (37 % of it filling or searching the emulated
+instruction cache), data reads 19 %, data writes 10 %, the instructions
+themselves 19 %, devices 3 %. A translator of instructions had a fifth of
+the time to win. `threaded` loses 6 % to the interpreter there.
+
+**What changed** (queue patch 25, in every build, under both engines):
+
+- a cache miss passes the MMU as before, then reads its longword from host
+  memory: `fetchSpan()`, asked once per physical 4 KB page, kept in a table
+  `closeFetchWindow()` empties. On this core a fill from RAM or ROM has no
+  effect but its value: `SYNC` is empty on the 68020 path, the charge is
+  made by the caller;
+- `MMU030::lookup()` answers an ATC hit that changes no state;
+- `ICache::served()` answers a latch or cache hit in `readInstr()`;
+- the cache divided by its line size on every access; it shifts now.
+
+**The boards.** The table relies on each board announcing the moves of its
+map. Two did not reach `jitMapChanged()`: `reset()` raising the ROM overlay
+(V8, RBV, VASP, Sonora, GLUE, IIfx), and the 16-bit ROM read that drops it
+(RBV, VASP, Sonora). Neither could show: `Moira::reset()` follows the first,
+and the second left a page on the bus. Both now announce it, and so does a
+state load, which told the write guard only.
+
+**Measured** on the M4, release configuration, two binaries, mirrored, three
+runs each, median seconds, 1-minute load 1.7 to 2.4. Fingerprints identical.
+
+| Bench | Engine | Before | After | |
+|---|---|---|---|---|
+| LC II (68030), 3 000 frames | interpreter | 10.32 | 6.80 | −34.1 % |
+| LC II (68030), 9 000 frames | interpreter | 31.56 | 19.76 | −37.4 % |
+| Mac II (68020), 3 000 frames | interpreter | 2.67 | 2.42 | −9.4 % |
+| Quadra 605, 3 000 frames | interpreter | 3.26 | 3.31 | +1.5 % |
+| Quadra 605, 8 000 frames | `direct040` | 12.54 | 12.64 | +0.8 % |
+| Quadra 605, 8 000 frames | `native040` | 7.99 | 7.96 | −0.4 % |
+
+The 68040 pays one more test per translation; `native040` does not.
+
+**Proof.** The 68030 fuzz sets and board locksteps already run their
+reference without the window, so they compare the table with the bus; both
+now also fail if it never opened. `fill_window030_test` (new) holds what
+they cannot see: every answer of `lookup()` over 400 000 random accesses
+against `translate()`, ATC included, and on nine 68020/68030 boards the bytes
+of every page served and an empty table after each move of the map. Fifteen
+mutations, fourteen red (one after a protected page with its M bit set
+joined the tables); the green one, a span shorter than a page, has no board
+to show it. The machine tiers are in `STATUS.md`.
 
 <a id="2026-12-24-a64-density"></a>
 ## 2026-12-24 (second) — `native040`'s AArch64 emitter takes the x86-64 one's compact charge, counted data cycles and out-of-line probe: runs 35 % smaller, −15.6 % at 3 000 frames and −10.0 % at 8 000 on the M4
