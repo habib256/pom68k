@@ -635,6 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-25 (second) — `auto` chooses `native040` for the 68040: the nightly on the AArch64 port is green on both architectures and under the sanitizers](#2026-12-25-auto-native040)
 - [2026-12-25 — The 68030's time is its memory path: cache fills from host memory and inline ATC and cache hits take a third off the LC II, before any instruction is translated](#2026-12-25-030-memory-path)
 - [2026-12-24 (second) — `native040`'s AArch64 emitter takes the x86-64 one's compact charge, counted data cycles and out-of-line probe: runs 35 % smaller, −15.6 % at 3 000 frames and −10.0 % at 8 000 on the M4](#2026-12-24-a64-density)
 - [2026-12-24 — `native040`'s AArch64 emitter passes its locksteps and the `m040` tier on the M4; `jit_program_fuzz` records written pages on macOS too (52 sets, 738 s → 89 s), after the full-buffer gate timed out there](#2026-12-24-m4-legs)
@@ -1532,6 +1533,28 @@ Newest first.
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
 
 ---
+
+<a id="2026-12-25-auto-native040"></a>
+## 2026-12-25 (second) — `auto` chooses `native040` for the 68040: the nightly on the AArch64 port is green on both architectures and under the sanitizers
+
+The owner's decision of 2026-12-25: switch once the nightly was green.
+Nightly 51658512163, dispatched on `fc454997`, the commit of the AArch64
+port and its records: coverage, asan-ubsan with its leak census, tsan and
+the LTO legs on Linux aarch64 and x86-64, all green (217 asset-free gates
+a leg, `dir2hfs_selftest` skipped on the two LTO legs).
+
+`native040` declares the 68040 in `autoFamilies` and stands before
+`direct040` in the registry. `direct040` stays `auto`'s choice where
+`native040` is not compiled (Windows, the Universal macOS package) or the
+host grants no executable memory. Speed evidence:
+[2026-12-22](#2026-12-22-native040-density) on the x86-64 host,
+[2026-12-24 (second)](#2026-12-24-a64-density) on the M4.
+
+`jit_backend_test` now holds the choice for each family.
+`tools/cpu_vectors.py` judges `native040` by its own instructions, as it
+does `direct040`: neither runs blocks. The `direct040` gates name their
+backend and still run it; the ones that name none, the 68040 boot etalons
+among them, now run `native040` where it is built.
 
 <a id="2026-12-25-030-memory-path"></a>
 ## 2026-12-25 — The 68030's time is its memory path: cache fills from host memory and inline ATC and cache hits take a third off the LC II, before any instruction is translated

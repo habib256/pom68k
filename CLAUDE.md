@@ -226,13 +226,13 @@ tests run against classified known lists (`tests/known/`).
 from 2026-11-23, `POM68K_JIT=ON` again by default since 2026-12-10). The
 engine runs a family by default only where a backend measured faster than the
 interpreter and the family's tier is green under it (owner's ruling
-2026-12-10): the 68040, on the portable `direct040`; every other family runs
+2026-12-10): the 68040, on `native040` (AArch64 and x86-64 hosts, since
+2026-12-25) or the portable `direct040` elsewhere; every other family runs
 the interpreter (the 68000 with its fetch window, `POM68K_JIT.md` § 2.2) until
 a measurement admits it. Only the gates in `cmake/pom68k_jit_admitted.tsv`
-register. `threaded` is always compiled and correct for every family; since
-stage S5 (2026-12-17) `native040`, on AArch64 and x86-64 hosts, compiles `direct040`'s
-runs to host code and is not yet `auto`'s choice; the fork's generators
-(`a64`, `x64`) stay out of every build.
+register. `threaded` is always compiled and correct for every family;
+`native040` (stage S5) compiles `direct040`'s runs to host code; the fork's
+generators (`a64`, `x64`) stay out of every build.
 `POM68K_CPU_ENGINE=interp|jit` and `POM68K_JIT_BACKEND=auto|threaded|direct040|native040`
 remain diagnostic/user overrides. Backend `guestFamilies` declares correctness, `autoFamilies` measured
 automatic policy; never infer one from the other (each backend's `caps()` is

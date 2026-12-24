@@ -1012,6 +1012,18 @@ int main() {
         check(!b->caps().nativeCode || (b->caps().autoFamilies & fam) != 0,
               "auto only serves native code where autoFamilies declares it");
     }
+    // On the 68040 `auto` is native040 where it is built and the host grants
+    // executable memory, direct040 elsewhere; no other family gets either.
+    {
+        jit::Backend* native = jit::selectBackend("native040", jit::kGuest68040);
+        const bool haveNative = !std::strcmp(native->name(), "native040");
+        const char* want = haveNative ? "native040" : "direct040";
+        check(!std::strcmp(jit::selectBackend("auto", jit::kGuest68040)->name(), want),
+              "auto on a 68040 is native040 where usable, direct040 elsewhere");
+        for (uint32_t fam : { jit::kGuest68000, jit::kGuest68020, jit::kGuest68030 })
+            check(!std::strcmp(jit::selectBackend("auto", fam)->name(), "threaded"),
+                  "auto outside the 68040 stays on threaded");
+    }
     // The history of this check IS the safety story. Before 2026-07-30 an
     // explicit x64 on a 68030 was honoured with no 030 semantics behind it,
     // and jit_lcii_boot_etalon spent an hour wedged proving it; the
@@ -1247,8 +1259,8 @@ int main() {
         std::printf("[jit_backend] native coverage (%s)\n", b->name());
         const bool gen = b->caps().nativeCode;
         // The list below is the native generators' coverage. A portable
-        // backend that runs some forms itself (direct040, `auto` on the
-        // 68040 since 2026-12-10) claims its own subset: for it only the
+        // backend that runs some forms itself (direct040, or native040 whose
+        // step it is: `auto` on the 68040) claims its own subset: for it only the
         // legality checks hold, and its own forms are checked below.
         bool claimsAny = false;
         for (unsigned op = 0; op <= 0xFFFF && !claimsAny; op++) claimsAny = b->canEmit(uint16_t(op));

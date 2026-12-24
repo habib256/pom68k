@@ -50,14 +50,16 @@ const Entry kEntries[] = {
     // than portable replay, so it is the correct automatic 68040 choice.
     { "a64", a64Backend, true },
 #endif
-    // Stages S4a/S4b: the 68040's instructions without execute() where it
-    // can. Valid for the 68040 only, and `auto`'s choice there (its caps():
-    // autoFamilies, earned by a same-process measurement).
-    { "direct040", direct040Backend, true },
 #if defined(POM68K_HAS_NATIVE040)
-    // Stage S5: never `auto`'s choice until measured (its caps())
+    // Stage S5: direct040 with its runs compiled to host code. `auto`'s
+    // choice on the 68040 wherever it is built and the host grants
+    // executable memory (its caps(): autoFamilies, CHANGELOG 2026-12-25).
     { "native040", native040Backend, true },
 #endif
+    // Stages S4a/S4b: the 68040's instructions without execute() where it
+    // can. Valid for the 68040 only, and `auto`'s choice there on the
+    // other hosts.
+    { "direct040", direct040Backend, true },
     { "threaded", threadedBackend, true },   // always present, always usable
 };
 

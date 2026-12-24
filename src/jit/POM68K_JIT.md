@@ -108,8 +108,8 @@
 > from the live object. −62.5 % against `direct040` on the Quadra 605
 > bench at 3 000 frames, −36.5 % at 8 000, release configuration on a
 > quiet host, fingerprints equal to the interpreter's; on the x86-64
-> host −66.1 % and −38.0 % (`CHANGELOG.md` 2026-12-18 (fifth)); not
-> `auto`'s choice yet (`CHANGELOG.md` 2026-12-17 (night), 2026-12-18 and
+> host −66.1 % and −38.0 % (`CHANGELOG.md` 2026-12-18 (fifth));
+> `auto`'s choice since 2026-12-25 (`CHANGELOG.md` 2026-12-17 (night), 2026-12-18 and
 > its (later) and (third)). Gates: `cmake/Pom68kJitNativeGates.cmake`.
 > Since 2026-12-22 the x86-64 emitter emits runs 40 % smaller for that
 > contract (1.37 KB a run instead of 2.30): a charge is three instructions
@@ -1555,7 +1555,7 @@ do not affect an injected session.
 | Variable | Default | Meaning |
 |---|---|---|
 | `POM68K_CPU_ENGINE` | 68040+68030 `jit`, others `interp` | explicit `interp` or `jit` overrides the per-family default (the GUI menu still switches live) |
-| `POM68K_JIT_BACKEND` | `auto` | `auto` \| `threaded` \| `direct040` \| `native040` (AArch64, x86-64) \| `x64` \| `a64` (the fork's, out of every build) |
+| `POM68K_JIT_BACKEND` | `auto` (68040: `native040` where built, else `direct040`) | `auto` \| `threaded` \| `direct040` \| `native040` (AArch64, x86-64) \| `x64` \| `a64` (the fork's, out of every build) |
 | `POM68K_JIT_PROFILE` | `production` | coherent bundle: `production` = current fast conformant defaults; `conservative` = whole-instruction replay, no links/native 040-line shortcuts, paranoid revalidation; `instrumented` = production access paths plus paranoid validation, histograms and 040 native-hit counters, with links off. A leaf variable below always overrides the profile |
 | `POM68K_PERF_HOST_PROFILE` | host architecture | stable performance-policy identity written to metrics; use a named measured host such as `reference_x86_64` or `apple_m4` for wall-clock baselines, never one architecture-wide threshold |
 | `POM68K_JIT_METRICS_FILE` | unset | write the flat `pom68k.jit.metrics.v1` JSON artifact used by CI and fixed-cycle benches |

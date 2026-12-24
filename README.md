@@ -46,8 +46,8 @@ capture dates from POM68K 0.2, on the previous CPU core and its JIT.*
   PowerBook 100, 140, 145, 145B, 150, 160, 165, 165c, 170, 180 and 180c, and
   the PowerBook Duo 210, 230, 250, 270c, 280 and 280c.
 - Dirk Hoffmann's Moira interpreter, with a short queue of local patches, as
-  the accuracy reference. On 68040 Macs an accelerated engine, `direct040`,
-  runs by default; every other family runs the interpreter (see
+  the accuracy reference. On 68040 Macs an accelerated engine, `native040`
+  or `direct040`, runs by default; every other family runs the interpreter (see
   [CPU engines and JIT policy](#cpu-engines-and-jit-policy)).
 - IWM, SWIM1 and SWIM2 floppy support; SCSI disks and CDs; writable DiskCopy
   4.2, DART, MOOF and raw floppy images; persistent PRAM and save states.
@@ -115,7 +115,9 @@ capture dates from POM68K 0.2, on the previous CPU core and its JIT.*
   local patches (`extern/moira/patches/`). Many of POM68K's fixes have been
   merged upstream. The interpreter is still the accuracy reference.
 - **Accelerated execution is being rebuilt on that core.** On 68040 Macs
-  the portable `direct040` engine is the default. In the release
+  the default is `native040`, which compiles the guest's code to host code,
+  or the portable `direct040` where `native040` is not built. `direct040`
+  first: in the release
   configuration it takes 18 to 22 % less time than the interpreter on the
   Quadra 605 bench on the project's x86-64 host, depending on run length
   (measured on 22 December 2026, after it learned more instructions —
@@ -123,8 +125,9 @@ capture dates from POM68K 0.2, on the previous CPU core and its JIT.*
   JSR, MOVE of an immediate to `-(An)` and `(d16,An)` — and a faster memory
   probe); on an Apple M4 it took 24 to 34 % less (16 and 18 December 2026,
   not measured since).
-  `POM68K_CPU_ENGINE=jit POM68K_JIT_BACKEND=native040` compiles that 68040
-  code to host code and is faster still, but it is not yet the default. It
+  `native040` is faster still: on the M4 it took 36 to 66 % less time than
+  `direct040` (24 December 2026), and it is the default since 25 December
+  2026 (`POM68K_JIT_BACKEND=direct040` goes back). It
   is compiled only for a single AArch64 or x86-64 target outside Windows:
   the Linux packages and such source builds include it; the Windows package
   and the Universal macOS package do not.
@@ -633,7 +636,7 @@ and that family's gates are green under it. Today that is the 68040 alone.
 |---|---|---|---|
 | 68000 / 68020 | interpreter | none: the engine does not execute these families | — |
 | 68030 | interpreter | `threaded` (measured slower than the interpreter) | — |
-| 68040 | JIT | `direct040`, on every host | `native040` on AArch64 and x86-64 builds outside Windows; `threaded` |
+| 68040 | JIT | `native040` on AArch64 and x86-64 builds outside Windows, `direct040` elsewhere | `direct040`; `threaded` |
 
 `direct040` executes the 68040 instructions it knows directly against the
 interpreter's state, with the interpreter's cycle accounting, and hands every
@@ -641,8 +644,8 @@ other instruction to Moira. `native040` compiles the runs of instructions
 `direct040` executes to host code. On the Quadra 605 bench, in the release
 configuration, `native040` takes 68 % less time than `direct040` over 3 000
 frames and 40 % less over 8 000 on the x86-64 host (22 December 2026), and
-took 62 % and 36 % less on the M4 (18 December 2026); it is not yet
-`auto`'s choice. It is not compiled into the Windows package or the Universal
+took 66 % and 36 % less on the M4 (24 December 2026); it is `auto`'s
+choice since 25 December 2026. It is not compiled into the Windows package or the Universal
 macOS package, and an explicit request for it there prints a warning and
 falls back to `auto`. `threaded` is the portable floor, always compiled in.
 

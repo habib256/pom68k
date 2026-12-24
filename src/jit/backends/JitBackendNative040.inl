@@ -123,7 +123,9 @@ public:
         // nativeCode would turn the engine's block cache on (JitConfig):
         // the runs live on the direct step's path, not in blocks
         c.nativeCode = false;
-        c.autoFamilies = 0;   // not measured yet
+        // Measured faster than direct040 on both hosts, its tiers green
+        // there (CHANGELOG 2026-12-22, 2026-12-24, 2026-12-25)
+        c.autoFamilies = kGuest68040;
         return c;
     }
     // One code buffer and one run table per CPU

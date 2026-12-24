@@ -2169,8 +2169,9 @@ engine needs inside the vendored core is in `extern/moira/POM68K_VENDOR.md`
   arms the interpreter's fetch window. The backends' masks today
   (each `caps()` is the source): `threaded` declares every family and is
   `auto`'s choice wherever no other backend is; `direct040` declares the
-  68040 and is `auto`'s choice there; `native040` declares the 68040 and
-  is never `auto`'s choice.
+  68040 and is `auto`'s choice there where `native040` is not built or the
+  host grants no executable memory; `native040` declares the 68040 and is
+  `auto`'s choice there since 2026-12-25.
 - **…and what it is worth there**, because "wired" and "worth switching on"
   are not the same claim. On the current core, on the Quadra 605 bench in
   the release configuration, `direct040` took 18 to 22 % less time than the

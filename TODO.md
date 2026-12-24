@@ -349,7 +349,7 @@ son palier complet et se compare au précédent par `run_tier.py diff`
      pour la sonde et les suites ; le pas de `direct040` (≈ 280
      instructions hôte par instruction 68k dans le moteur, `runLoad` en
      tête) ; prologue et queues partagés dans l'émetteur A64, gain non
-     mesuré ; `native040` en choix de `auto` (décision du propriétaire).
+     mesuré. `native040` est le choix de `auto` depuis le 2026-12-25.
      La moitié
      « après le retour » de la purge différée n'a pas de mutation rouge en
      build de release (un passage ASan propre, qui n'est pas un gate).
