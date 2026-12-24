@@ -58,10 +58,15 @@
 #if defined(__APPLE__) && defined(__aarch64__)
 #include <sys/ucontext.h>
 #endif
-#if defined(__linux__)
+// GuestRam's page write tracking: the hosts whose fault delivery it was
+// proven on
+#if defined(__linux__) || defined(__APPLE__)
+#define FUZZ_TRACK_WRITES 1
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#else
+#define FUZZ_TRACK_WRITES 0
 #endif
 
 namespace {
@@ -100,7 +105,7 @@ void onCrash(int sig, siginfo_t* info, void* uc) {
 }
 #endif
 
-#if defined(__linux__)
+#if FUZZ_TRACK_WRITES
 void onSegv(int sig, siginfo_t* info, void* uc);
 #endif
 
@@ -123,6 +128,9 @@ void onSegv(int sig, siginfo_t* info, void* uc);
 // [B] POSIX mprotect(): an access the protection forbids raises SIGSEGV.
 // Linux delivers it with si_addr the faulting byte, and a handler that
 // returns restarts the faulting instruction (the store then completes).
+// macOS does the same but raises SIGBUS for a mapped page's protection
+// (SIGSEGV is an unmapped address there; measured on Darwin 27.2, arm64,
+// 16 KB pages, 2026-12-24): both signals are handled.
 // Elsewhere (and with FUZZ_FULL_COMPARE=1, or when start()'s self-test
 // fails) the image is plain memory and the harness compares and zeroes it
 // whole, as before. Every judged program also ends with one whole compare:
@@ -131,7 +139,7 @@ class GuestRam {
 public:
     // Decides once, before any image exists, whether images are tracked
     static void start() {
-#if defined(__linux__)
+#if FUZZ_TRACK_WRITES
         const char* full = std::getenv("FUZZ_FULL_COMPARE");
         if (full && std::strcmp(full, "0") != 0) return;
         page_ = size_t(sysconf(_SC_PAGESIZE));
@@ -139,7 +147,7 @@ public:
         struct sigaction sa {};
         sa.sa_sigaction = onSegv;
         sa.sa_flags = SA_SIGINFO;
-        if (sigaction(SIGSEGV, &sa, nullptr) != 0) return;
+        if (sigaction(SIGSEGV, &sa, nullptr) != 0 || sigaction(SIGBUS, &sa, nullptr) != 0) return;
         tracking_ = true;
         // Pages 1 and 3 of four stored to, 3 through a volatile pointer:
         // exactly those two recorded, both stores in place.
@@ -156,7 +164,7 @@ public:
     // A store to a read-only page of an image: recorded and opened, true;
     // else false (a fault of the program's own). Async-signal-safe.
     static bool resolve(const void* addr) {
-#if defined(__linux__)
+#if FUZZ_TRACK_WRITES
         const auto* a = static_cast<const uint8_t*>(addr);
         for (GuestRam* r : slots_) {
             if (!r || a < r->data_ || a >= r->data_ + r->size_) continue;
@@ -177,7 +185,7 @@ public:
     GuestRam() = default;
     explicit GuestRam(size_t n) : size_(n) {
         if (n == 0) return;
-#if defined(__linux__)
+#if FUZZ_TRACK_WRITES
         if (tracking_) {
             void* m = mmap(nullptr, n, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
             if (m == MAP_FAILED) { std::perror("mmap"); std::abort(); }
@@ -243,7 +251,7 @@ private:
         }
     }
     void protect(size_t u, size_t n, bool writable) {
-#if defined(__linux__)
+#if FUZZ_TRACK_WRITES
         const int prot = writable ? PROT_READ | PROT_WRITE : PROT_READ;
         if (mprotect(data_ + u * page_, std::min(n * page_, size_ - u * page_), prot) != 0) {
             std::perror("mprotect");
@@ -262,7 +270,7 @@ private:
     }
     void release() {
         for (GuestRam*& s : slots_) if (s == this) s = nullptr;
-#if defined(__linux__)
+#if FUZZ_TRACK_WRITES
         if (tracked()) { if (data_) munmap(data_, size_); }
         else
 #endif
@@ -278,11 +286,11 @@ private:
     static inline GuestRam* slots_[8] = {};
 };
 
-#if defined(__linux__)
+#if FUZZ_TRACK_WRITES
 // A store to a tracked image's closed page is recorded and resumed; any
 // other fault is a crash.
 void onSegv(int sig, siginfo_t* info, void* uc) {
-    if (sig == SIGSEGV && GuestRam::resolve(info->si_addr)) return;
+    if ((sig == SIGSEGV || sig == SIGBUS) && GuestRam::resolve(info->si_addr)) return;
     onCrash(sig, info, uc);
 }
 #endif
@@ -1932,6 +1940,7 @@ int flushInRunPreflight(moira::CPUModel m, uint32_t family, jit::ResolvedConfig 
     gFlushInRun = FlushInRun{&e, jit::EngineGuardIndexProbe::backend(e), nat.get()};
     const uint64_t flushes0 = gFlushInRun.backend->codeCounters().flushes;
     nat->deadline = nat->getClock() + 150;
+    if (ref->mem.tracked()) closeImages(*ref, *nat);   // the audit's first copies
     moira::i64 target = ref->getClock();
     for (int k = 0; k < 40; k++) {
         target += 1000;
@@ -2148,10 +2157,10 @@ int main(int argc, char** argv) {
         struct sigaction sa {};
         sa.sa_sigaction = onCrash;
         sa.sa_flags = SA_SIGINFO;
-        sigaction(SIGBUS, &sa, nullptr);
-#if defined(__linux__)
+#if FUZZ_TRACK_WRITES
         if (GuestRam::tracking()) sa.sa_sigaction = onSegv;   // GuestRam's stores first
 #endif
+        sigaction(SIGBUS, &sa, nullptr);
         sigaction(SIGSEGV, &sa, nullptr);
         sa.sa_sigaction = onCrash;
         sigaction(SIGTERM, &sa, nullptr);   // `timeout` on a wedged run: print where
