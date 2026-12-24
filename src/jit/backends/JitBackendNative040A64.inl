@@ -4,7 +4,10 @@
 // ── native040's AArch64 emitter ──
 // Included by JitBackendNative040.inl inside Native040Backend's body, on
 // AArch64 hosts: the members that turn a run's items into host code. The
-// run's contract, its compilation and its tables are that file's.
+// run's contract, its compilation and its tables are that file's. The
+// charge, the counted data cycles and the out-of-line probe are the x86-64
+// emitter's forms (JitBackendNative040X64.inl, CHANGELOG 2026-12-22), ported
+// on 2026-12-24.
 
     using Asm = a64::Asm;
 
@@ -26,11 +29,13 @@
 
     // ── Emission ────────────────────────────────────────────────────────
     // x19 the CpuSeam, x20 its clock field (the hot fields follow it),
-    // w21 completed loop iterations, w22 the narrow-port penalty per word
-    // (0 or 4), w23 the ATC step per word (0 or 1), x24 the deadline's
-    // address, x25 the slice's end, w26 budget.accumulated, x27 the host
-    // byte of the run's first word, x28 the clock. Temporaries w9-w14,
+    // w21 completed loop iterations, x22 the narrow-port penalty per word
+    // (0 or 4), x23 the clock at entry, x24 the limit of x28, x25 x28 at
+    // entry, x26 the data TLB, x27 the host byte of the run's first word,
+    // x28 the clock plus budget.accumulated (charge()). Temporaries w9-w14,
     // w16, w17. Never x15 (the encoder's far-offset scratch) nor x18.
+    // A stub: the label a branch takes, what it does there, and its post
+    struct Stub { int label; StubKind kind; Post post; };
     static void ldrHot(Asm& a, const CpuSeam::PomNativeLayout& L, unsigned rt, uint32_t off, int bytes) {
         const uint32_t o = off - L.clock;
         if (bytes == 1) a.ldrB(rt, 20, o); else if (bytes == 2) a.ldrH(rt, 20, o);
@@ -236,7 +241,7 @@
                 a.movW(1, it.op);
                 a.ldrLiteralX(9, reinterpret_cast<uint64_t>(&shiftHelper));
                 a.blr(9);
-                a.addW(26, 26, 0);
+                a.addXuxtw(28, 28, 0);
                 return true;
             case Op::BitFieldD:
                 // bitfieldD(), direct040's own, out of line (the extension
@@ -245,8 +250,8 @@
                 a.movW(1, uint32_t(it.op) << 16 | word(s, it.firstExt));
                 a.ldrLiteralX(9, reinterpret_cast<uint64_t>(&bitfieldHelper));
                 a.blr(9);
-                a.addW(26, 26, 0);
-                a.subW(26, 26, 22);   // its last prefetch's narrow-port penalty is not charged (runBitField)
+                a.addXuxtw(28, 28, 0);
+                a.subX(28, 28, 22);   // its last prefetch's narrow-port penalty is not charged (runBitField)
                 return true;
             case Op::LeaG:
                 formEa(a, s, d.mode, d.an, it.firstExt, 4, 11);
@@ -351,52 +356,50 @@
         stA(a, 10, d.an);
     }
     // The probe of [w1, w1 + span), x0 its host byte, else to refuseL with
-    // nothing changed. The TLB, inline: an even address (above a byte),
-    // inside its 4 KB page, on an entry of its page; its effects are the
-    // probe's: the data ATC counter's step per data cycle (`cycles` of
-    // them), the function code being the exit's. Else the out-of-line
-    // probe `helper` (x0 the CpuSeam, w1 the address, w2 the span, w3
-    // `cycles` << 8 | write), which has the same effects and fills the TLB.
-    // Clobbers x0-x17 (the call), keeps w1 on the inline path only.
+    // nothing changed. The TLB, inline: an even address (above a byte) on
+    // an entry of its page that is also its last byte's page (the entry of
+    // a page holds that page alone, so an operand that crosses into the
+    // next finds another tag). Else the out-of-line probe `helper` (x0 the
+    // CpuSeam, w1 the address, w2 the span, w3 the write bit), which fills
+    // the TLB. The access's `cycles` data cycles are counted for the exits
+    // (dataCycles()). Clobbers x0-x17 (the call), keeps w1 on the inline
+    // path only.
     void probeInto(Asm& a, unsigned span, bool write, unsigned cycles, uint64_t helper, int refuseL) const {
         const int miss = a.label(), hit = a.label();
+        const uint32_t at = write ? uint32_t(offsetof(Tlb, w)) : 0u;
         if (span > 1) {
             a.ubfxW(3, 1, 0, 1); a.cbnzW(3, miss);
-            a.ubfxW(3, 1, 0, 12); a.cmpImmW(3, 4096u - span); a.bCond(Asm::HI, miss);
+            a.addImmW(3, 1, span - 1); a.lsrW(3, 3, 12);   // the page of its last byte
+        } else {
+            a.lsrW(3, 1, 12);
         }
-        a.ldrLiteralX(4, reinterpret_cast<uint64_t>(write ? &tlb_.w[0] : &tlb_.r[0]));
-        a.ubfxW(3, 1, 12, 6); a.lslW(3, 3, 4); a.addX(4, 4, 3);
-        a.ldrW(5, 4, 0); a.lsrW(6, 1, 12); a.cmpW(5, 6); a.bCond(Asm::NE, miss);
-        a.ldrX(5, 4, 8); a.addXuxtw(0, 5, 1);
-        if (cycles) {
-            a.ldrW(6, 4, 4);
-            if (cycles > 1) { a.movW(8, cycles); a.mulW(6, 6, 8); }
-            ldrFar(a, 7, L_.dcounter, 1);
-            a.addW(7, 7, 6);
-            a.movW(8, 3); a.andW(7, 7, 8);
-            strFar(a, 7, L_.dcounter, 1);
-        }
-        a.b(hit);
-        a.bind(miss);
-        a.movRegX(0, 19);
-        a.movW(2, span);
-        a.movW(3, cycles << 8 | (write ? 1u : 0u));
-        a.ldrLiteralX(9, helper);
-        a.blr(9);
-        a.cbzX(0, refuseL);
+        a.ubfxW(4, 1, 12, 6); a.addXlsl(4, 26, 4, 4);   // its page's entry
+        a.ldrW(5, 4, at); a.cmpW(5, 3); a.bCond(Asm::NE, miss);
+        a.ldrX(5, 4, at + uint32_t(offsetof(TlbEntry, delta))); a.addXuxtw(0, 5, 1);
+        // The out-of-line probe: after the run's stubs (emitCold()), off
+        // the lines the hits run through
+        cold_.push_back(ColdProbe{miss, hit, refuseL, span, write, helper});
         a.bind(hit);
+        dataCycles(a, cycles);
     }
-    // `n` data cycles' steps of the data ATC counter (pomDirectDataCycle()),
-    // the MMU's state being the TLB key's (synchronised at entry). Keeps x0-x2.
-    void dataCycles(Asm& a, unsigned n) const {
-        a.ldrLiteralX(4, reinterpret_cast<uint64_t>(&tlbKey_.mmu));
-        a.ldrB(6, 4, 0);
-        if (n > 1) { a.movW(8, n); a.mulW(6, 6, 8); }
-        ldrFar(a, 7, L_.dcounter, 1);
-        a.addW(7, 7, 6);
-        a.movW(8, 3); a.andW(7, 7, 8);
-        strFar(a, 7, L_.dcounter, 1);
+    struct ColdProbe { int miss, hit, refuse; unsigned span; bool write; uint64_t helper; };
+    mutable std::vector<ColdProbe> cold_;
+    static void emitCold(Asm& a, const ColdProbe& c) {
+        a.bind(c.miss);
+        a.movRegX(0, 19);
+        a.movW(2, c.span);
+        a.movW(3, c.write ? 1u : 0u);
+        a.ldrLiteralX(9, c.helper);
+        a.blr(9);
+        a.cbzX(0, c.refuse);
+        a.b(c.hit);
     }
+    // `n` data cycles (pomDirectDataCycle()): each steps the data ATC's
+    // replacement counter when the MMU is on, and nothing reads the
+    // counter inside a run, so they are counted here and the exit adds
+    // them (PostRec::cumD, as the instruction ATC's cumF). No code.
+    mutable unsigned dcyc_ = 0;
+    void dataCycles(Asm&, unsigned n) const { dcyc_ += n; }
     // A byte-swapped load of `size` bytes at [xn + off] into wt (w10 scratch for a store)
     static void loadBE(Asm& a, unsigned wt, unsigned xn, uint32_t off, int size) {
         if (size == 4) { a.ldrW(wt, xn, off); a.rev32W(wt, wt); }
@@ -412,10 +415,10 @@
     // (the refusal: direct040 makes the store and the fetches after it):
     // x0 + span - 1 - x27 < 2 * words + span - 1
     static void smcCheck(Asm& a, const Run& s, unsigned span, int to) {
-        a.addImmX(10, 0, span - 1);
-        a.subX(10, 10, 27);
-        a.movW(11, 2u * s.words + span - 1);
-        a.cmpX(10, 11);
+        a.subX(10, 0, 27);
+        a.addImmX(10, 10, span - 1);
+        const unsigned bytes = 2u * s.words + span - 1;
+        if (bytes < 4096) a.cmpImmX(10, bytes); else { a.movW(11, bytes); a.cmpX(10, 11); }
         a.bCond(Asm::CC, to);
     }
 
@@ -685,37 +688,34 @@
         }
     }
 
-    // budget.accumulated += cycles + the narrow-port penalty of `f` words,
-    // then pomDirectCharge()'s fast path inline; its stalled path, the
-    // deadline handler and the slice's end go to stubs
+    // The charge of `cycles` plus the narrow-port penalty of `f` words.
+    // pomDirectCharge()'s fast path gives budget.accumulated's even part to
+    // the clock, so with c0 the clock at entry and s = clock +
+    // budget.accumulated, a fast charge is s += cycles and leaves
+    //   budget.accumulated = (s ^ c0) & 1, clock = s - budget.accumulated
+    // (the clock keeps its parity). x28 holds s; the exits store the two.
+    // Every charge of a run is the fast path once budget.accumulated is 0
+    // or 1 at entry, since an instruction costs 2 cycles at least (emit()
+    // refuses to compile one that does not); an entry in debt (negative) is
+    // the limit tail's. clock >= the lower of the deadline and the slice's
+    // end is s >= x24, that limit raised to the clock's parity (the
+    // prologue's): the tail finds which of the two was reached. (Without
+    // the raise a run would only leave one instruction early at times: the
+    // tail tests the clock itself.)
     void charge(Asm& a, std::vector<Stub>& stubs, unsigned cycles, unsigned f, const Post& post) const {
-        a.addImmW(26, 26, cycles);
-        for (unsigned i = 0; i < f; i++) a.addW(26, 26, 22);
-        Stub exitS{a.label(), StubKind::Exit, post};
-        Stub dueS{a.label(), StubKind::Due, post};
-        Stub slowS{a.label(), StubKind::Slow, post};
-        const int cont = a.label();
-        slowS.cont = cont;
-        a.cmpImmW(26, 2);
-        a.bCond(Asm::LT, slowS.label);
-        // step = accumulated & ~1, accumulated -= step, stalled = 0, clock += step
-        a.emit(0x12000000u | (31u << 16) | (30u << 10) | (26u << 5) | 9u);   // AND w9, w26, #~1
-        a.subW(26, 26, 9);
-        strHot(a, L_, 31, L_.stalled, 4);
-        a.addXuxtw(28, 28, 9);
-        a.ldrX(9, 24, 0);
-        a.cmpX(28, 9);
-        a.bCond(Asm::GE, dueS.label);
-        a.bind(cont);
-        a.cmpX(28, 25);
-        a.bCond(Asm::GE, exitS.label);
-        stubs.push_back(exitS); stubs.push_back(dueS); stubs.push_back(slowS);
+        if (cycles) a.addImmX(28, 28, cycles);
+        for (unsigned sh = 0; f >> sh; sh++)
+            if (f >> sh & 1) a.addXlsl(28, 28, 22, sh);
+        Stub limitS{a.label(), StubKind::Limit, post};
+        a.cmpX(28, 24);
+        a.bCond(Asm::GE, limitS.label);
+        stubs.push_back(limitS);
     }
 
-    // The stalled branch of pomDirectCharge(), out of line: accumulated has
-    // the cycles added and is below 2. 0: go on, 1: the slice's end, 2: the
-    // deadline (its handler is the stub's to call).
-    static int chargeSlow(CpuSeam* cpu) { return cpu->pomDirectChargeStalled(); }
+    // A run entered in debt, at its first charge (x0 the CpuSeam, w1 the
+    // cycles): pomDirectCharge() on the CPU's own clock and budget, which
+    // the run has not touched, less the handler's call. 2: the deadline.
+    static int chargeDebt(CpuSeam* cpu, int cycles) { return cpu->pomNativeChargeDebt(cycles); }
     static int shiftHelper(CpuSeam* cpu, uint32_t op) { return shiftD(cpu->pomReg(), uint16_t(op)); }
     static int bitfieldHelper(CpuSeam* cpu, uint32_t opExt) {
         return bitfieldD(cpu->pomReg(), uint16_t(opExt >> 16), uint16_t(opExt));
@@ -737,7 +737,7 @@
         const uint32_t prev = p.prev == 0 ? p.prevPc0
                             : (p.prev == 2 && iters) ? p.lastPc0 : c->pomReg().prev_pc0;
         c->pomNativeExit(pc, ird, irc, p.pc0Done, prev, p.f, p.cumF + iters * p.loopF, p.fclData, due,
-                         p.iplAfterCharge);
+                         p.iplAfterCharge, p.cumD + iters * p.loopD);
         return int(p.count + iters * p.loopLen);
     }
     static int exitPlain(CpuSeam* c, uint32_t idx, uint32_t iters, uint32_t dyn, const PostRec* posts) {
@@ -751,27 +751,45 @@
         const int n = int(items.size());
         unsigned loopF = 0;
         std::vector<Stub> stubs;
+        cold_.clear();
+        dcyc_ = 0;
         std::vector<int> bodyL(static_cast<size_t>(n));
         for (int i = 0; i < n; i++) bodyL[size_t(i)] = a.label();
         const int ret0 = a.label();
 
         // Prologue
-        a.stpPreX(29, 30, 31, -128);   // [sp, #96..127]: the scratch, target, slow index and slow return slots
+        a.stpPreX(29, 30, 31, -128);   // [sp, #96..127]: the scratch, target and debt index slots
         a.stpX(19, 20, 31, 16); a.stpX(21, 22, 31, 32); a.stpX(23, 24, 31, 48);
         a.stpX(25, 26, 31, 64); a.stpX(27, 28, 31, 80);
         a.movRegX(19, 0);
         a.address(20, 19, L_.clock);
         a.movW(21, 0);
         ldrFar(a, 22, L_.fwNarrow, 1); a.lslW(22, 22, 2);
-        ldrFar(a, 23, L_.fwAtc, 1);
-        ldrFar(a, 24, L_.batchDeadline, 8);
-        ldrFar(a, 25, L_.target, 8);
-        ldrHot(a, L_, 26, L_.accumulated, 4);
-        ldrHot(a, L_, 28, L_.clock, 8);
+        a.ldrLiteralX(26, reinterpret_cast<uint64_t>(&tlb_));
+        // x28 = clock + budget.accumulated, x24 the limit (charge()). The
+        // deadline and the slice's end do not move inside a run (a device
+        // runs only from the deadline's exit). In debt, a limit every sum
+        // reaches: the first charge goes to its stub.
+        ldrHot(a, L_, 23, L_.clock, 8);
+        ldrFar(a, 9, L_.batchDeadline, 8); a.ldrX(9, 9, 0);
+        ldrFar(a, 10, L_.target, 8);
+        a.cmpX(9, 10); a.cselX(24, 9, 10, Asm::LT);
+        a.eorW(9, 24, 23); a.ubfxW(9, 9, 0, 1); a.addX(24, 24, 9);
+        ldrHot(a, L_, 9, L_.accumulated, 4); a.addXsxtw(28, 23, 9);
+        a.movRegX(25, 28);
+        {
+            const int ok = a.label();
+            a.cmpX(28, 23); a.bCond(Asm::GE, ok);
+            a.movX(24, 0x8000000000000000ull);
+            a.bind(ok);
+        }
         // x27 = the host byte of the run's first word
         ldrFar(a, 9, L_.fwHost, 8); ldrFar(a, 10, L_.fwBase, 4);
         a.movW(11, s.base); a.subW(11, 11, 10); a.addXuxtw(27, 9, 11);
 
+        // The state after item i, asked for once its code is emitted (or,
+        // by a refusal before the next item, before that one's): the data
+        // cycles counted so far are the ones made up to there
         auto linearPost = [&](int i) {
             const Item& it = items[size_t(i)];
             Post p;
@@ -782,6 +800,7 @@
                 const unsigned k = (t - s.base) / 2;
                 p.pc = t + 2; p.ird = word(s, k); p.irc = word(s, k + 1);
                 p.pc0Done = it.pc0; p.prevIdx = i - 1; p.f = 2; p.cumF = it.cumF; p.count = unsigned(i) + 1;
+                p.cumD = dcyc_;
                 return p;
             }
             const unsigned k = (it.next - s.base) / 2;
@@ -789,6 +808,7 @@
             p.pc0Done = it.pc0; p.prevIdx = i - 1; p.f = it.fetches; p.cumF = it.cumF; p.count = unsigned(i) + 1;
             p.fclData = it.fclData;
             p.iplAfterCharge = it.d.op == Op::BitFieldD;
+            p.cumD = dcyc_;
             return p;
         };
         // A refusal before item i: the state after item i - 1
@@ -806,6 +826,9 @@
         for (int i = 0; i < n; i++) {
             const Item& it = items[size_t(i)];
             const DirectInstr& d = it.d;
+            // charge()'s premise: 2 cycles at least (a shift's and a bit
+            // field's come from their helpers: 6 and more)
+            if (d.op != Op::ShiftD && d.op != Op::BitFieldD && !terminator(d.op) && cyclesOf(s, it) < 2) return false;
             a.bind(bodyL[size_t(i)]);
             if (d.op == Op::Pea || d.op == Op::LinkW || d.op == Op::Unlk || d.op == Op::Move16) {
                 if (!(d.op == Op::Move16 ? move16Body(a, s, it, refuse(i)) : stackBody(a, s, it, refuse(i)))) return false;
@@ -912,6 +935,7 @@
                     p.pc = target + 2; p.target = target; p.runtime = !inSnap;
                     if (inSnap) { const unsigned k = (target - s.base) / 2; p.ird = word(s, k); p.irc = word(s, k + 1); }
                 }
+                p.cumD = dcyc_;
                 charge(a, stubs, d.cycles, p.f, p);
                 Stub st{a.label(), StubKind::Exit, p}; a.b(st.label); stubs.push_back(st);
                 continue;
@@ -947,6 +971,7 @@
             if (inSnap) { const unsigned k = (target - s.base) / 2; taken.ird = word(s, k); taken.irc = word(s, k + 1); }
             taken.pc0Done = it.pc0; taken.prevIdx = i - 1; taken.f = 2; taken.cumF = cumBefore + 2;
             taken.count = unsigned(i) + 1;
+            taken.cumD = dcyc_;
             const int refuseL = refuse(i);
             auto nearCheck = [&] {
                 // near(): the window covers both words at the target
@@ -1003,14 +1028,15 @@
             if (p.prevIdx >= 0) { r.prev = 0; r.prevPc0 = items[size_t(p.prevIdx)].pc0; }
             else { r.prev = loop ? 2 : 1; r.lastPc0 = items.back().pc0; }
             r.f = p.f; r.cumF = p.cumF; r.count = p.count; r.fclData = p.fclData;
+            r.cumD = p.cumD; if (loop) r.loopD = dcyc_;
             r.iplAfterCharge = p.iplAfterCharge;
             if (loop) { r.loopLen = loopLen; r.loopF = loopF; }
             posts.push_back(r);
             return uint32_t(posts.size() - 1);
         };
-        const int exitTail = a.label(), dueTail = a.label(), slowTail = a.label();
+        const int exitTail = a.label(), limitTail = a.label();
         for (size_t k = 0; k < stubs.size(); k++) {
-            const Stub st = stubs[k];
+            const Stub& st = stubs[k];
             a.bind(st.label);
             if (st.kind == StubKind::Refuse0) {
                 if (loop) {
@@ -1026,18 +1052,11 @@
                 }
                 continue;
             }
-            // one post for the three stubs of a charge (Exit, Due, Slow in that order)
-            if (st.kind == StubKind::Exit && k + 2 < stubs.size() && stubs[k + 1].kind == StubKind::Due &&
-                stubs[k + 2].kind == StubKind::Slow) {
-                const uint32_t idx = record(st.post);
-                stubs[k + 1].idx = idx; stubs[k + 2].idx = idx;
-                a.movW(1, idx); a.b(exitTail);
-                continue;
-            }
-            if (st.kind == StubKind::Due) { a.movW(1, st.idx); a.b(dueTail); continue; }
-            if (st.kind == StubKind::Slow) { a.movW(1, st.idx); a.bl(slowTail); a.b(st.cont); continue; }
-            a.movW(1, record(st.post)); a.b(exitTail);
+            a.movW(1, record(st.post));
+            a.b(st.kind == StubKind::Limit ? limitTail : exitTail);
         }
+        for (const ColdProbe& c : cold_) emitCold(a, c);
+        cold_.clear();
 
         auto epilogue = [&](unsigned countReg) {
             a.movRegW(0, countReg);
@@ -1046,10 +1065,20 @@
             a.ldpPostX(29, 30, 31, 128);
             a.ret();
         };
-        // The posts' address is final once every stub has recorded its own
-        auto callExit = [&](uint64_t fn) {
-            strHot(a, L_, 28, L_.clock, 8);
-            strHot(a, L_, 26, L_.accumulated, 4);
+        // The clock in x10 and budget.accumulated in w9, from x28 (charge())
+        auto budgetOf = [&] { a.eorW(9, 28, 23); a.ubfxW(9, 9, 0, 1); a.subX(10, 28, 9); };
+        // They are stored, with budget.stalled as a fast charge leaves it
+        // (0) when the run made one (the sum moved), then the common exit.
+        // The posts' address is final once every stub has recorded its own.
+        auto callExit = [&](uint64_t fn, int stored) {
+            const int none = a.label();
+            budgetOf();
+            strHot(a, L_, 9, L_.accumulated, 4);
+            strHot(a, L_, 10, L_.clock, 8);
+            a.cmpX(28, 25); a.bCond(Asm::EQ, none);
+            strHot(a, L_, 31, L_.stalled, 4);
+            a.bind(none);
+            a.bind(stored);
             a.movRegX(0, 19);
             a.movRegW(2, 21);
             a.ldrW(3, 31, kTarget);
@@ -1058,33 +1087,32 @@
             a.blr(9);
             epilogue(0);
         };
+        const int dueTail = a.label(), debtTail = a.label(), exitStored = a.label(), dueStored = a.label();
+        // The limit reached after a charge (w1 its post): an entry in debt
+        // (the sum at entry below the clock) first; else the deadline, as
+        // pomDirectCharge() tests it, else the slice's end
+        a.bind(limitTail);
+        a.cmpX(25, 23); a.bCond(Asm::LT, debtTail);
+        budgetOf();
+        ldrFar(a, 11, L_.batchDeadline, 8); a.ldrX(11, 11, 0);
+        a.cmpX(10, 11); a.bCond(Asm::GE, dueTail);
         a.bind(exitTail);
-        callExit(reinterpret_cast<uint64_t>(&exitPlain));
+        callExit(reinterpret_cast<uint64_t>(&exitPlain), exitStored);
         a.bind(dueTail);
-        callExit(reinterpret_cast<uint64_t>(&exitDue));
-        // The stalled charge: pomDirectChargeStalled(); 0 returns to the
-        // charge's continuation, 1 is the slice's end, 2 the deadline
-        {
-            const int stalled = a.label();
-            a.bind(slowTail);
-            a.strW(1, 31, kSlowIdx);
-            a.strX(30, 31, kSlowRet);
-            strHot(a, L_, 26, L_.accumulated, 4);
-            strHot(a, L_, 28, L_.clock, 8);
-            a.movRegX(0, 19);
-            a.ldrLiteralX(9, reinterpret_cast<uint64_t>(&chargeSlow));
-            a.blr(9);
-            ldrHot(a, L_, 26, L_.accumulated, 4);
-            ldrHot(a, L_, 28, L_.clock, 8);
-            a.ldrX(30, 31, kSlowRet);
-            a.cbnzW(0, stalled);
-            a.ret();
-            a.bind(stalled);
-            a.ldrW(1, 31, kSlowIdx);
-            a.cmpImmW(0, 2);
-            a.bCond(Asm::EQ, dueTail);
-            a.b(exitTail);
-        }
+        callExit(reinterpret_cast<uint64_t>(&exitDue), dueStored);
+        // In debt, the run's first charge: the CPU's clock and budget are
+        // still the entry's, and pomDirectCharge() (chargeDebt()) charges
+        // the cycles since; the run ends after this instruction whatever
+        // the charge left (a run goes on only out of debt)
+        a.bind(debtTail);
+        a.strW(1, 31, kDebtIdx);
+        a.movRegX(0, 19);
+        a.subW(1, 28, 25);
+        a.ldrLiteralX(9, reinterpret_cast<uint64_t>(&chargeDebt));
+        a.blr(9);
+        a.ldrW(1, 31, kDebtIdx);
+        a.cmpImmW(0, 2); a.bCond(Asm::EQ, dueStored);
+        a.b(exitStored);
 
         a.bind(ret0);
         epilogue(31);

@@ -7,8 +7,8 @@
 // members that turn a run's items into host code. The run's contract, its
 // compilation and its tables are that file's; this emitter follows the
 // AArch64 one (JitBackendNative040A64.inl) member for member, so that a
-// change to one is found in the other at the same place — except, since
-// 2026-12-22, in the members named below.
+// change to one is found in the other at the same place — except in
+// commons(), named below.
 //
 // What differs from AArch64 is the flags: x86's ALU writes them as a side
 // effect, so a guest flag is set (SETcc to its byte) right after the one
@@ -16,16 +16,14 @@
 // which the 68k's sizes are), with nothing that writes the flags between.
 // MOV, MOVZX, MOVSX, LEA, SETcc and BSWAP write none.
 //
-// It also differs, since 2026-12-22, in three places where it emits less
-// code for the same contract, x86's instructions being bytes on the lines
-// of a small instruction cache (CHANGELOG 2026-12-22): the charge keeps
-// clock + budget.accumulated in one register against one limit (charge());
-// the data cycles are counted for the exit instead of stepping the data
-// ATC counter in line (dataCycles(), PostRec::cumD); the out-of-line
-// probe's call sits after the stubs (emitCold()). The AArch64 emitter keeps
-// the forms these replace (its charge()'s three stubs, its dcounterAdd()),
-// which are the same contract; porting them is owed on an AArch64 host. A
-// run is 40 % smaller for it (1 368 bytes instead of 2 296).
+// Three forms keep a run small, x86's instructions being bytes on the lines
+// of a small instruction cache (CHANGELOG 2026-12-22; a run is 40 % smaller
+// for them, 1 368 bytes instead of 2 296): the charge keeps clock +
+// budget.accumulated in one register against one limit (charge()); the data
+// cycles are counted for the exit instead of stepping the data ATC counter
+// in line (dataCycles(), PostRec::cumD); the out-of-line probe's call sits
+// after the stubs (emitCold()). The AArch64 emitter has the same three
+// since 2026-12-24.
 //
 // And it shares, where the AArch64 emitter gives each run its own, the
 // prologue and the exit tails (commons()): emitted once a code buffer, at
@@ -735,7 +733,7 @@
     }
 
     // A stub: the label a branch takes, what it does there, and its post
-    struct XStub { Label* label; StubKind kind; Post post; Label* cont = nullptr; uint32_t idx = 0; };
+    struct XStub { Label* label; StubKind kind; Post post; };
 
     // The charge of `cycles` plus the narrow-port penalty of `f` words.
     // pomDirectCharge()'s fast path gives budget.accumulated's even part to

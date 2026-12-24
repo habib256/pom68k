@@ -1,6 +1,6 @@
 # CHANGELOG — index by subsystem
 
-**Generated** by `tools/changelog_index.py` from the 963 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
+**Generated** by `tools/changelog_index.py` from the 964 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
 
 `CHANGELOG.md` carries two indexes of its own — [by date](CHANGELOG.md#index-by-date), newest first, and [by topic](CHANGELOG.md#index-by-topic), phrased as the question a reader arrives with. This third one answers a different question: *everything that ever happened to one subsystem*.
 
@@ -8,7 +8,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 
 | Subsystem | Entries |
 |---|---:|
-| [JIT — the second execution engine](#jit--the-second-execution-engine) | 139 |
+| [JIT — the second execution engine](#jit--the-second-execution-engine) | 140 |
 | [CPU cores, MMU, FPU and the WinUAE oracle](#cpu-cores-mmu-fpu-and-the-winuae-oracle) | 198 |
 | [MCU firmware LLE — Egret, Cuda, PIC, PG&E](#mcu-firmware-lle--egret-cuda-pic-pge) | 38 |
 | [Storage — SCSI, IWM, SWIM, media](#storage--scsi-iwm-swim-media) | 106 |
@@ -165,6 +165,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 - **2026-12-22** — [`native040`'s late frames lose to the instruction cache, not to run entries: its x86-64 emitter emits runs 40 % smaller for the same contract; `pomDirectProbe()` answers from a table of accepted pages, which is `direct040`'s gain](CHANGELOG.md#2026-12-22-native040-density)
 - **2026-12-23 (third)** — [`native040`'s prologue and exit tails are shared on x86-64, the write guard knows when it guards nothing (`CodeGuard::live`), a flush asked under a run is deferred, and the drop of a full code buffer has a gate](CHANGELOG.md#2026-12-23-native040-commons)
 - **2026-12-24** — [`native040`'s AArch64 emitter passes its locksteps and the `m040` tier on the M4; `jit_program_fuzz` records written pages on macOS too (52 sets, 738 s → 89 s), after the full-buffer gate timed out there](CHANGELOG.md#2026-12-24-m4-legs)
+- **2026-12-24 (second)** — [`native040`'s AArch64 emitter takes the x86-64 one's compact charge, counted data cycles and out-of-line probe: runs 35 % smaller, −15.6 % at 3 000 frames and −10.0 % at 8 000 on the M4](CHANGELOG.md#2026-12-24-a64-density)
 
 ## CPU cores, MMU, FPU and the WinUAE oracle
 

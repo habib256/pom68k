@@ -117,8 +117,10 @@
 > deadline and the slice's end; an entry in debt charges through
 > `CpuSeam::pomNativeChargeDebt()` and ends the run), the data ATC
 > counter's steps are counted for the exit (`PostRec::cumD`), and the
-> out-of-line probe sits after the stubs. The AArch64 emitter keeps the
-> earlier forms, the same contract. `CpuSeam::pomDirectProbe()` answers
+> out-of-line probe sits after the stubs. The AArch64 emitter has the
+> same forms since 2026-12-24: −15.6 % at 3 000 frames and −10.0 % at
+> 8 000 on the M4 (`CHANGELOG.md` 2026-12-24 (second)).
+> `CpuSeam::pomDirectProbe()` answers
 > from a table of the 4 KB pages it accepted before its memos, for
 > `direct040`'s handlers and the runs' out-of-line probes
 > (`CHANGELOG.md` 2026-12-22).

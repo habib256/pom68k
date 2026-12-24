@@ -635,6 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-24 (second) — `native040`'s AArch64 emitter takes the x86-64 one's compact charge, counted data cycles and out-of-line probe: runs 35 % smaller, −15.6 % at 3 000 frames and −10.0 % at 8 000 on the M4](#2026-12-24-a64-density)
 - [2026-12-24 — `native040`'s AArch64 emitter passes its locksteps and the `m040` tier on the M4; `jit_program_fuzz` records written pages on macOS too (52 sets, 738 s → 89 s), after the full-buffer gate timed out there](#2026-12-24-m4-legs)
 - [2026-12-23 (third) — `native040`'s prologue and exit tails are shared on x86-64, the write guard knows when it guards nothing (`CodeGuard::live`), a flush asked under a run is deferred, and the drop of a full code buffer has a gate](#2026-12-23-native040-commons)
 - [2026-12-23 (second) — The fuzz sets were bound by memory, not by the CPU: `jit_program_fuzz` compared two 16 MB images at every slice; it now compares the pages written (`jit_program_fuzz_040_fine_test` 120 s → 3.4 s). A page the map gives in two spans gets its gates; `dir2hfs_selftest`'s skip is `ctest`'s](#2026-12-23-fuzz-write-tracking)
@@ -1530,6 +1531,67 @@ Newest first.
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
 
 ---
+
+<a id="2026-12-24-a64-density"></a>
+## 2026-12-24 (second) — `native040`'s AArch64 emitter takes the x86-64 one's compact charge, counted data cycles and out-of-line probe: runs 35 % smaller, −15.6 % at 3 000 frames and −10.0 % at 8 000 on the M4
+
+Owed since [2026-12-22](#2026-12-22-native040-density), whose entry gives
+the reasoning; the contract of a run is unchanged.
+
+- **The charge.** `x28` holds the clock plus `budget.accumulated`, `x24`
+  the lower of the deadline and the slice's end raised to the clock's
+  parity: an add (two on a narrow port's fetches), a compare and a branch
+  in place of some fifteen instructions and three stubs. An entry in debt
+  charges once through `CpuSeam::pomNativeChargeDebt()` and ends the run.
+- **The data cycles** are counted at compile time (`PostRec::cumD`,
+  `loopD`) and added at the exit.
+- **The probe.** The data TLB's address stays in `x26`, one page compare
+  covers the operand's last byte, the call sits after the stubs. The
+  entry's `step` field, which only this emitter read, is gone, and
+  `spanProbe()` no longer makes data cycles.
+
+The prologue and the exit tails stay one per run on AArch64 (shared on
+x86-64 since [2026-12-23 (third)](#2026-12-23-native040-commons)).
+
+**Size.** The same 400 fuzz programs, no buffer drop: 8.28 MB of runs
+before, 5.43 MB after (−34.5 %).
+
+**Measured** on the M4, release configuration, two binaries, mirrored
+order, seconds. The 1-minute load was 2.3 to 3.1, about the bar of 2.5 for
+a quiet host; the two unchanged engines are the control. Every fingerprint
+is the interpreter's (`ab22180f604bf087`, `cf75650a23d5713e`).
+
+| Frames | Engine | Runs each | Before | After | |
+|---|---|---|---|---|---|
+| 3 000 | `native040` | 4 | 1.300 | 1.098 | −15.6 % |
+| 8 000 | `native040` | 4 | 8.930 | 8.040 | −10.0 % |
+| 3 000 | `direct040` | 4 | 3.290 | 3.257 | −1.0 % |
+| 8 000 | `direct040` | 4 | 12.695 | 12.633 | −0.5 % |
+| 3 000 | interpreter | 2 | 5.335 | 5.305 | −0.6 % |
+| 8 000 | interpreter | 2 | 18.725 | 18.630 | −0.5 % |
+
+In the same pass `native040` takes 66 % less time than `direct040` at
+3 000 frames and 36 % less at 8 000, 79 % and 57 % less than the
+interpreter. It is still not `auto`'s choice.
+
+**Proof.** The seven `native040` fuzz sets, the three locksteps and
+`jit_backend_test` pass. Sixteen mutations of the emitter against the
+seven sets, fourteen red: the debt entry given the ordinary limit,
+`budget.stalled` not cleared, the debt's deadline verdict ignored
+(`--debt` alone sees these three), `cumD` or `loopD` not added, the TLB
+tag from the first byte, a write through the read table, the deadline
+test inverted, the deadline left out of the limit, `budget.accumulated`
+stored as 0, the penalty's shift, the bit field's penalty, the store
+check's bound, a refusal ignored. Two stay green:
+
+- the limit not raised to the clock's parity: equivalent. A run then
+  leaves one instruction early at times, in an exact state, the tail
+  testing the clock itself;
+- an odd address accepted: the gap
+  [2026-12-23 (second)](#2026-12-23-fuzz-write-tracking) explains, with no
+  divergence reachable on a modelled 68040 board.
+
+The machine tiers are in `STATUS.md`.
 
 <a id="2026-12-24-m4-legs"></a>
 ## 2026-12-24 — `native040`'s AArch64 emitter passes its locksteps and the `m040` tier on the M4; `jit_program_fuzz` records written pages on macOS too (52 sets, 738 s → 89 s), after the full-buffer gate timed out there

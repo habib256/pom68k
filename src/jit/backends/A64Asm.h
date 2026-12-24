@@ -326,6 +326,16 @@ public:
         emit(0x58000000u | rt);          // imm19 patched by finish()
     }
     // Stage S5 (JitBackendNative040A64.inl)
+    // ADD Xd,Xn,Xm,LSL #shift
+    void addXlsl(unsigned rd, unsigned rn, unsigned rm, unsigned shift) {
+        emit(0x8B000000u | (rm << 16) | ((shift & 63u) << 10) | (rn << 5) | rd);
+    }
+    void cmpImmX(unsigned rn, unsigned imm) {
+        emit(0xF100001Fu | ((imm & 0xFFFu) << 10) | (rn << 5));
+    }
+    void cselX(unsigned rd, unsigned rn, unsigned rm, Cond c) {
+        emit(0x9A800000u | (rm << 16) | (uint32_t(c) << 12) | (rn << 5) | rd);
+    }
     void ret() { emit(0xD65F03C0u); }
     // STP Xt1,Xt2,[Xn,#off]! and LDP Xt1,Xt2,[Xn],#off (off a multiple of 8)
     void stpPreX(unsigned t1, unsigned t2, unsigned rn, int off) {

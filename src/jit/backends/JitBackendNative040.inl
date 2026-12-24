@@ -203,7 +203,7 @@ private:
     struct PostRec {
         uint32_t pc = 0, target = 0, pc0Done = 0, prevPc0 = 0, lastPc0 = 0;
         uint32_t f = 0, cumF = 0, count = 0, loopLen = 0, loopF = 0;
-        uint32_t cumD = 0, loopD = 0;   // data cycles an exit owes the data ATC counter (the x86-64 emitter's)
+        uint32_t cumD = 0, loopD = 0;   // data cycles an exit owes the data ATC counter
         uint16_t ird = 0, irc = 0;
         uint8_t words = 0;           // 0 the static ird/irc, 1 read at target, 2 read at the RTS/JSR target
         uint8_t prev = 0;            // 0 prevPc0, 1 the CPU's, 2 lastPc0 after a back edge else the CPU's
@@ -243,16 +243,16 @@ private:
     // The data TLB the runs read inline: per direction, 64 logical 4 KB
     // pages whose accesses pomDirectProbe() accepts and whose host bytes
     // are contiguous (the board's dataSpan() covers the page), each with the
-    // data ATC counter's step of an access (1 with the MMU on) and the host
-    // address of the page's byte 0 minus its logical address. Filled by the
+    // host address of the page's byte 0 minus its logical address. Filled by the
     // out-of-line probes after a hit; valid while the key it was filled
     // under holds (tlbSync(), at every entry). A write entry is filled only
     // for a page with no translated code in it (CodeGuard): a page that
     // gains some flushes the dtlb epoch, so the inline store owes no note.
-    struct TlbEntry { uint32_t page = ~0u; uint32_t step = 0; uintptr_t delta = 0; };
+    struct TlbEntry { uint32_t page = ~0u; uintptr_t delta = 0; };
     static constexpr unsigned kTlb = 64;
     struct Tlb { TlbEntry r[kTlb]; TlbEntry w[kTlb]; };
-    static_assert(sizeof(TlbEntry) == 16 && offsetof(Tlb, w) == 16 * kTlb, "the emitted TLB lookup's layout");
+    static_assert(sizeof(TlbEntry) == 16 && offsetof(TlbEntry, delta) == 8 && offsetof(Tlb, w) == 16 * kTlb,
+                  "the emitted TLB lookup's layout");
     Tlb tlb_;
     CpuSeam::PomNativeDataKey tlbKey_{};
 
@@ -284,7 +284,6 @@ private:
         const uint32_t page = ea >> 12;
         TlbEntry& e = (write ? tlb_.w : tlb_.r)[page & (kTlb - 1)];
         e.page = page;
-        e.step = tlbKey_.mmu ? 1u : 0u;
         e.delta = reinterpret_cast<uintptr_t>(q) - (uintptr_t(page) << 12);
     }
     static Native040Backend* self(CpuSeam* c) {
@@ -426,8 +425,7 @@ private:
         bool fclData = false;      // FC pins left at user data, not user program
         bool iplAfterCharge = false; // BFxxx Dn: its charge precedes its last prefetch
     };
-    enum class StubKind : uint8_t { Exit, Due, Slow, Refuse0, Limit };
-    struct Stub { int label; StubKind kind; Post post; int cont = -1; uint32_t idx = 0; };
+    enum class StubKind : uint8_t { Exit, Refuse0, Limit };
 
     static bool compilable(Op o) { return nativeCompilable(o); }
     static bool terminator(Op o) { return nativeTerminator(o); }
@@ -446,21 +444,18 @@ private:
     // The frame's scratch slot (sp + kScratch)
     static constexpr uint32_t kScratch = 96;
     static constexpr uint32_t kTarget = 104;   // RTS, JSR (An): the target
-    static constexpr uint32_t kSlowIdx = 112;  // the stalled charge: its post's index
-    static constexpr uint32_t kSlowRet = 120;  // and its continuation
+    static constexpr uint32_t kDebtIdx = 112;  // a charge in debt: its post's index
     // The modes a run addresses itself; indexed and PC-relative stay with direct040
     static bool nativeMode(uint8_t m) { return m == 2 || m == 3 || m == 4 || m == 5 || m == 6 || m == 7 || m == 8; }
 
     // The probe of a span (MOVE <mem>,<mem>'s each side, MOVEM's whole
-    // list): `flags` >> 8 data cycles, bit 0 a write (the guard noted per
+    // list), its data cycles left to the run's exit (the guard noted per
     // word: a note for a store then refused asks the guard about a store
     // direct040 or Moira makes next, and under native040 no block is cached)
-    static uint8_t* spanProbe(CpuSeam* c, uint32_t ea, uint32_t span, uint32_t flags) {
-        const bool write = flags & 1;
+    static uint8_t* spanProbe(CpuSeam* c, uint32_t ea, uint32_t span, uint32_t write) {
         uint32_t phys;
         uint8_t* p = c->pomDirectProbe(ea, span, write, phys);
         if (p) {
-            for (uint32_t i = 0; i < (flags >> 8); i++) c->pomDirectDataCycle();
             if (write)
                 for (uint32_t o = 0; o < span; o += 2) c->pomDirectNote(phys + o, span == 1 ? 1 : 2);
             self(c)->tlbFill(*c, ea, write, p, phys);

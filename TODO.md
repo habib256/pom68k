@@ -63,9 +63,10 @@ deux phases, hors du chemin principal.
 **Reprendre ici (état au 2026-12-24, sur le M4 ; avant, 2026-12-23 sur l'hôte x86-64).**
 Le 2026-12-24 (`CHANGELOG.md` 2026-12-24) : la jambe AArch64 due est faite
 et verte (locksteps et palier `m040` sous `native040`, palier
-`m040|m030|etalon|jit` en release sur `0d6a8ae6`) ; prochaine étape sur ce
-Mac : la charge compacte et les cycles comptés dans l'émetteur A64
-(« JIT : suite de S4 »).
+`m040|m030|etalon|jit` en release sur `0d6a8ae6`) ; puis la charge
+compacte, les cycles comptés et la sonde hors ligne portés dans l'émetteur
+A64 (`CHANGELOG.md` 2026-12-24 (second) : `native040` −15,6 % et −10,0 %
+sur le M4).
 Le 2026-12-23 (`CHANGELOG.md` 2026-12-23 (release), (second), (third)) :
 release 0.3.6 publiée (tag sur `0a2636ba`) ; harnais de fuzz borné par les
 pages écrites ; queues partagées de `native040`, `CodeGuard::live`, purge
@@ -337,13 +338,12 @@ son palier complet et se compare au précédent par `run_tier.py diff`
      a son gate (`jit_program_fuzz_040_native040_tinybuf_test`). Release,
      contre le `jit_bench` du 2026-12-22 (sources de la 0.3.6) : `direct040` −5,1 % et −3,9 %, `native040` −2,3 % et
      −3,3 % (3 000 et 8 000 trames). Restent, par
-     rendement attendu : **dû sur un hôte AArch64** : la charge
-     compacte et les cycles comptés dans l'émetteur A64, qui garde les
-     formes d'avant (même contrat, les deux émetteurs ne se suivent plus
-     membre à membre dans `charge()` et la sonde) ; un seul TLB de données
+     rendement attendu : un seul TLB de données
      pour la sonde et les suites ; le pas de `direct040` (≈ 280
      instructions hôte par instruction 68k dans le moteur, `runLoad` en
-     tête). La moitié
+     tête) ; prologue et queues partagés dans l'émetteur A64, gain non
+     mesuré ; `native040` en choix de `auto` (décision du propriétaire).
+     La moitié
      « après le retour » de la purge différée n'a pas de mutation rouge en
      build de release (un passage ASan propre, qui n'est pas un gate).
      Ouvert dans la preuve (`CHANGELOG.md` 2026-12-23 (release) et
