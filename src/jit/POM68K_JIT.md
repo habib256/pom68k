@@ -146,6 +146,15 @@
 > turns the table off. −34 % at 3 000 frames and −37 % at 9 000 on the LC II
 > bench, fingerprints unchanged. The 68030 still runs the interpreter by
 > default: `threaded` is slower there (`CHANGELOG.md` 2026-12-25).
+>
+> **Stage S6b (2026-12-25), begun: `native030`, EMPTY.** The class that
+> compiles runs is a template on the guest (`NativeBackend`), and
+> `src/jit/backends/JitBackendNative030.inl` is its 68030 policy, on
+> AArch64 hosts and on request only. It compiles no instruction yet:
+> every one is Moira's handler under the engine's direct window loop,
+> which costs 2.0 % at 3 000 frames and 2.7 % at 9 000 over the interpreter on the
+> LC II bench (M4, LTO and native tuning, ABBA, three repeats). The
+> harnesses refuse it as long as it executes nothing itself.
 
 A **second execution engine**, living beside the Moira interpreter and never
 in front of it. It is the default on the fully proved 68040 family **and,
@@ -1555,7 +1564,7 @@ do not affect an injected session.
 | Variable | Default | Meaning |
 |---|---|---|
 | `POM68K_CPU_ENGINE` | 68040+68030 `jit`, others `interp` | explicit `interp` or `jit` overrides the per-family default (the GUI menu still switches live) |
-| `POM68K_JIT_BACKEND` | `auto` (68040: `native040` where built, else `direct040`) | `auto` \| `threaded` \| `direct040` \| `native040` (AArch64, x86-64) \| `x64` \| `a64` (the fork's, out of every build) |
+| `POM68K_JIT_BACKEND` | `auto` (68040: `native040` where built, else `direct040`) | `auto` \| `threaded` \| `direct040` \| `native040` (AArch64, x86-64) \| `native030` (68030, AArch64; empty until stage S6b compiles) \| `x64` \| `a64` (the fork's, out of every build) |
 | `POM68K_JIT_PROFILE` | `production` | coherent bundle: `production` = current fast conformant defaults; `conservative` = whole-instruction replay, no links/native 040-line shortcuts, paranoid revalidation; `instrumented` = production access paths plus paranoid validation, histograms and 040 native-hit counters, with links off. A leaf variable below always overrides the profile |
 | `POM68K_PERF_HOST_PROFILE` | host architecture | stable performance-policy identity written to metrics; use a named measured host such as `reference_x86_64` or `apple_m4` for wall-clock baselines, never one architecture-wide threshold |
 | `POM68K_JIT_METRICS_FILE` | unset | write the flat `pom68k.jit.metrics.v1` JSON artifact used by CI and fixed-cycle benches |

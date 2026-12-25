@@ -43,6 +43,12 @@
 #else
 #define POM68K_NATIVE040 0
 #endif
+// Stage S6b: the same runs for the 68030 (JitBackendNative030.inl)
+#if POM68K_NATIVE040 && defined(__aarch64__)
+#define POM68K_NATIVE030 1
+#else
+#define POM68K_NATIVE030 0
+#endif
 
 #include <bit>
 #include <cstdint>
@@ -1809,6 +1815,7 @@ private:
 };
 
 #include "JitBackendNative040.inl"
+#include "JitBackendNative030.inl"
 
 }  // namespace
 
@@ -1820,6 +1827,13 @@ Backend* direct040Backend() {
 #if POM68K_NATIVE040
 Backend* native040Backend() {
     static Native040Backend backend;
+    return &backend;
+}
+#endif
+
+#if POM68K_NATIVE030
+Backend* native030Backend() {
+    static Native030Backend backend;
     return &backend;
 }
 #endif

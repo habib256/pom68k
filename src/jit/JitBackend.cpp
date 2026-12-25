@@ -56,6 +56,11 @@ const Entry kEntries[] = {
     // executable memory (its caps(): autoFamilies, CHANGELOG 2026-12-25).
     { "native040", native040Backend, true },
 #endif
+#if defined(POM68K_HAS_NATIVE030)
+    // Stage S6b, for the 68030 only and on request only (its caps():
+    // autoFamilies is 0, so `auto` never returns it).
+    { "native030", native030Backend, true },
+#endif
     // Stages S4a/S4b: the 68040's instructions without execute() where it
     // can. Valid for the 68040 only, and `auto`'s choice there on the
     // other hosts.
