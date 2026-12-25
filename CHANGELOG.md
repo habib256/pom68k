@@ -1567,10 +1567,11 @@ compiled at its first visit: 27 000 seeds in eight sets, no divergence, 352 of
 steps identical, compiled at first visit and at the default heat.
 
 **Speed**, LC II bench, M4, LTO and native tuning, one process, ABBA, three
-repeats, fingerprints `545ebd4be2674e00` and `09826a961bc4c2f1`: 6.82 s to
-6.61 s at 3 000 frames (−3.1 %, 28.5 % of the instructions in runs), 19.83 s
-to 19.33 s at 9 000 (−2.5 %, 25.0 %). Provisional: the one-minute load was
-2.3 to 3.0 against a bar of 2.5.
+repeats, fingerprints `545ebd4be2674e00` and `09826a961bc4c2f1`: 6.83 s to
+6.57 s at 3 000 frames (−3.7 %, 28.5 % of the instructions in runs), 19.80 s
+to 19.26 s at 9 000 (−2.7 %, 25.0 %); load 1.5 to 2.1, arm spreads 0.6 % at
+most, floor 1.1 %. (A first measurement on a busy host, quoted in the
+commit, gave −3.1 % and −2.5 %.) Below the 5 % the design asks of a default.
 
 <a id="2026-12-25-auto-native040"></a>
 ## 2026-12-25 (second) — `auto` chooses `native040` for the 68040: the nightly on the AArch64 port is green on both architectures and under the sanitizers

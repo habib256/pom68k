@@ -157,8 +157,9 @@
 > page and makes its fetches through the emulated instruction cache
 > (`JitBackendNative030A64.inl`), each longword compared where it is
 > fetched, so that no store and no cache clear has to drop code. Gate:
-> `jit_run030_test`. About 3 % faster than the interpreter on the LC II
-> bench, a provisional figure (`CHANGELOG.md` 2026-12-25 (third)).
+> `jit_run030_test`. On the LC II bench it is 3.7 % faster than the
+> interpreter at 3 000 frames and 2.7 % at 9 000 (`CHANGELOG.md` 2026-12-25
+> (third)).
 
 A **second execution engine**, living beside the Moira interpreter and never
 in front of it. It is the default on the fully proved 68040 family **and,
