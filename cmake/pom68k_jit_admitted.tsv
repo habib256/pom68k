@@ -137,3 +137,4 @@ jit_program_fuzz_040_native040_tinybuf_test	S5	CHANGELOG.md#2026-12-23-native040
 jit_lockstep_native040_test	S5	CHANGELOG.md#2026-12-17-native040
 jit_lockstep_board_duo280_native040_test	S5	CHANGELOG.md#2026-12-17-native040
 jit_lockstep_board_q700_native040_test	S5	CHANGELOG.md#2026-12-17-native040
+jit_run030_test	S6b	CHANGELOG.md#2026-12-25-native030-runs

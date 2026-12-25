@@ -88,3 +88,16 @@ else()
         "jit_lockstep_board_duo280_native040_test\tunit,jit,m040,asset-required,host-native,scope-engine,tier-full\n"
         "jit_lockstep_board_q700_native040_test\tunit,jit,m040,asset-required,host-native,scope-engine,tier-full\n")
 endif()
+# Stage S6b: native030, the 68030's runs (JitBackendNative030.inl), AArch64
+# only. The directed gate: each situation a run must reproduce or refuse,
+# slices and deadlines swept over every clock value (asset-free). It asks
+# for its backend itself.
+if(POM68K_JIT_NATIVE040 AND pom68k_target_arch MATCHES "^(aarch64|arm64|ARM64)$")
+    add_executable(jit_run030_test tests/jit_run030_test.cpp)
+    target_link_libraries(jit_run030_test PRIVATE pom68k_core)
+    add_test(NAME jit_run030_test COMMAND jit_run030_test)
+    set_tests_properties(jit_run030_test PROPERTIES LABELS "jit;m030;unit" TIMEOUT 300)
+else()
+    string(APPEND pom68k_absent_gates
+        "jit_run030_test\tunit,jit,m030,asset-none,host-native,scope-engine,tier-daily\n")
+endif()

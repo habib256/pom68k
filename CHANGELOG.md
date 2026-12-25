@@ -635,6 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-25 (third) — `native030` runs the 68030's register instructions and branches in host code, filling the instruction cache itself: exact against the interpreter, about 3 % faster on the LC II](#2026-12-25-native030-runs)
 - [2026-12-25 (second) — `auto` chooses `native040` for the 68040: the nightly on the AArch64 port is green on both architectures and under the sanitizers](#2026-12-25-auto-native040)
 - [2026-12-25 — The 68030's time is its memory path: cache fills from host memory and inline ATC and cache hits take a third off the LC II, before any instruction is translated](#2026-12-25-030-memory-path)
 - [2026-12-24 (second) — `native040`'s AArch64 emitter takes the x86-64 one's compact charge, counted data cycles and out-of-line probe: runs 35 % smaller, −15.6 % at 3 000 frames and −10.0 % at 8 000 on the M4](#2026-12-24-a64-density)
@@ -1533,6 +1534,43 @@ Newest first.
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
 
 ---
+
+<a id="2026-12-25-native030-runs"></a>
+## 2026-12-25 (third) — `native030` runs the 68030's register instructions and branches in host code, filling the instruction cache itself: exact against the interpreter, about 3 % faster on the LC II
+
+Stage S6b, version 1, steps 4 and 5 of its design: register instructions,
+LEA, Bcc, BRA and a taken DBcc, on AArch64 hosts and on request only
+(`POM68K_CPU_ENGINE=jit POM68K_JIT_BACKEND=native030`). No data access and
+no call. `auto` does not return it.
+
+**Why the fetch is in the run.** The 68030's instruction cache is state,
+compared by the core's checksum, and it does not follow stores; most
+longwords looked up miss (62 % at 3 000 LC II frames, 82 % at 9 000). So a
+run looks each new longword up as `Moira::readInstr()` does, reads it from
+host memory on a miss, inserts it and charges the port's cost. The value the
+CPU would be served is compared with the one compiled: stale cached code is
+run as cached or refused, and neither a store nor a CACR clear has to drop
+code. All the fetches of an instruction are proved before the first is made.
+
+**Proof.** `jit_run030_test` (new, asset-free) sweeps slice ends and device
+deadlines over every clock value of each program, the whole core compared at
+each stop and inside each deadline handler. Of 27 mutations it was held
+against, 26 turn it red. The 27th, no IPL sample at a run's exit, changes
+nothing a run can show: pins that move raise CHECK_IRQ, which keeps runs out
+until Moira has sampled them. Two were green at first and got their case: a
+followed BRA into the latch's longword, and a branch off the page with a cold
+cache. The page-size condition is held by the count of instructions in runs
+alone, not by a divergence.
+`jit_program_fuzz --model 30 --batch --icache` under native030, every run
+compiled at its first visit: 27 000 seeds in eight sets, no divergence, 352 of
+477 million instructions in runs. `jit_lockstep_030_test`: 120 000
+steps identical, compiled at first visit and at the default heat.
+
+**Speed**, LC II bench, M4, LTO and native tuning, one process, ABBA, three
+repeats, fingerprints `545ebd4be2674e00` and `09826a961bc4c2f1`: 6.82 s to
+6.61 s at 3 000 frames (−3.1 %, 28.5 % of the instructions in runs), 19.83 s
+to 19.33 s at 9 000 (−2.5 %, 25.0 %). Provisional: the one-minute load was
+2.3 to 3.0 against a bar of 2.5.
 
 <a id="2026-12-25-auto-native040"></a>
 ## 2026-12-25 (second) — `auto` chooses `native040` for the 68040: the nightly on the AArch64 port is green on both architectures and under the sanitizers
