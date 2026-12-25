@@ -345,6 +345,112 @@ public:
         reg.prev_pc0 = reg.pc0;
         reg.pc0 = reg.pc - 2;
     }
+    // ── Stage S6b: the 68030's fetches, for native030's runs ─────────
+    // The instruction cache as the runs read and fill it
+    // (src/jit/backends/JitBackendNative030A64.inl). Its tags, valid bits and
+    // latch are private: their addresses come from ICache::serialize(), which
+    // hands every one of them by reference. Refused unless the three arrays
+    // lie behind each other as the emitted code addresses them.
+    struct PomICache030 {
+        static constexpr u32 kTags = 256, kValid = 512;   // from data[0], in bytes
+        u32* data = nullptr;
+        u32* latchAddr = nullptr;
+        u32* latchData = nullptr;
+    };
+    PomICache030 pomICache;
+    bool pomNative030Bind() {
+        struct Fields {
+            char* at[194] = {};
+            int n = 0;
+            Fields& operator<<(u32& v) { return put(&v); }
+            Fields& operator<<(bool& v) { return put(&v); }
+            Fields& put(void* p) { if (n < 194) at[n] = static_cast<char*>(p); n++; return *this; }
+        } f;
+        iCache.serialize(f);
+        if (f.n != 194 || sizeof(bool) != 1 || cpuModel != moira::CPUModel::M68030) return false;
+        char* const base = f.at[0];
+        if (reinterpret_cast<uintptr_t>(base) & 3) return false;
+        for (int i = 0; i < 64; i++)
+            if (f.at[3 * i] != base + 4 * i ||
+                (i < 16 && f.at[3 * i + 1] != base + PomICache030::kTags + 4 * i) ||
+                f.at[3 * i + 2] != base + PomICache030::kValid + i) return false;
+        pomICache = {reinterpret_cast<u32*>(base), reinterpret_cast<u32*>(f.at[192]),
+                     reinterpret_cast<u32*>(f.at[193])};
+        return true;
+    }
+    // What a miss costs on a physical page (Moira::readInstr(): the fill, plus
+    // the port's penalty), and whether its device takes a burst. 0: the page's
+    // fetches are Moira's (CIIN, or two answers in one page). A board answers
+    // by the address alone and alike over a page (MoiraInterface.h,
+    // fetchSpan()), so an entry is never stale; both ends are asked.
+    struct PomPort030 { u32 tag = 0; moira::u8 cost = 0; bool burst = false; };
+    static constexpr int kPomPorts030 = 64;
+    PomPort030 pomNative030Port(u32 page) const {
+        auto ask = [this](u32 a) {
+            const bool wide = moira::portSize(dsack(a)) == 4;
+            const auto s = sterm(a);
+            const int cost = ciin(a) ? 0 : !wide ? 6 : (s & moira::STERM) ? 2 : 3;
+            return PomPort030{0, moira::u8(cost),
+                              wide && (s & (moira::STERM | moira::CBACK)) == (moira::STERM | moira::CBACK)};
+        };
+        PomPort030 p = ask(page);
+        const PomPort030 q = ask(page + 0xFFC);
+        if (p.cost != q.cost || p.burst != q.burst) p.cost = 0;
+        p.tag = (page >> 12) + 1;
+        return p;
+    }
+    // No state but the instruction cache decides a fetch, and a miss may
+    // insert: what a run assumes of the CPU besides its page.
+    bool pomNative030Ready() const {
+        return cpuModel == moira::CPUModel::M68030 && fcSource == 0 && !dataCycle.completed &&
+               iCache.emulated && iCache.active && !iCache.frozen;
+    }
+    // The host bytes of the 4 KB logical page around `addr`, when every miss
+    // in it is served without changing the MMU (an ATC hit with its history
+    // bit set, or no translation), fills one longword of the cache from host
+    // memory and costs `cost`; else null. No side effect on the CPU.
+    const u8* pomNative030Page(u32 addr, PomPort030* ports, u32& cost) {
+        const auto& m = mmu.mmu030;
+        u32 phys = addr;
+        if (m.isEnabled()) {
+            const auto* e = m.lookup(addr, reg.sr.s ? 6 : 2, false);
+            if (!e || e->ci || m.pageMask() < 0xFFF) return nullptr;
+            phys = e->physical | (addr & m.pageMask());
+        } else if ((m.tt0 | m.tt1) & 0x8000) {
+            return nullptr;
+        }
+        phys &= ~0xFFFu;
+        PomPort030& p = ports[(phys >> 12) % kPomPorts030];
+        if (p.tag != (phys >> 12) + 1) p = pomNative030Port(phys);
+        if (!p.cost || (p.burst && (reg.cacr & moira::CACR::IBE))) return nullptr;
+        cost = p.cost;
+        return fillWindow(phys);
+    }
+    // pomNativeExit() for the 68030: `latch` is the longword at pc, the last
+    // one fetched, `penalty` the fills of the instruction completed at pc0Done.
+    void pomNativeExit030(u32 pc, u16 ird, u16 irc, u32 latch, u32 pc0Done, u32 prevPc0, int penalty,
+                          bool due) {
+        if constexpr (MOIRA_EMULATE_FC) fcl = moira::FC::USER_PROG;
+        reg.pc = pc;
+        queue.ird = ird;
+        queue.irc = irc;
+        readBuffer = irc;
+        *pomICache.latchAddr = pc & ~3u;
+        *pomICache.latchData = latch;
+        budget.penalty = penalty;
+        reg.ipl = ipl;
+        if (!due) {
+            reg.prev_pc0 = pc0Done;
+            reg.pc0 = pc - 2;
+            return;
+        }
+        reg.pc0 = pc0Done;
+        reg.prev_pc0 = prevPc0;
+        pomBatchDue(this);
+        reg.prev_pc0 = reg.pc0;
+        reg.pc0 = reg.pc - 2;
+    }
+
     // The host byte of a window address (the caller has established
     // pomDirectCoversSpan for the bytes it reads)
     const u8* pomDirectHostAt(u32 addr) const { return fetchWindow.host + (addr - fetchWindow.base); }

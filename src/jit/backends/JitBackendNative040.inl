@@ -62,6 +62,7 @@
 //     a taken branch: on a 68040 nothing ever sets it (readInstr() tracks
 //     fetches below the 68040 only, MoiraDataflow_cpp.h), so it is
 //     {~0, ~0} at every boundary and the flush is an identity.
+// (These are the 68040's; the 68030's are JitBackendNative030.inl's.)
 // Every quantity that is constant over a run (the program counters, the
 // prefetch queue's words, readBuffer, the function code, the penalty, the
 // instruction ATC's counter) is stored only at its exit, the state there
@@ -130,6 +131,16 @@ struct Guest040 {
     static constexpr bool kDirectSteps = true;
     // The runs make data accesses, through the data TLB
     static constexpr bool kHasData = true;
+    // Their fetches come from the core's fetch window; on a 68030 they go
+    // through the instruction cache (JitBackendNative030.inl)
+    static constexpr bool kICache = false;
+    // The words a compilation reads
+    struct Words {
+        CpuSeam& cpu;
+        bool covers(uint32_t addr, uint32_t words) const { return cpu.pomDirectCoversSpan(addr, words); }
+        uint16_t peek(uint32_t addr) const { return cpu.pomDirectPeek(addr); }
+        const uint8_t* hostAt(uint32_t addr) const { return cpu.pomDirectHostAt(addr); }
+    };
     static constexpr bool compilable(Op o) { return nativeCompilable(o); }
     static constexpr bool terminator(Op o) { return nativeTerminator(o); }
     static constexpr bool call(Op o) { return nativeCall(o); }
@@ -231,10 +242,13 @@ private:
     // A compiled run (or a refusal) of one logical address: kept for the
     // life of the code buffer, so that a run the hot index evicts is found
     // again without compiling it again
+    struct Long { uint32_t off, value; };   // offset in its 4 KB page
     struct Snap {
         uint32_t base = 0;           // the snapshot's lowest address (a followed BRA may go below pc0)
         uint16_t words = 0;          // snapshot length
         uint8_t bytes[2 * kMaxWords];
+        // 68030: every longword the run fetches, or was queued at its entry
+        std::vector<Long> longs;
     };
     // What an exit stub hands the common exit: the state after the
     // instruction just completed, as compiled (emit's Post)
@@ -247,9 +261,14 @@ private:
         uint8_t prev = 0;            // 0 prevPc0, 1 the CPU's, 2 lastPc0 after a back edge else the CPU's
         bool fclData = false;
         bool iplAfterCharge = false; // the instruction samples the IPL after its charge (BFxxx Dn)
+        // 68030 (exit030()):
+        bool pen = false;            // the instruction looked a longword up: its penalty is in w22
+        bool stale = false;          // left on a word that is not the snapshot's
+        uint32_t latch = 0;          // the longword at pc, the last fetched
     };
     struct RunRec {
         int (*code)(CpuSeam*) = nullptr;
+        uint32_t cost = 0;           // 68030: the cycles a miss costs, compiled in
         bool refused = false;        // nothing worth a run starts here
         // A run whose entries keep retiring nothing (its first instruction
         // refused every time, a device register's address): after kZeroLimit
@@ -371,13 +390,18 @@ private:
     static int runStep(CpuSeam& cpu) {
         int done = 0;
         auto* self = static_cast<NativeBackend*>(static_cast<Backend*>(cpu.pomDirectBackend));
+        // The instruction this loop left to the engine after a run: its next
+        // call is for that one, already looked up
+        if (self->declined_) { self->declined_ = false; return 0; }
         while (startable_[cpu.getIRD()]) {
             const int k = self->tryRun(cpu);
+            if (!k) { self->declined_ = done != 0; break; }
             done += k;
-            if (!k || cpu.getClock() >= cpu.pomDirectTarget || !cpu.pomJitIdle()) break;
+            if (cpu.getClock() >= cpu.pomDirectTarget || !cpu.pomJitIdle()) break;
         }
         return done;
     }
+    bool declined_ = false;
 
     int tryRun(CpuSeam& cpu) {
         const moira::Registers& r = cpu.pomReg();
@@ -399,23 +423,29 @@ private:
                 if (!slot) slot = std::make_unique<RunRec>();
                 rec = s.rec = slot.get();
             }
-            if (!compileRun(cpu, pc0, *rec)) {
-                if (!s.rec) return 0;   // the buffer was dropped
+            if (!compileAt(cpu, pc0, *rec, s)) {
+                if (!s.rec || !s.heat) return 0;   // the buffer was dropped, or not now
                 rec->refused = true; if constexpr (kStats) st_.refused++; return 0;
             }
             if constexpr (kStats) st_.compiled++;
         }
         if (rec->skip) [[unlikely]] { rec->skip--; return 0; }
         const Snap& sn = rec->snap;
+        const uint8_t* page = nullptr;   // 68030: the host bytes of its page
         if constexpr (G::kHasData) tlbSync(cpu);
-        if (!enterable(cpu, pc0, sn)) {
+        if constexpr (G::kICache) {
+            page = enterPage(cpu, pc0, *rec, s);
+            if (!page) { if constexpr (kStats) st_.notEnterable++; return 0; }
+        } else if (!enterable(cpu, pc0, sn)) {
     // The words changed under the run: compile again once hot
             if (!sameWords(cpu, pc0, sn)) { rec->code = nullptr; s.heat = 0; if constexpr (kStats) st_.invalid++; }
             if constexpr (kStats) st_.notEnterable++;
             return 0;
         }
         inRun_ = true;
-        const int k = enterRun(cpu, *rec);   // the emitter's way in (x86-64: its common prologue)
+        int k;
+        if constexpr (G::kICache) k = enterRun030(cpu, *rec, page);
+        else k = enterRun(cpu, *rec);   // the emitter's way in (x86-64: its common prologue)
         inRun_ = false;
         if (dropPending_) [[unlikely]] {
             // the flush the deadline handler asked for (flushAll()): rec and
@@ -425,6 +455,8 @@ private:
             dropAll();
             return k;
         }
+        if constexpr (G::kICache)
+            if (stale_ || !k) [[unlikely]] { stale_ = false; dropIfStale(*rec, s, page); }
         if (k) [[likely]] { rec->zeros = 0; rec->level = 0; }
         else if (++rec->zeros >= kZeroLimit) {
             rec->zeros = 0;
@@ -448,6 +480,51 @@ private:
         if (!cpu.pomDirectCoversSpanInline(s.base, s.words)) return false;
         if (cpu.getIRD() != snapWord(s, pc0) || cpu.getIRC() != snapWord(s, pc0 + 2)) return false;
         return std::memcmp(cpu.pomDirectHostAt(s.base), s.bytes, 2u * s.words) == 0;
+    }
+
+    // ── The 68030's entry (G::kICache) ──────────────────────────────────
+    // Its words are proved one longword at a time where the run fetches them
+    // (JitBackendNative030A64.inl): against the instruction cache on a hit,
+    // which stores do not update, against host memory on a miss. The entry
+    // proves what the first instruction finds: the queue, and the latch, which
+    // holds the longword of the queue's second word at every boundary (as it
+    // does after a loop's back edge).
+    static uint32_t hostLong(const uint8_t* page, uint32_t off) {
+        return uint32_t(page[off]) << 24 | uint32_t(page[off + 1]) << 16 | uint32_t(page[off + 2]) << 8 | page[off + 3];
+    }
+    std::array<CpuSeam::PomPort030, CpuSeam::kPomPorts030> ports_{};
+    mutable std::vector<Long> longs_;   // the longwords of the run being assembled
+    uint64_t icData_ = 0;               // the CPU's instruction cache (prepare())
+    bool stale_ = false;                // the last run left on a word that changed
+    // The run's page in host memory when it can be entered now, else null
+    const uint8_t* enterPage(CpuSeam& cpu, uint32_t pc0, RunRec& rec, Slot& s) {
+        if (!cpu.pomNative030Ready()) return nullptr;
+        uint32_t cost = 0;
+        const uint8_t* page = cpu.pomNative030Page(pc0, ports_.data(), cost);
+        if (!page) return nullptr;
+        const Snap& sn = rec.snap;
+        // longs[0] is the longword at pc0 + 2 (compileAt())
+        if (cpu.getIRD() != snapWord(sn, pc0) || cpu.getIRC() != snapWord(sn, pc0 + 2) ||
+            *cpu.pomICache.latchAddr != ((pc0 + 2) & ~3u) || *cpu.pomICache.latchData != sn.longs[0].value) {
+            dropIfStale(rec, s, page);
+            return nullptr;
+        }
+        if (cost != rec.cost) { drop(rec, s); return nullptr; }
+        return page;
+    }
+    static POM_DIRECT_INLINE int enterRun030(CpuSeam& cpu, const RunRec& r, const uint8_t* page) {
+        return reinterpret_cast<int (*)(CpuSeam*, const uint8_t*)>(reinterpret_cast<void*>(r.code))(&cpu, page);
+    }
+    void drop(RunRec& rec, Slot& s) {
+        rec.code = nullptr;
+        s.heat = 0;
+        if constexpr (kStats) st_.invalid++;
+    }
+    // A run is kept when it met an older word in the cache or the queue, and
+    // dropped when memory itself no longer holds its words
+    void dropIfStale(RunRec& rec, Slot& s, const uint8_t* page) {
+        for (const Long& l : rec.snap.longs)
+            if (hostLong(page, l.off) != l.value) { drop(rec, s); return; }
     }
 
     // ── Compilation ─────────────────────────────────────────────────────
@@ -477,6 +554,8 @@ private:
         unsigned cumD = 0;         // data cycles since the iteration began, left to the exit
         bool fclData = false;      // FC pins left at user data, not user program
         bool iplAfterCharge = false; // BFxxx Dn: its charge precedes its last prefetch
+        bool pen = false, stale = false;   // 68030 (PostRec)
+        uint32_t latch = 0;
     };
     enum class StubKind : uint8_t { Exit, Refuse0, Limit };
 
@@ -524,19 +603,29 @@ private:
             layoutOk_ = static_cast<void*>(static_cast<moira::Moira*>(&cpu)) == static_cast<void*>(&cpu) &&
                         L_.r > L_.clock && L_.pc > L_.clock && L_.irc > L_.clock &&
                         L_.flags > L_.clock && L_.penalty > L_.clock;
+            if constexpr (G::kICache) {
+                layoutOk_ = layoutOk_ && cpu.pomNative030Bind();
+                icData_ = reinterpret_cast<uint64_t>(cpu.pomICache.data);
+            }
             bufReady_ = layoutOk_ && buf_.reserve(codeBytes_);
         }
         return layoutOk_ && bufReady_;
     }
 
-    // What the emitter reads of a run: its address and its words
-    struct Run { uint32_t pc0; uint32_t base; uint16_t words; const uint8_t* bytes; };
+    // What the emitter reads of a run: its address and its words; on a 68030
+    // also its page in host memory and what a miss in it costs
+    struct Run {
+        uint32_t pc0; uint32_t base; uint16_t words; const uint8_t* bytes;
+        const uint8_t* page = nullptr; uint32_t cost = 0;
+        bool inPage(uint32_t addr) const { return (addr ^ pc0) < 0x1000u; }
+    };
+    using Words = typename G::Words;
 
     // An indexed operand in the 68020's full format stays with direct040
     // (and Moira), and so does a MOVE whose destination is indexed by the
     // register its source's (An)+ or -(An) moves (direct040's own refusals)
-    static bool extOk(CpuSeam& cpu, uint32_t pc, const DirectInstr& d) {
-        auto ext = [&](unsigned k) { return cpu.pomDirectPeek(pc + 2 + 2 * k); };
+    static bool extOk(const Words& mem, uint32_t pc, const DirectInstr& d) {
+        auto ext = [&](unsigned k) { return mem.peek(pc + 2 + 2 * k); };
         auto brief = [&](uint8_t mode, unsigned k) { return (mode != 6 && mode != 10) || !(ext(k) & 0x100); };
         if (d.op == Op::LeaG || d.op == Op::Jsr || d.op == Op::Jmp) return brief(d.mode, 0);
         if (!memoryOp(d.op)) return true;
@@ -549,8 +638,8 @@ private:
         }
         return true;
     }
-    static uint32_t callTarget(CpuSeam& cpu, uint32_t pc, Op o, uint16_t op) {
-        auto ext = [&](unsigned k) { return cpu.pomDirectPeek(pc + 2 + 2 * k); };
+    static uint32_t callTarget(const Words& mem, uint32_t pc, Op o, uint16_t op) {
+        auto ext = [&](unsigned k) { return mem.peek(pc + 2 + 2 * k); };
         if (o == Op::BsrB) return pc + 2 + uint32_t(int32_t(int8_t(op & 0xFF)));
         if (o == Op::BsrW) return pc + 2 + uint32_t(int32_t(int16_t(ext(0))));
         if (o == Op::BsrL) return pc + 2 + (uint32_t(ext(0)) << 16 | ext(1));
@@ -565,8 +654,31 @@ private:
         return 0;
     }
 
-    bool compileRun(CpuSeam& cpu, uint32_t pc0, RunRec& rec) {
+    // False with the slot's heat at 0: nothing wrong with the address, ask
+    // again once it is hot
+    bool compileAt(CpuSeam& cpu, uint32_t pc0, RunRec& rec, Slot& s) {
         if (!prepare(cpu)) return false;
+        if constexpr (G::kICache) {
+            uint32_t cost = 0;
+            const uint8_t* page = cpu.pomNative030Ready() ? cpu.pomNative030Page(pc0, ports_.data(), cost) : nullptr;
+            const Words mem{page, pc0 & ~0xFFFu};
+            // The queue may hold older words than memory (a stale line)
+            if (!page || !mem.covers(pc0, 2) || cpu.getIRD() != mem.peek(pc0) || cpu.getIRC() != mem.peek(pc0 + 2)) {
+                s.heat = 0;
+                return false;
+            }
+            rec.cost = cost;
+            longs_.clear();
+            for (const uint32_t a : {pc0 + 2, pc0}) longs_.push_back({a & 0xFFCu, hostLong(page, a & 0xFFCu)});
+            if (!compileRun(cpu, mem, pc0, rec)) return false;
+            rec.snap.longs = longs_;
+            return true;
+        } else {
+            return compileRun(cpu, Words{cpu}, pc0, rec);
+        }
+    }
+
+    bool compileRun(CpuSeam& cpu, const Words& mem, uint32_t pc0, RunRec& rec) {
         Snap& sn = rec.snap;
         // Decode from the window, as far as the run goes
         std::vector<Item> items;
@@ -576,19 +688,19 @@ private:
         // The snapshot's span [lo, hi): every item's words and the two after
         uint32_t lo = pc0, hi = pc0;
         for (int i = 0; i < kMaxInstrs; i++) {
-            if (!cpu.pomDirectCoversSpan(pc, 1)) break;
-            const uint16_t op = cpu.pomDirectPeek(pc);
+            if (!mem.covers(pc, 1)) break;
+            const uint16_t op = mem.peek(pc);
             DirectInstr d = decode(op);
             if (!compilable(d.op) && !terminator(d.op) && !(callOp(d.op) && i > 0)) break;
-            if (!cpu.pomDirectCoversSpan(pc, d.words + 2u)) break;   // its words and the two after
+            if (!mem.covers(pc, d.words + 2u)) break;   // its words and the two after
             const uint32_t nlo = pc < lo ? pc : lo;
             const uint32_t nhi = pc + 2u * d.words + 4 > hi ? pc + 2u * d.words + 4 : hi;
-            if ((nhi - nlo) / 2 > kMaxWords || !cpu.pomDirectCoversSpan(nlo, (nhi - nlo) / 2)) break;
+            if ((nhi - nlo) / 2 > kMaxWords || !mem.covers(nlo, (nhi - nlo) / 2)) break;
             if (memoryOp(d.op) && !nativeMode(d.mode)) break;
             if (d.op == Op::MoveMM && !nativeMode(d.dm)) break;
-            if (!extOk(cpu, pc, d)) break;
+            if (!extOk(mem, pc, d)) break;
             if ((d.op == Op::BsrB || d.op == Op::BsrW || d.op == Op::BsrL || d.op == Op::Jsr || d.op == Op::Jmp) &&
-                (callTarget(cpu, pc, d.op, op) & 1)) break;
+                (callTarget(mem, pc, d.op, op) & 1)) break;
             lo = nlo; hi = nhi;
             Item it;
             it.d = d; it.op = op; it.pc0 = pc; it.next = pc + 2u * d.words;
@@ -602,7 +714,7 @@ private:
                 // not taken the run goes on; after DBcc it ends; BRA to an
                 // even address no item of the run holds yet is followed
                 // (its words joining the snapshot), else it ends the run
-                const uint32_t t = branchTarget(cpu, it);
+                const uint32_t t = branchTarget(mem, it);
                 if (t == pc0) loop = true;
                 else if (d.op != Op::Dbcc && (it.op & 0x0F00) == 0) {
                     bool seen = (t & 1) != 0;
@@ -615,10 +727,21 @@ private:
             items.push_back(it);
             if (stop) break;
         }
-        // A BRA whose target the run could not take in ends it instead
-        if (!items.empty() && items.back().follow) {
-            Item& b = items.back();
-            b.follow = false; b.fetches = b.d.words; b.cumF = b.cumF - 2 + b.d.words;
+        for (;;) {
+            // A BRA whose target the run could not take in ends it instead
+            if (!items.empty() && items.back().follow) {
+                Item& b = items.back();
+                b.follow = false; b.fetches = b.d.words; b.cumF = b.cumF - 2 + b.d.words;
+            }
+            // 68030: a branch the run could only refuse when taken (a target
+            // odd or off its page), BRA or DBcc, is not in it
+            if constexpr (G::kICache)
+                if (!items.empty() && !loop && terminator(items.back().d.op)) {
+                    const Item& b = items.back();
+                    const uint32_t t = branchTarget(mem, b);
+                    if ((b.d.op == Op::Dbcc || b.d.imm == 0) && !mem.covers(t, 2)) { items.pop_back(); continue; }
+                }
+            break;
         }
         if (items.empty()) return false;
         if (items.size() < kMinItems && !loop) return false;   // a short run costs more to enter than it saves
@@ -628,14 +751,14 @@ private:
         for (const Item& o : items) { lo = o.pc0 < lo ? o.pc0 : lo; hi = o.next + 4 > hi ? o.next + 4 : hi; }
         sn.base = lo;
         sn.words = uint16_t((hi - lo) / 2);
-        std::memcpy(sn.bytes, cpu.pomDirectHostAt(lo), 2u * sn.words);
+        std::memcpy(sn.bytes, mem.hostAt(lo), 2u * sn.words);
         for (Item& o : items) o.firstExt = (o.pc0 + 2 - lo) / 2;
         if (cpu.getIRD() != items[0].op) return false;
 
         rec.posts.clear();
         if (!commons()) return false;
         std::vector<uint8_t>& code = code_;
-        if (!assemble(Run{pc0, lo, sn.words, sn.bytes}, items, loop, rec.posts, code)) return false;
+        if (!assemble(Run{pc0, lo, sn.words, sn.bytes, runPage(mem), rec.cost}, items, loop, rec.posts, code)) return false;
         if (buf_.used() + code.size() + 64 > codeBytes_) {
             // A run that no drop makes room for is refused; else every run
             // goes, and the next compilation starts an empty buffer
@@ -659,6 +782,9 @@ private:
         return true;
     }
 
+    static const uint8_t* runPage(const Words& mem) {
+        if constexpr (G::kICache) return mem.page; else return nullptr;
+    }
     static uint16_t word(const Run& s, unsigned i) { return uint16_t(s.bytes[2 * i] << 8 | s.bytes[2 * i + 1]); }
     // The cycles pomDirectEnd() charges (MOVEM: 4 more per register)
     static unsigned cyclesOf(const Run& s, const Item& it) {
@@ -667,13 +793,14 @@ private:
         return it.d.cycles;
     }
 
-    static uint32_t branchTarget(CpuSeam& cpu, const Item& it) {
+    static uint32_t branchTarget(const Words& mem, const Item& it) {
         if (it.d.op == Op::BccB) return it.pc0 + 2 + uint32_t(int32_t(int8_t(it.op & 0xFF)));
-        return it.pc0 + 2 + uint32_t(int32_t(int16_t(cpu.pomDirectPeek(it.pc0 + 2))));
+        return it.pc0 + 2 + uint32_t(int32_t(int16_t(mem.peek(it.pc0 + 2))));
     }
 
 #if defined(__aarch64__)
 #include "JitBackendNative040A64.inl"
+#include "JitBackendNative030A64.inl"
 #else
 #include "JitBackendNative040X64.inl"
 #endif
