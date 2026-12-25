@@ -63,11 +63,18 @@ deux phases, hors du chemin principal.
 **Reprendre ici (état au 2026-12-25, sur le M4 ; avant, 2026-12-23 sur l'hôte x86-64).**
 Le 2026-12-25 (`CHANGELOG.md` 2026-12-25) : JIT 68030 ouvert, étape S6a
 faite (chemin mémoire, correctif 25 : −34 % et −37 % sur `jit_bench_lcii`
-sous l'interpréteur). Suite, S6b : un pas direct pour le 68030 sur le
-modèle de `direct040`. À reprendre de `direct040` : le décodage, les
-drapeaux, l'échéance. À écrire : le fetch par le cache d'instructions
-(`ICache::served()`), les données par `DCache`, la pénalité de remplissage.
-`threaded` y perd 6 % contre l'interpréteur : le mesurer d'abord.
+sous l'interpréteur). Suite, S6b, d'après le profil d'après S6a (LC II,
+9 000 trames, interpréteur) : lecture des instructions 39 % (remplissage
+du cache 20,5, `readInstr` 18,3), instructions et répartition 27 %,
+écritures 13,5 %, lectures par `DCache` 13 %, périphériques 4,5 %. Un pas
+direct instruction par instruction garderait les 39 % : viser des suites
+compilées en code hôte sur le modèle de `native040`, qui comparent
+l'étiquette et les bits de validité du cache d'instructions une fois par
+ligne, et rendent la main à l'interpréteur sur un défaut. À reprendre :
+l'émetteur des opérations sur registres, l'échéance, les sorties. À
+écrire : la ligne de cache, les données par `DCache` puis l'ATC. Preuve :
+les jeux `jit_program_fuzz_030_*` et les locksteps des cartes 68030.
+`threaded` y perdait 6 % contre l'interpréteur avant S6a.
 Le 2026-12-24 (`CHANGELOG.md` 2026-12-24) : la jambe AArch64 due est faite
 et verte (locksteps et palier `m040` sous `native040`, palier
 `m040|m030|etalon|jit` en release sur `0d6a8ae6`) ; puis la charge
