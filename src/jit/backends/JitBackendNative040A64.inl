@@ -2,7 +2,7 @@
 // VERHILLE Arnaud — Copyright (C) 2026 — MIT (see LICENSE-MIT)
 //
 // ── native040's AArch64 emitter ──
-// Included by JitBackendNative040.inl inside Native040Backend's body, on
+// Included by JitBackendNative040.inl inside NativeBackend's body, on
 // AArch64 hosts: the members that turn a run's items into host code. The
 // run's contract, its compilation and its tables are that file's. The
 // charge, the counted data cycles and the out-of-line probe are the x86-64

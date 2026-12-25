@@ -2,7 +2,7 @@
 // VERHILLE Arnaud — Copyright (C) 2026 — MIT (see LICENSE-MIT)
 //
 // ── native040's x86-64 emitter ──
-// Included by JitBackendNative040.inl inside Native040Backend's body, on
+// Included by JitBackendNative040.inl inside NativeBackend's body, on
 // x86-64 hosts (System V: not Windows, cmake/Pom68kJitStage.cmake): the
 // members that turn a run's items into host code. The run's contract, its
 // compilation and its tables are that file's; this emitter follows the

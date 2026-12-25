@@ -9,6 +9,10 @@
 // emitter per host, included in the class's body below
 // (JitBackendNative040A64.inl, JitBackendNative040X64.inl).
 //
+// The class is a template on what the guest family decides (NativeBackend's
+// G): Guest040 below, whose contract is the rest of this comment, and
+// Guest030 (JitBackendNative030.inl).
+//
 // A RUN is a straight line of instructions direct040 runs, compiled for one
 // logical address once that address has been entered kHot times (or
 // POM68K_JIT_HOT): the register instructions (MOVEQ, MOVE/MOVEA between
@@ -107,34 +111,66 @@ constexpr std::array<bool, kNativeOps> nativeStartableTable() {
 constexpr std::array<bool, kNativeOps> kNativeStartable = nativeStartableTable();
 
 
-class Native040Backend final : public Direct040Backend {
-public:
-    const char* name() const override { return "native040"; }
-    const char* description() const override {
+// native040's guest: direct040's
+struct Guest040 {
+    static constexpr const char* kName = "native040";
 #if defined(__aarch64__)
-        return "AArch64 — direct040, with its register runs and loops compiled to host code";
+    static constexpr const char* kDescription =
+        "AArch64 — direct040, with its register runs and loops compiled to host code";
 #else
-        return "x86-64 — direct040, with its register runs and loops compiled to host code";
+    static constexpr const char* kDescription =
+        "x86-64 — direct040, with its register runs and loops compiled to host code";
 #endif
+    static constexpr uint32_t kFamilies = kGuest68040;
+    // Measured faster than direct040 on both hosts, its tiers green there
+    // (CHANGELOG 2026-12-22, 2026-12-24, 2026-12-25)
+    static constexpr uint32_t kAutoFamilies = kGuest68040;
+    // An instruction outside the runs takes direct040's step (its handlers
+    // are written against the 68040's boundary); without it, Moira's handler
+    static constexpr bool kDirectSteps = true;
+    // The runs make data accesses, through the data TLB
+    static constexpr bool kHasData = true;
+    static constexpr bool compilable(Op o) { return nativeCompilable(o); }
+    static constexpr bool terminator(Op o) { return nativeTerminator(o); }
+    static constexpr bool call(Op o) { return nativeCall(o); }
+};
+
+template <class G>
+class NativeBackend final : public Direct040Backend {
+public:
+    NativeBackend() {
+        if constexpr (!G::kDirectSteps) {
+            static const std::vector<uint8_t> table = [] {
+                std::vector<uint8_t> t(65536);
+                for (uint32_t o = 0; o < 65536; o++)
+                    t[o] = G::compilable(decoded_[o].op) || G::terminator(decoded_[o].op);
+                return t;
+            }();
+            startable_ = table.data();
+        }
     }
+    const char* name() const override { return G::kName; }
+    const char* description() const override { return G::kDescription; }
     bool usable() const override { return CodeBuffer::supported(); }
     BackendCaps caps() const override {
         BackendCaps c = Direct040Backend::caps();
         // nativeCode would turn the engine's block cache on (JitConfig):
         // the runs live on the direct step's path, not in blocks
         c.nativeCode = false;
-        // Measured faster than direct040 on both hosts, its tiers green
-        // there (CHANGELOG 2026-12-22, 2026-12-24, 2026-12-25)
-        c.autoFamilies = kGuest68040;
+        c.guestFamilies = G::kFamilies;
+        c.autoFamilies = G::kAutoFamilies;
         return c;
     }
     // One code buffer and one run table per CPU
     Backend* clone() const override {
-        auto* b = new Native040Backend();
+        auto* b = new NativeBackend();
         b->codeBytes_ = codeBytes_;
         return b;
     }
-    DirectStep directStep() const override { return &nativeStep; }
+    DirectStep directStep() const override {
+        if constexpr (G::kDirectSteps) return &nativeStep;
+        else return &runStep;
+    }
     // A flush asked while a run is on the host stack (inRun_: the only
     // callout that reaches a device is its exit at the deadline, exitAt()
     // → pomNativeExit() → the handler) is carried out when the run returns
@@ -173,13 +209,13 @@ private:
     bool inRun_ = false;         // a run is on the host stack (tryRun)
     bool dropPending_ = false;   // a flushAll() arrived then
 public:
-    ~Native040Backend() override {
+    ~NativeBackend() override {
         if (kStats && st_.looked)
-            std::fprintf(stderr, "[native040] looked %llu entered %llu zero %llu instrs %llu compiled %llu refused %llu invalid %llu notEnterable %llu\n",
+            std::fprintf(stderr, "[%s] looked %llu entered %llu zero %llu instrs %llu compiled %llu refused %llu invalid %llu notEnterable %llu\n", G::kName,
                 (unsigned long long)st_.looked, (unsigned long long)st_.entered, (unsigned long long)st_.zero,
                 (unsigned long long)st_.instrs, (unsigned long long)st_.compiled, (unsigned long long)st_.refused,
                 (unsigned long long)st_.invalid, (unsigned long long)st_.notEnterable);
-        if (kStats && st_.looked) std::fprintf(stderr, "[native040] evicted %llu drops %llu bytes %llu\n", (unsigned long long)st_.evicted, (unsigned long long)st_.drops, (unsigned long long)st_.bytes);
+        if (kStats && st_.looked) std::fprintf(stderr, "[%s] evicted %llu drops %llu bytes %llu\n", G::kName, (unsigned long long)st_.evicted, (unsigned long long)st_.drops, (unsigned long long)st_.bytes);
         if (kStats && st_.looked) for (int i = 0; i < 80; i++) if (opsZero_[i]) std::fprintf(stderr, "zero op %d %llu\n", i, (unsigned long long)opsZero_[i]);
         if (kStats && st_.looked) for (auto& [pc, n] : zeroPc_) if (n > 100000) std::fprintf(stderr, "zero pc %08x %llu\n", pc, (unsigned long long)n);
         if (kStats && st_.looked) for (int i = 0; i < 80; i++) if (opsLeft_[i]) std::fprintf(stderr, "left op %d %llu\n", i, (unsigned long long)opsLeft_[i]);
@@ -288,8 +324,8 @@ private:
         e.page = page;
         e.delta = reinterpret_cast<uintptr_t>(q) - (uintptr_t(page) << 12);
     }
-    static Native040Backend* self(CpuSeam* c) {
-        return static_cast<Native040Backend*>(static_cast<Backend*>(c->pomDirectBackend));
+    static NativeBackend* self(CpuSeam* c) {
+        return static_cast<NativeBackend*>(static_cast<Backend*>(c->pomDirectBackend));
     }
 
     void dropAll() {
@@ -313,7 +349,7 @@ private:
     // each call, as it already saw a run as one step.)
     static int nativeStep(CpuSeam& cpu) {
         int done = 0;
-        auto* self = static_cast<Native040Backend*>(static_cast<Backend*>(cpu.pomDirectBackend));
+        auto* self = static_cast<NativeBackend*>(static_cast<Backend*>(cpu.pomDirectBackend));
         for (;;) {
             const DirectInstr& d = decoded_[cpu.getIRD()];
             int k = 0;
@@ -326,6 +362,21 @@ private:
             done += k;
             if (cpu.getClock() >= cpu.pomDirectTarget || !cpu.pomJitIdle()) return done;
         }
+    }
+
+    // The same loop where the guest has no direct step (G::kDirectSteps): an
+    // instruction that starts no run is the engine's at once, told by one
+    // byte per opcode rather than by the decoded table.
+    static inline const uint8_t* startable_ = nullptr;
+    static int runStep(CpuSeam& cpu) {
+        int done = 0;
+        auto* self = static_cast<NativeBackend*>(static_cast<Backend*>(cpu.pomDirectBackend));
+        while (startable_[cpu.getIRD()]) {
+            const int k = self->tryRun(cpu);
+            done += k;
+            if (!k || cpu.getClock() >= cpu.pomDirectTarget || !cpu.pomJitIdle()) break;
+        }
+        return done;
     }
 
     int tryRun(CpuSeam& cpu) {
@@ -356,7 +407,7 @@ private:
         }
         if (rec->skip) [[unlikely]] { rec->skip--; return 0; }
         const Snap& sn = rec->snap;
-        tlbSync(cpu);
+        if constexpr (G::kHasData) tlbSync(cpu);
         if (!enterable(cpu, pc0, sn)) {
     // The words changed under the run: compile again once hot
             if (!sameWords(cpu, pc0, sn)) { rec->code = nullptr; s.heat = 0; if constexpr (kStats) st_.invalid++; }
@@ -429,9 +480,9 @@ private:
     };
     enum class StubKind : uint8_t { Exit, Refuse0, Limit };
 
-    static bool compilable(Op o) { return nativeCompilable(o); }
-    static bool terminator(Op o) { return nativeTerminator(o); }
-    static bool callOp(Op o) { return nativeCall(o); }
+    static bool compilable(Op o) { return G::compilable(o); }
+    static bool terminator(Op o) { return G::terminator(o); }
+    static bool callOp(Op o) { return G::call(o); }
     static bool memoryOp(Op o) {
         switch (o) {
             case Op::LdMove: case Op::LdMovea: case Op::LdTst: case Op::LdCmp: case Op::LdAdd:
@@ -627,5 +678,7 @@ private:
 #include "JitBackendNative040X64.inl"
 #endif
 };
+
+using Native040Backend = NativeBackend<Guest040>;
 
 #endif  // POM68K_NATIVE040
