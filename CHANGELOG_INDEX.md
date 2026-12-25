@@ -369,7 +369,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 - **2026-12-20** — [`direct040` forms the 68020 full-format indexed operand, memory-indirect JSR and MOVE #imm to -(An) and (d16,An) itself; `native040`'s run entry tests its TLB key in place; run chaining through a C++ helper measured neutral and left on its branch; the data-ATC hypothesis measured: true, and small](CHANGELOG.md#2026-12-20-fullext)
 - **2026-12-25** — [The 68030's time is its memory path: cache fills from host memory and inline ATC and cache hits take a third off the LC II, before any instruction is translated](CHANGELOG.md#2026-12-25-030-memory-path)
 - **2026-12-25 (second)** — [`auto` chooses `native040` for the 68040: the nightly on the AArch64 port is green on both architectures and under the sanitizers](CHANGELOG.md#2026-12-25-auto-native040)
-- **2026-12-25 (third)** — [`native030` runs the 68030's register instructions and branches in host code, filling the instruction cache itself: exact against the interpreter, about 3 % faster on the LC II](CHANGELOG.md#2026-12-25-native030-runs)
+- **2026-12-25 (third)** — [`native030` runs the 68030's register instructions and branches in host code, filling the instruction cache itself: exact against the interpreter, 6.5 % faster on the LC II bench at 3 000 frames and 7.3 % at 9 000](CHANGELOG.md#2026-12-25-native030-runs)
 
 ## MCU firmware LLE — Egret, Cuda, PIC, PG&E
 

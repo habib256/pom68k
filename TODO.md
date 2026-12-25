@@ -63,25 +63,19 @@ deux phases, hors du chemin principal.
 **Reprendre ici (état au 2026-12-25, sur le M4 ; avant, 2026-12-23 sur l'hôte x86-64).**
 Le 2026-12-25 (`CHANGELOG.md` 2026-12-25) : JIT 68030 ouvert, étape S6a
 faite (chemin mémoire, correctif 25 : −34 % et −37 % sur `jit_bench_lcii`
-sous l'interpréteur). Suite, S6b, d'après le profil d'après S6a (LC II,
-9 000 trames, interpréteur) : lecture des instructions 39 % (remplissage
-du cache 20,5, `readInstr` 18,3), instructions et répartition 27 %,
-écritures 13,5 %, lectures par `DCache` 13 %, périphériques 4,5 %. Un pas
-direct instruction par instruction garderait les 39 % : viser des suites
-compilées en code hôte sur le modèle de `native040`. Une suite ne peut pas
-rendre la main sur un défaut du cache d'instructions : mesuré le
-2026-12-25 par compteurs temporaires, 62 % des mots longs cherchés dans
-le cache y manquent sur 3 000 trames et 82 % sur 9 000 (le verrou d'un mot
-long mis à part), et l'écart le plus courant entre deux défauts est d'un
-mot. La suite doit donc faire le remplissage elle-même : étiquette, bits de
-validité, donnée connue à la compilation, pénalité, sous une traduction de
-page tenue par une clé (ATC, TC, TT, CACR, CIIN). `DCache` manque de même
-une lecture sur deux. Dire d'abord d'où vient ce taux (CIIN, pages non
-cachables ou boucles de plus de 256 octets). À reprendre :
-l'émetteur des opérations sur registres, l'échéance, les sorties. À
-écrire : la ligne de cache, les données par `DCache` puis l'ATC. Preuve :
-les jeux `jit_program_fuzz_030_*` et les locksteps des cartes 68030.
-`threaded` y perdait 6 % contre l'interpréteur avant S6a.
+sous l'interpréteur). S6b version 1 faite (`CHANGELOG.md`
+2026-12-25 (third)) : `native030` compile sur AArch64 les instructions sur
+registres et les branchements du 68030, sur demande seulement : −6,5 % et
+−7,3 % sur `jit_bench_lcii`. Les défauts du cache d'instructions viennent de
+boucles plus longues que ses 256 octets, jamais d'un refus. Suite : (1) les
+lectures mémoire vers un registre, par `DCache` puis l'ATC (estimées à 9 à
+13 % de gain au total, incertain : compter d'abord la part des lectures qui
+touchent les E/S ou manquent `DCache`) ; (2) écritures, BSR, JSR, RTS ;
+(3) les accroches d'échéance et de repos des autres cartes 68030 (RBV,
+Sonora et VASP par `src/Moira030Cpu.h`, puis IIfx, PowerBook et Duo), sans lesquelles aucune suite n'y est entrée ;
+(4) l'émetteur x86-64 ; (5) `auto` sur le 68030, au plus tôt quand (1) à (3)
+sont mesurées et le palier `m030` vert sous `native030`. Aucun gate ne tient
+les conditions `dataCycle.completed` et `fcSource` de `pomNative030Ready()`.
 Le 2026-12-24 (`CHANGELOG.md` 2026-12-24) : la jambe AArch64 due est faite
 et verte (locksteps et palier `m040` sous `native040`, palier
 `m040|m030|etalon|jit` en release sur `0d6a8ae6`) ; puis la charge

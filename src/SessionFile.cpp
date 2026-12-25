@@ -65,7 +65,7 @@ constexpr KeySpec kKeys[] = {
     {"backend", Target::Startup, Rule::Choice, option::JitBackend.name, false,
      // x64 and a64, the retired generators' names, stay accepted so that a
      // session saved by 0.3.5 opens: the engine falls back to auto on them
-     "auto|threaded|direct040|native040|x64|a64"},
+     "auto|threaded|direct040|native040|native030|x64|a64"},
     {"fpu", Target::Startup, Rule::InverseBoolean, option::NoFpu.name},
     {"firmware", Target::Argument, Rule::Firmware, kFirmwareOverrideOption,
      true},

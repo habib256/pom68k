@@ -48,6 +48,9 @@ struct Guest030 {
     static constexpr bool kDirectSteps = false;
     static constexpr bool kHasData = false;
     static constexpr bool kICache = true;
+    // One instruction already pays its entry: about 15 ns against 13 to 18
+    // saved (CHANGELOG 2026-12-25, native030's step)
+    static constexpr size_t kMinItems = 1;
     // The words a compilation reads: the page's, in host memory
     struct Words {
         const uint8_t* page;

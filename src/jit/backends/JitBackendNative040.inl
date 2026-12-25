@@ -134,6 +134,8 @@ struct Guest040 {
     // Their fetches come from the core's fetch window; on a 68030 they go
     // through the instruction cache (JitBackendNative030.inl)
     static constexpr bool kICache = false;
+    // A shorter run that is no loop costs more to enter than it saves
+    static constexpr size_t kMinItems = 2;
     // The words a compilation reads
     struct Words {
         CpuSeam& cpu;
@@ -205,7 +207,6 @@ private:
     static constexpr int kMaxWords = 256;
     static constexpr int kSlots = 32768;
     static constexpr uint16_t kHot = 16;
-    static constexpr size_t kMinItems = 2;
     static constexpr uint16_t kZeroLimit = 64;
     static constexpr uint32_t kZeroSkip = 256;
     static constexpr uint8_t kZeroLevels = 6;
@@ -387,12 +388,19 @@ private:
     // instruction that starts no run is the engine's at once, told by one
     // byte per opcode rather than by the decoded table.
     static inline const uint8_t* startable_ = nullptr;
+    // Three instructions in four start no run on an LC II: this test is all
+    // they pay, so the loop stays out of line (inlined here, its frame and
+    // constants cost each of them 5 % of the interpreter's time)
     static int runStep(CpuSeam& cpu) {
-        int done = 0;
         auto* self = static_cast<NativeBackend*>(static_cast<Backend*>(cpu.pomDirectBackend));
         // The instruction this loop left to the engine after a run: its next
         // call is for that one, already looked up
         if (self->declined_) { self->declined_ = false; return 0; }
+        if (!startable_[cpu.getIRD()]) return 0;
+        return runMore(cpu, self);
+    }
+    [[gnu::noinline]] static int runMore(CpuSeam& cpu, NativeBackend* self) {
+        int done = 0;
         while (startable_[cpu.getIRD()]) {
             const int k = self->tryRun(cpu);
             if (!k) { self->declined_ = done != 0; break; }
@@ -744,7 +752,7 @@ private:
             break;
         }
         if (items.empty()) return false;
-        if (items.size() < kMinItems && !loop) return false;   // a short run costs more to enter than it saves
+        if (items.size() < G::kMinItems && !loop) return false;
         if (items[0].pc0 != pc0) return false;
         // The snapshot: from the lowest item to the two words after the highest
         lo = pc0; hi = pc0;

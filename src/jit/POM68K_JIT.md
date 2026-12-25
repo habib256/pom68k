@@ -152,13 +152,13 @@
 > `src/jit/backends/JitBackendNative030.inl` is its 68030 policy, on
 > AArch64 hosts and on request only: register instructions, LEA, Bcc, BRA
 > and a taken DBcc, no data access, no call. Every other instruction is
-> Moira's handler under the engine's direct window loop, which alone costs
-> 2.0 % at 3 000 LC II frames and 2.7 % at 9 000. A run stays in one 4 KB
+> Moira's handler under the engine's direct window loop. A run stays in one 4 KB
 > page and makes its fetches through the emulated instruction cache
 > (`JitBackendNative030A64.inl`), each longword compared where it is
 > fetched, so that no store and no cache clear has to drop code. Gate:
-> `jit_run030_test`. On the LC II bench it is 3.7 % faster than the
-> interpreter at 3 000 frames and 2.7 % at 9 000 (`CHANGELOG.md` 2026-12-25
+> `jit_run030_test` and the `native030` fuzz sets and lockstep. On the
+> LC II bench it is 6.5 % faster than the interpreter at 3 000 frames and
+> 7.3 % at 9 000 (`CHANGELOG.md` 2026-12-25
 > (third)).
 
 A **second execution engine**, living beside the Moira interpreter and never

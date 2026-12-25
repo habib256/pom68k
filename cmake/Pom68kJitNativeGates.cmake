@@ -97,7 +97,40 @@ if(POM68K_JIT_NATIVE040 AND pom68k_target_arch MATCHES "^(aarch64|arm64|ARM64)$"
     target_link_libraries(jit_run030_test PRIVATE pom68k_core)
     add_test(NAME jit_run030_test COMMAND jit_run030_test)
     set_tests_properties(jit_run030_test PROPERTIES LABELS "jit;m030;unit" TIMEOUT 300)
+    # Random programs with the instruction cache on (--icache), FUZZ_CACR_FLUSH=0
+    # as on the V8 boards, whose CACR writes flush nothing
+    add_test(NAME jit_program_fuzz_030_native030_test COMMAND jit_program_fuzz --model 30 --batch --icache
+             --slices 200 --seeds 1000)
+    add_test(NAME jit_program_fuzz_030_native030_smc_test COMMAND jit_program_fuzz --model 30 --batch --icache
+             --smc --tracebit --savestate --seeds 1000)
+    add_test(NAME jit_program_fuzz_030_native030_modes_test COMMAND jit_program_fuzz --model 30 --batch --icache
+             --irq-timed --mmu --ext --seeds 1000)
+    add_test(NAME jit_program_fuzz_030_native030_debt_test COMMAND jit_program_fuzz --model 30 --batch --icache
+             --debt --irq-timed --seeds 500)
+    add_test(NAME jit_program_fuzz_030_native030_mmu_test COMMAND jit_program_fuzz --model 30 --batch --icache
+             --mmu --mmupage --mmuprot --mmutt --seeds 1000)
+    add_test(NAME jit_program_fuzz_030_native030_tinybuf_test COMMAND jit_program_fuzz --model 30 --batch --icache
+             --codebytes 8192 --seeds 1000)
+    set_tests_properties(jit_program_fuzz_030_native030_test
+                         jit_program_fuzz_030_native030_smc_test
+                         jit_program_fuzz_030_native030_modes_test
+                         jit_program_fuzz_030_native030_debt_test
+                         jit_program_fuzz_030_native030_mmu_test
+                         jit_program_fuzz_030_native030_tinybuf_test PROPERTIES
+                         LABELS "jit;m030;unit" TIMEOUT 600
+                         ENVIRONMENT "POM68K_JIT_BACKEND=native030;POM68K_JIT_HOT=1;FUZZ_CACR_FLUSH=0")
+    add_test(NAME jit_lockstep_030_native030_test COMMAND jit_lockstep_030_test 120000
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    set_tests_properties(jit_lockstep_030_native030_test PROPERTIES LABELS "jit;m030;unit" TIMEOUT 1800
+                         ENVIRONMENT "POM68K_JIT_BACKEND=native030;POM68K_JIT_HOT=1;POM68K_JIT_LOCKSTEP_BUDGET=8192;POM68K_JIT_LOCKSTEP_FINE_AT=110000")
 else()
     string(APPEND pom68k_absent_gates
-        "jit_run030_test\tunit,jit,m030,asset-none,host-native,scope-engine,tier-daily\n")
+        "jit_run030_test\tunit,jit,m030,asset-none,host-native,scope-engine,tier-daily\n"
+        "jit_program_fuzz_030_native030_test\tunit,jit,m030,asset-none,host-native,scope-engine,tier-daily\n"
+        "jit_program_fuzz_030_native030_smc_test\tunit,jit,m030,asset-none,host-native,scope-engine,tier-daily\n"
+        "jit_program_fuzz_030_native030_modes_test\tunit,jit,m030,asset-none,host-native,scope-engine,tier-daily\n"
+        "jit_program_fuzz_030_native030_debt_test\tunit,jit,m030,asset-none,host-native,scope-engine,tier-daily\n"
+        "jit_program_fuzz_030_native030_mmu_test\tunit,jit,m030,asset-none,host-native,scope-engine,tier-daily\n"
+        "jit_program_fuzz_030_native030_tinybuf_test\tunit,jit,m030,asset-none,host-native,scope-engine,tier-daily\n"
+        "jit_lockstep_030_native030_test\tunit,jit,m030,asset-required,host-native,scope-engine,tier-full\n")
 endif()

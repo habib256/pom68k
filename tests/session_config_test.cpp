@@ -105,7 +105,7 @@ void schema(const fs::path& root) {
 
     // Every backend the engine registers by name, and the two retired
     // generators a 0.3.5 session may still name
-    for (const char* backend : {"auto", "threaded", "direct040", "native040", "x64", "a64"}) {
+    for (const char* backend : {"auto", "threaded", "direct040", "native040", "native030", "x64", "a64"}) {
         const SessionParse named = parseSession(
             std::string("pom68k-session 1\nprofile = lcii\nbackend = ") + backend + "\n", source, all);
         check(named.session.has_value(), "a session naming a known backend opens");

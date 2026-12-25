@@ -133,3 +133,10 @@ jit_sst68040_fpu	unit,jit,asset-optional,host-any,scope-engine,tier-full
 jit_sst68040_fpu2	unit,jit,asset-optional,host-any,scope-engine,tier-full
 jit_sst68040_fpuh	unit,jit,asset-optional,host-any,scope-engine,tier-full
 jit_store_guard_a64_test	unit,jit,asset-none,host-a64,scope-engine,tier-daily
+jit_program_fuzz_030_native030_test	unit,jit,m030,asset-none,host-native,scope-engine,tier-daily
+jit_program_fuzz_030_native030_smc_test	unit,jit,m030,asset-none,host-native,scope-engine,tier-daily
+jit_program_fuzz_030_native030_modes_test	unit,jit,m030,asset-none,host-native,scope-engine,tier-daily
+jit_program_fuzz_030_native030_debt_test	unit,jit,m030,asset-none,host-native,scope-engine,tier-daily
+jit_program_fuzz_030_native030_mmu_test	unit,jit,m030,asset-none,host-native,scope-engine,tier-daily
+jit_program_fuzz_030_native030_tinybuf_test	unit,jit,m030,asset-none,host-native,scope-engine,tier-daily
+jit_lockstep_030_native030_test	unit,jit,m030,asset-required,host-native,scope-engine,tier-full

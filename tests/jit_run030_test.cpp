@@ -45,7 +45,9 @@ constexpr u32 kRam = 1u << 20;
 constexpr u32 kCode = 0x20000;      // logical; the MMU cases map it to kPhys
 constexpr u32 kPhys = 0x30000;
 constexpr u32 kTables = 0x40000;
-constexpr u32 kFast = 0x60000;      // a STERM port from here on, whatever Port says
+// A STERM port from here on, whatever Port says; 64 pages above kPhys, so that
+// both share one entry of the port memo (pomNative030Page)
+constexpr u32 kFast = 0x70000;
 constexpr u32 kStack = 0x18000;
 constexpr u32 kHandler = 0x1000;
 constexpr u32 kRestart = 0x1100;
@@ -423,6 +425,19 @@ void pageCases() {
         s.at = kCode + 0x1000 - 2 * u32(c.size()) + back;
         Rig r(("page end, " + std::to_string(back) + " bytes over").c_str(), s, c);
         r.sweep(); r.finish(Native::Some); }
+    // A conditional branch to the page's last words: at $FFE the second word
+    // fetched there is the next page's
+    for (const u32 to : {0xFFAu, 0xFFCu, 0xFFEu, 0x1000u})
+        for (const int mmu : {0, 12}) {
+            Setup s; s.mmu = mmu; s.at = kCode + 0xFD0;
+            // ADDQ.L #1,D0; BTST #0,D0; BNE.W to; ADDQ.L #1,D1; BRA.W back; NOPs; at `to`: ADDQ.L #1,D2; BRA.W back
+            const u32 at = to - 0xFD0;
+            Code c = {0x5280, 0x0800, 0x0000, 0x6600, u16(at - 8), 0x5281, 0x6000, u16(-14)};
+            c.resize(at / 2, 0x4E71);
+            c = c + Code{0x5282, 0x6000, u16(-int(at + 4)), 0x4E71, 0x4E71};
+            Rig r(("branch to page offset " + std::to_string(to) + (mmu ? ", MMU" : "")).c_str(), s, c);
+            r.sweep([&](int d) { if (d % 3) r.clearICache(); }); r.finish(Native::Some);
+        }
     // Both ways over a page boundary by branches
     {   Setup s; s.at = kCode + 0xFE0;
         // ADDQ.L #1,D0; BTST #0,D0; BNE.W +$30 (next page); ADDQ.L #1,D1; BRA.W back

@@ -635,7 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
-- [2026-12-25 (third) — `native030` runs the 68030's register instructions and branches in host code, filling the instruction cache itself: exact against the interpreter, about 3 % faster on the LC II](#2026-12-25-native030-runs)
+- [2026-12-25 (third) — `native030` runs the 68030's register instructions and branches in host code, filling the instruction cache itself: exact against the interpreter, 6.5 % faster on the LC II bench at 3 000 frames and 7.3 % at 9 000](#2026-12-25-native030-runs)
 - [2026-12-25 (second) — `auto` chooses `native040` for the 68040: the nightly on the AArch64 port is green on both architectures and under the sanitizers](#2026-12-25-auto-native040)
 - [2026-12-25 — The 68030's time is its memory path: cache fills from host memory and inline ATC and cache hits take a third off the LC II, before any instruction is translated](#2026-12-25-030-memory-path)
 - [2026-12-24 (second) — `native040`'s AArch64 emitter takes the x86-64 one's compact charge, counted data cycles and out-of-line probe: runs 35 % smaller, −15.6 % at 3 000 frames and −10.0 % at 8 000 on the M4](#2026-12-24-a64-density)
@@ -1536,9 +1536,9 @@ Newest first.
 ---
 
 <a id="2026-12-25-native030-runs"></a>
-## 2026-12-25 (third) — `native030` runs the 68030's register instructions and branches in host code, filling the instruction cache itself: exact against the interpreter, about 3 % faster on the LC II
+## 2026-12-25 (third) — `native030` runs the 68030's register instructions and branches in host code, filling the instruction cache itself: exact against the interpreter, 6.5 % faster on the LC II bench at 3 000 frames and 7.3 % at 9 000
 
-Stage S6b, version 1, steps 4 and 5 of its design: register instructions,
+Stage S6b, version 1: register instructions,
 LEA, Bcc, BRA and a taken DBcc, on AArch64 hosts and on request only
 (`POM68K_CPU_ENGINE=jit POM68K_JIT_BACKEND=native030`). No data access and
 no call. `auto` does not return it.
@@ -1565,13 +1565,40 @@ alone, not by a divergence.
 compiled at its first visit: 27 000 seeds in eight sets, no divergence, 352 of
 477 million instructions in runs. `jit_lockstep_030_test`: 120 000
 steps identical, compiled at first visit and at the default heat.
+After the change of step and of minimum length below, 65 000 more seeds on
+fresh ranges and both locksteps (120 000 and 400 000 steps) again without a
+divergence; two branch and port cases an independent check found missing are
+in `jit_run030_test`, their mutations red.
 
 **Speed**, LC II bench, M4, LTO and native tuning, one process, ABBA, three
 repeats, fingerprints `545ebd4be2674e00` and `09826a961bc4c2f1`: 6.83 s to
 6.57 s at 3 000 frames (−3.7 %, 28.5 % of the instructions in runs), 19.80 s
 to 19.26 s at 9 000 (−2.7 %, 25.0 %); load 1.5 to 2.1, arm spreads 0.6 % at
 most, floor 1.1 %. (A first measurement on a busy host, quoted in the
-commit, gave −3.1 % and −2.5 %.) Below the 5 % the design asks of a default.
+commit, gave −3.1 % and −2.5 %.)
+
+**The step's own cost.** An independent measurement then found the direct
+window loop at +7 % with no run at all, against +2 to +2.7 % when the backend
+was still empty: the compiler had inlined the run machinery into `runStep()`,
+and the three instructions in four that start no run paid its frame. The
+table test is now alone there and the loop out of line (`runMore()`). With
+several minimum run lengths, an entry costs about 15 ns and a compiled
+instruction saves 13 to 18: one instruction already pays, so the minimum goes
+from two to one. Same method, five repeats: 6.68 s to 6.25 s at 3 000 frames
+(−6.5 %), 19.45 s to 18.04 s at 9 000 (−7.3 %), arm spreads 0.9 % at most.
+
+**Where the misses come from** (counters since removed, fingerprints
+unchanged; LC II and Mac II, 3 000 and 9 000 frames). Never a refusal: no
+CIIN, no cache-inhibited page, no frozen cache; CACR clears are 0.06 % of the
+LC II's misses. The code that loops is longer than 256 bytes (a simulated
+4 KB cache misses 11 % instead of 62 %, a fully associative one of 256 bytes
+still 61 %), and the LC II's 16-bit port acknowledges no burst, so that each
+miss fills one longword. Register-only runs average 1.5 instructions there;
+with simple memory operands, 3.3 to 3.5 over 80 to 84 % of the instructions.
+
+**Limits.** On the V8 boards only: no other 68030 wrapper (RBV, Sonora, VASP,
+IIfx, PowerBook, Duo) has the deadline and idle hooks, so none enters a run. The guest workload is a boot and an
+idle Finder. `auto` keeps the interpreter for the 68030.
 
 <a id="2026-12-25-auto-native040"></a>
 ## 2026-12-25 (second) — `auto` chooses `native040` for the 68040: the nightly on the AArch64 port is green on both architectures and under the sanitizers
