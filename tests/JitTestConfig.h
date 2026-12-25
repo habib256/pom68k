@@ -10,6 +10,7 @@
 #include "JitStartupConfig.h"
 
 #include <cstdlib>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -27,6 +28,14 @@ inline jit::ResolvedConfig resolveFromEnvironment() {
     }
     return pom68k::resolveJitConfig(
         pom68k::StartupSnapshot(std::move(entries)));
+}
+
+// The backends that compile runs to host code (JitBackendNative040.inl). A
+// harness asked to judge one of them must have executed some of its
+// instructions: every refusal a run's entry makes is exact, so a backend
+// that refuses them all still reads "identical".
+inline bool compilesRuns(std::string_view backend) {
+    return backend == "native040" || backend == "native030";
 }
 
 }  // namespace testjit

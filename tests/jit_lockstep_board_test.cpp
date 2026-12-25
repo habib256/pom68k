@@ -283,6 +283,18 @@ int run(const char* name, std::function<std::unique_ptr<Mem>()> makeMem,
         std::printf("FAIL: [jit_lockstep_board] %s: the engine never ran (no block, no window)\n", name);
         return 1;
     }
+    // A backend that compiles runs must have executed instructions itself:
+    // the window's own count says only that Moira's handlers ran.
+    if (const uint64_t native = st.instrs - st.slowInstrs - st.windowInstrs - st.traceInstrs;
+        !self && testjit::compilesRuns(cpuJit->jit().backendName())) {
+        std::printf("[jit_lockstep_board] %s executed %llu instruction(s) itself\n",
+                    cpuJit->jit().backendName(), (unsigned long long)native);
+        if (native == 0) {
+            std::printf("[jit_lockstep_board] FAIL: the %s backend was never used\n",
+                        cpuJit->jit().backendName());
+            return 1;
+        }
+    }
     std::printf("[jit_lockstep_board] OK — %s: %ld steps identical (clock included), "
                 "%lld cycles, full RAM identical; fetch spans ref=%llu jit=%llu; "
                 "checkpoints with 040 TC.E %ld (fine tail %ld); "

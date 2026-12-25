@@ -19,6 +19,13 @@ Cpu030::Cpu030(V8Memory& mem, const jit::ResolvedConfig& jitConfig,
     jit_.setPeriphDeadline(&periphDeadline_, [](moira::Moira* cpu) {
         static_cast<Cpu030*>(cpu)->flushTicks();
     });
+    // ...and so may a run of several instructions (Engine::refreshDirectCharge),
+    // unless a tap listens to each sync(): the lockstep's peripheral trace or
+    // the peripheral statistics' doors.
+    jit_.setSyncTapsIdle([](void* self) {
+        const auto* cpu = static_cast<const Cpu030*>(self);
+        return !cpu->periphTraceFn_ && !cpu->periphStatsOn_;
+    }, this);
     // as020: the Macintosh LC profile — MAME maclc.cpp:342 runs the same
     // V8 machine on a 68020 (Apple HMMU part; the V8's $80FFFFFF decode
     // makes the HMMU translation a no-op for us). FPU socket empty by

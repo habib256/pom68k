@@ -29,7 +29,7 @@
 //   jit_program_fuzz [--model 0|20|30|40] [--seeds N] [--first S] [--extra S,S..]
 //                    [--len N] [--raw PERMILLE] [--slices N] [--budget CYCLES]
 //                    [-v] [--trace] [--shrink] [--bisect] [--watch-jit]
-//                    [--patch ADDR=WORD] [--progress] [--smc] [--irq] [--irq-timed] [--fpu] [--ext] [--ext2] [--lc040] [--sys] [--fpexc] [--savestate] [--dcache] [--mmu] [--mmuprot] [--mmutt] [--mmupage] [--tcflip] [--vmrte] [--devport] [--splitpage] [--overlay] [--overlaynow] [--pagecross] [--atcset] [--debt] [--fullext]
+//                    [--patch ADDR=WORD] [--progress] [--smc] [--irq] [--irq-timed] [--fpu] [--ext] [--ext2] [--lc040] [--sys] [--fpexc] [--savestate] [--dcache] [--mmu] [--mmuprot] [--mmutt] [--mmupage] [--tcflip] [--vmrte] [--devport] [--splitpage] [--overlay] [--overlaynow] [--pagecross] [--atcset] [--debt] [--fullext] [--icache]
 //
 // A failure prints the seed; `--first S --seeds 1 -v` replays it alone.
 // `--shrink` turns body instructions into NOPs while a divergence remains,
@@ -699,6 +699,12 @@ bool gMmuPage = false;  // --mmupage: with --mmu, a seeded page size (030 256 B-
 // charge is never below 2 (no cache discount on Dirk's core), so nothing
 // else reaches native040's chargeSlow() (TODO, S5)
 bool gDebt = false;
+// --icache (68030): each program starts with a seeded CACR, most of them with
+// the instruction cache on (load()). Without it a program runs with the cache
+// off until a random MOVEC turns it on, and a backend whose runs need the
+// cache enters almost none.
+bool gIcache = false;
+uint64_t gIcacheOn = 0;   // programs started with the cache on and not frozen
 // --fullext: indexed operands also in the 68020's full format (base and
 // index suppressed or not, base displacement null, word or long, memory
 // indirect), the PC-relative form in LEA/PEA, full-format JSR in --ext's
@@ -1528,6 +1534,16 @@ void load(FuzzCpu& cpu, moira::CPUModel model, const Program& p, uint32_t ramSee
     for (int i = 0; i < 7; i++) cpu.setA(i, kData);
     cpu.setVBR(0);
     cpu.setCACR(gDcache && model >= moira::CPUModel::M68EC040 ? 0x80008000 : 0);
+    if (gIcache) {
+        // [B] MC68030UM 6.3.1 (CACR): WA 13, DBE 12, ED 8, IBE 4, FI 1, EI 0.
+        // $3111 is what the System runs an LC II with; $0003 is frozen.
+        static constexpr uint32_t kCacr[] = {0x3111, 0x3111, 0x3111, 0x3111, 0x3111, 0x3111, 0x3111, 0x3111,
+                                             0x0111, 0x0111, 0x0111, 0x0001, 0x0001, 0x0001, 0x0003, 0x0000};
+        Rng cr{uint64_t(ramSeed) * 0xC2B2AE3D27D4EB4Full + 19};
+        const uint32_t cacr = kCacr[cr.below(16)];
+        cpu.setCACR(cacr);
+        gIcacheOn += (cacr & 3) == 1;
+    }
     if (gMmu) {
         // Identity map of the 16 MB bus through real descriptors, so every
         // access goes through the ATC, table walks and U/M write-backs.
@@ -1891,8 +1907,8 @@ void flushInRunDue(moira::Moira*) {
     f.cpu->deadline = f.cpu->getClock() + 150;
 }
 
-// Run by every set before its seeds, native040 only (its runs are the
-// host frames a flush could free): a loop compiled into a run whose
+// Run by every set before its seeds, for the backends that compile runs
+// (testjit::compilesRuns: a run is the host frame a flush could free): a loop compiled into a run whose
 // deadline handler calls Engine::flushAll() at every deadline. The backend
 // must carry no drop out while the run is on the host stack (its exit still
 // reads the run's posts, tryRun its record), carry every one out by the
@@ -1926,11 +1942,12 @@ int flushInRunPreflight(moira::CPUModel m, uint32_t family, jit::ResolvedConfig 
         c->setPC0(kCode);
         c->setIRD(0x5280);
         c->setIRC(0x5281);
+        if (m == moira::CPUModel::M68030) c->setCACR(1);   // its runs need the instruction cache on
         c->setFetchWindow(config.fetchWindow);
     }
     const auto engine = std::make_unique<jit::Engine>(*nat, hooks(nat.get()), family, config);
     jit::Engine& e = *engine;
-    if (!e.executionAvailable() || std::strcmp(e.backendName(), "native040") != 0) {
+    if (!e.executionAvailable() || !testjit::compilesRuns(e.backendName())) {
         why = std::string("backend ") + e.backendName();
         return 2;
     }
@@ -2049,6 +2066,7 @@ int main(int argc, char** argv) {
         else if (a == "--tcflip") gMmu = gTcFlip = true;
         else if (a == "--debt") gDebt = true;
         else if (a == "--fullext") gFullExt = true;
+        else if (a == "--icache") gIcache = true;
         else if (a == "--vmrte") gMmu = gMmuProt = gVmRte = true;
         else if (a == "--tracebit") gTraceBit = true;
         else if (a == "--t0only") gTraceBit = gT0Only = true;
@@ -2090,6 +2108,10 @@ int main(int argc, char** argv) {
     }
     if (gAtcSet && (model != 40 || gMmuPage || gTcFlip)) {
         std::fprintf(stderr, "--atcset needs --model 40 and 4 KB pages (no --mmupage, --tcflip)\n");
+        return 2;
+    }
+    if (gIcache && model != 30) {
+        std::fprintf(stderr, "--icache needs --model 30\n");
         return 2;
     }
     gModel = model;
@@ -2616,14 +2638,14 @@ int main(int argc, char** argv) {
         }
     }
     // --debt proves something only if the backend it judges took the
-    // stalled charge: native040 in a run, direct040 in its step (the
+    // stalled charge: native040 and native030 in a run, direct040 in its step (the
     // counters live on the core: a --savestate run keeps only the last core's)
     if (gDebt) {
         const std::string be = engine->backendName();
         std::printf("[jit_program_fuzz] debt: budgets set %llu, stalled charges: direct steps %llu, native runs %llu\n",
                     (unsigned long long)debts, (unsigned long long)nat->pomDirectStalls,
                     (unsigned long long)nat->pomNativeStalls);
-        if (debts == 0 || (be == "native040" && nat->pomNativeStalls == 0) ||
+        if (debts == 0 || (testjit::compilesRuns(be) && nat->pomNativeStalls == 0) ||
             (be == "direct040" && nat->pomDirectStalls == 0)) {
             std::printf("[jit_program_fuzz] FAIL: the %s backend never took the stalled charge\n", be.c_str());
             return 1;
@@ -2662,6 +2684,21 @@ int main(int argc, char** argv) {
                         engine->backendName(), cc.drops ? ", or never placed its shared code again" : "");
             return 1;
         }
+    }
+    // --icache proves something only if programs started with the cache on
+    if (gIcache) {
+        std::printf("[jit_program_fuzz] icache: %llu program loads with the cache on and not frozen\n",
+                    (unsigned long long)gIcacheOn);
+        if (gIcacheOn == 0) {
+            std::printf("[jit_program_fuzz] FAIL: no program started with the instruction cache on\n");
+            return 1;
+        }
+    }
+    // A backend that compiles runs and executed none was not judged
+    if (testjit::compilesRuns(engine->backendName()) && native == 0) {
+        std::printf("[jit_program_fuzz] FAIL: the %s backend executed no instruction itself\n",
+                    engine->backendName());
+        return 1;
     }
     // POM68K_JIT_REQUIRE_NATIVE (the jit-fast contract, as in
     // SstJitLockstep.h): on a native host a run that compiled nothing

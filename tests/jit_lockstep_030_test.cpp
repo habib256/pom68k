@@ -641,6 +641,18 @@ int main(int argc, char** argv) {
                     "— this gate proved nothing\n");
         return 1;
     }
+    // A backend that compiles runs must have executed instructions itself:
+    // the window's own count says only that Moira's handlers ran.
+    if (const uint64_t native = s.instrs - s.slowInstrs - s.windowInstrs - s.traceInstrs;
+        testjit::compilesRuns(cpuJit.jit().backendName())) {
+        std::printf("[jit_lockstep_030] %s executed %llu instruction(s) itself\n",
+                    cpuJit.jit().backendName(), (unsigned long long)native);
+        if (native == 0) {
+            std::printf("[jit_lockstep_030] FAIL: the %s backend was never used\n",
+                        cpuJit.jit().backendName());
+            return 1;
+        }
+    }
     // …and the sharper version of the same rule, which the first run of this
     // file failed: a gate can sit in the ROM power-on self test, compare two
     // interpreters for its whole budget and report green. Both thresholds
