@@ -68,9 +68,16 @@ sous l'interpréteur). Suite, S6b, d'après le profil d'après S6a (LC II,
 du cache 20,5, `readInstr` 18,3), instructions et répartition 27 %,
 écritures 13,5 %, lectures par `DCache` 13 %, périphériques 4,5 %. Un pas
 direct instruction par instruction garderait les 39 % : viser des suites
-compilées en code hôte sur le modèle de `native040`, qui comparent
-l'étiquette et les bits de validité du cache d'instructions une fois par
-ligne, et rendent la main à l'interpréteur sur un défaut. À reprendre :
+compilées en code hôte sur le modèle de `native040`. Une suite ne peut pas
+rendre la main sur un défaut du cache d'instructions : mesuré le
+2026-12-25 par compteurs temporaires, 62 % des mots longs cherchés dans
+le cache y manquent sur 3 000 trames et 82 % sur 9 000 (le verrou d'un mot
+long mis à part), et l'écart le plus courant entre deux défauts est d'un
+mot. La suite doit donc faire le remplissage elle-même : étiquette, bits de
+validité, donnée connue à la compilation, pénalité, sous une traduction de
+page tenue par une clé (ATC, TC, TT, CACR, CIIN). `DCache` manque de même
+une lecture sur deux. Dire d'abord d'où vient ce taux (CIIN, pages non
+cachables ou boucles de plus de 256 octets). À reprendre :
 l'émetteur des opérations sur registres, l'échéance, les sorties. À
 écrire : la ligne de cache, les données par `DCache` puis l'ATC. Preuve :
 les jeux `jit_program_fuzz_030_*` et les locksteps des cartes 68030.
