@@ -701,6 +701,9 @@ private:
             DirectInstr d = decode(op);
             if (!compilable(d.op) && !terminator(d.op) && !(callOp(d.op) && i > 0)) break;
             if (!mem.covers(pc, d.words + 2u)) break;   // its words and the two after
+            // ... which do not end the address space: `next + 4` would be 0,
+            // below every other bound of the snapshot
+            if (pc + 2u * d.words + 4 < pc) break;
             const uint32_t nlo = pc < lo ? pc : lo;
             const uint32_t nhi = pc + 2u * d.words + 4 > hi ? pc + 2u * d.words + 4 : hi;
             if ((nhi - nlo) / 2 > kMaxWords || !mem.covers(nlo, (nhi - nlo) / 2)) break;
