@@ -9,9 +9,10 @@
 // Never `auto`'s choice (kAutoFamilies): POM68K_JIT_BACKEND=native030 with
 // POM68K_CPU_ENGINE=jit asks for it.
 //
-// A run holds register instructions, LEA, and the branches: a Bcc not taken
+// A run holds register instructions, LEA, data reads into a register or
+// tested (through the emulated data cache), and the branches: a Bcc not taken
 // goes on, a BRA is followed, a taken Bcc or DBcc ends it or loops it. No
-// data access, no call; not BFxxx Dn, nor DBcc's two exits, which charge
+// store, no call; not BFxxx Dn, nor DBcc's two exits, which charge
 // before their last fetch. Every word it can fetch lies in the 4 KB logical
 // page of its first instruction.
 //
@@ -29,8 +30,15 @@
 //     that changes nothing, or none, not cache-inhibited; its host memory;
 //     its port not inhibiting (CIIN), not bursting, and costing what the run
 //     was compiled with (CpuSeam::pomNative030Page()). Nothing in a run
-//     changes any of these: it makes no data access and a device runs only
-//     from the deadline handler, after which it returns.
+//     changes any of these: its data reads change nothing but the data
+//     cache (below), and a device runs only from the deadline handler, after
+//     which it returns.
+//   * a data read: the data cache on (at entry), the longword in it, or
+//     CpuSeam::pomNative030Read()'s proof that Moira's own read of it would
+//     only insert it from host memory; else (a device, an inhibited page, an
+//     ATC entry to look for) the run ends before the instruction. A read
+//     costs nothing beyond its instruction's cycles, hit or miss. With the
+//     data cache off, a run that holds a read is not entered at all.
 //   * the supervisor bit: read at entry, part of every tag.
 //   * the batched charge and no trace, as native040.
 // Stored at the exit alone: the counters, the queue, the latch, readBuffer,
@@ -71,6 +79,11 @@ struct Guest030 {
             case Op::ExgDA: case Op::LeaAi: case Op::LeaDi: case Op::LeaG: case Op::Nop:
             case Op::ImmD: case Op::MoveImm: case Op::SccD: case Op::BitImD: case Op::BitDD:
             case Op::ShiftD:
+            // a data operand read into a register or tested, outside
+            // program space
+            case Op::LdMove: case Op::LdMovea: case Op::LdTst: case Op::LdCmp: case Op::LdAdd:
+            case Op::LdSub: case Op::LdAnd: case Op::LdOr: case Op::CmpaM: case Op::CmpiM:
+            case Op::BtstImM: case Op::BtstDnM:
                 return true;
             default:
                 return false;

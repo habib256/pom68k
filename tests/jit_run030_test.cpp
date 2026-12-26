@@ -48,12 +48,21 @@ constexpr u32 kTables = 0x40000;
 // A STERM port from here on, whatever Port says; 64 pages above kPhys, so that
 // both share one entry of the port memo (pomNative030Page)
 constexpr u32 kFast = 0x70000;
+constexpr u32 kData = 0x10000;       // the operands of the data cases, and the page after
+// The last megabyte of the address space is the RAM again, as host memory too
+constexpr u32 kTop = 0u - kRam;
 constexpr u32 kStack = 0x18000;
 constexpr u32 kHandler = 0x1000;
 constexpr u32 kRestart = 0x1100;
 
 // What terminates a bus cycle, by physical address
-struct Port { u8 dsack = moira::DSACK_16, sterm = 0; bool ciin = false; bool split = false; };
+struct Port {
+    u8 dsack = moira::DSACK_16, sterm = 0;
+    bool ciin = false;
+    bool split = false;
+    u32 inhibited = ~0u;             // the one page whose device asserts CIIN
+    u32 device = ~0u;                // the one page that is not host memory
+};
 
 class Cpu : public MoiraCompat {
 public:
@@ -76,16 +85,20 @@ public:
     void sync(int cycles) override { clock += cycles; if (clock >= deadline) due(); }
     void forgetHistory() { for (auto& e : mmu.mmu030.atc) e.history = false; }
 private:
-    u8 read8(u32 a) const override { return ram[a & (kRam - 1)]; }
-    u16 read16(u32 a) const override { return word(a); }
+    // A device's register is a clock: what it answers says when it was read
+    bool isDevice(u32 a) const { return (a & ~0xFFFu) == port.device; }
+    u8 read8(u32 a) const override { return isDevice(a) ? u8(getClock() >> 1) : ram[a & (kRam - 1)]; }
+    u16 read16(u32 a) const override { return isDevice(a) ? u16(getClock() >> 1) : word(a); }
     void write8(u32 a, u8 v) const override { const_cast<Cpu*>(this)->ram[a & (kRam - 1)] = v; }
     void write16(u32 a, u16 v) const override { write8(a, u8(v >> 8)); write8(a + 1, u8(v)); }
     bool odd(u32 a) const { return port.split && (a & 0x800); }
     u8 dsack(u32 a) const override { return a >= kFast ? moira::DSACK_32 : odd(a) ? moira::DSACK_16 : port.dsack; }
     u8 sterm(u32 a) const override { return a >= kFast ? moira::STERM : port.sterm; }
-    bool ciin(u32) const override { return port.ciin; }
+    bool ciin(u32 a) const override { return port.ciin || (a & ~0xFFFu) == port.inhibited; }
     const u8* fetchSpan(u32 phys, u32& len) const override {
-        len = phys < kRam ? kRam - phys : 0;
+        if (phys >= kTop) phys &= kRam - 1;
+        const u32 end = phys < port.device ? std::min(kRam, port.device) : kRam;
+        len = phys < end && (phys & ~0xFFFu) != port.device ? end - phys : 0;
         return len ? ram.data() + phys : nullptr;
     }
 };
@@ -96,12 +109,14 @@ struct Setup {
     Port port;
     int mmu = 0;                     // 0 off, else the page size's log2
     bool ciPage = false;             // the code page's CI bit
+    u32 ciData = ~0u;                // another page's
     u32 tt0 = 0;
     u32 at = kCode;
     int slices = 0;                  // slice lengths swept (0: the default)
+    bool m040 = false;               // a 68040 under native040, whose runs share the compiler
 };
 
-enum class Native { Some, None };
+enum class Native { Some, None, Most };
 
 struct Rig {
     std::unique_ptr<Cpu> ref = std::make_unique<Cpu>(), nat = std::make_unique<Cpu>();
@@ -112,6 +127,7 @@ struct Rig {
 
     Rig(const char* n, const Setup& setup, const std::vector<u16>& code) : name(n), s(setup) {
         for (Cpu* c : {ref.get(), nat.get()}) {
+            if (s.m040) c->setModel(moira::CPUModel::M68040);
             for (u32 v = 0; v < 256; v++) c->put32(4 * v, kHandler);
             c->put32(0, kStack);
             c->put32(4, s.at);
@@ -134,7 +150,7 @@ struct Rig {
         }
         nat->setFetchWindow(true);
         jit::ResolvedConfig config = testjit::resolveFromEnvironment();
-        config.backend = "native030";
+        config.backend = s.m040 ? "native040" : "native030";
         config.fetchWindow = true;
         config.blockCache = false;
         config.hot = 1;
@@ -142,10 +158,11 @@ struct Rig {
         jit::MemoryHooks h;
         h.self = nat.get();
         h.codeSpan = [](void* c, u32 p, u32& len) -> const u8* {
+            if (p >= kTop) p &= kRam - 1;
             len = p < kRam ? kRam - p : 0;
             return len ? static_cast<Cpu*>(c)->ram.data() + p : nullptr;
         };
-        engine = std::make_unique<jit::Engine>(*nat, h, jit::kGuest68030, config);
+        engine = std::make_unique<jit::Engine>(*nat, h, s.m040 ? jit::kGuest68040 : jit::kGuest68030, config);
         engine->setEnabled(true);
         engine->setPeriphDeadline(&nat->deadline, [](moira::Moira* c) { static_cast<Cpu*>(c)->due(); });
         engine->setSyncTapsIdle([](void*) { return true; }, nat.get());
@@ -160,7 +177,7 @@ struct Rig {
             const u32 log = j << ps;
             const bool code = log + page > kCode && log < kCode + 0x4000;
             const u32 phys = code ? log - kCode + kPhys : log;
-            c.put32(kTables + 0x1000 + 4 * j, phys | (code && s.ciPage ? 0x40 : 0) | 1);
+            c.put32(kTables + 0x1000 + 4 * j, phys | ((code && s.ciPage) || log == s.ciData ? 0x40 : 0) | 1);
         }
         c.setCRP(u64(0x7FFF0002) << 32 | kTables);
         c.setTC(0x80000000u | ps << 20 | 8u << 16 | 4u << 12 | tib << 8);
@@ -239,10 +256,13 @@ struct Rig {
         const u64 n = native(), all = engine->stats().instrs.load();
         if (failed) return;
         // Some: a tenth of what ran at least, so that the case met its runs
-        const bool ok = want == Native::None ? n == 0 : n * 10 >= all;
+        // Most: nearly all, so that its reads were in them
+        const bool ok = want == Native::None   ? n == 0
+                        : want == Native::Most ? n * 10 >= all * 9
+                                               : n * 10 >= all;
         if (!ok) {
             std::printf("FAIL: [jit_run030] %s: %llu of %llu instructions in runs, %s expected\n", name.c_str(),
-                        (unsigned long long)n, (unsigned long long)all, want == Native::None ? "none" : "a tenth");
+                        (unsigned long long)n, (unsigned long long)all, want == Native::None ? "none" : want == Native::Most ? "nine tenths" : "a tenth");
             failures++;
             return;
         }
@@ -520,6 +540,135 @@ void branchCases() {
         r.sweep(); r.finish(Native::Some); }
 }
 
+// Data reads at every mode, size and alignment, from kData + `at` on; the
+// second longword of an operand is in the next page when `at` is $FFE
+Code reads(u32 at) {
+    const u32 a = kData + at;
+    return looped({
+        0x43F9, u16(a >> 16), u16(a),       // LEA a.L,A1
+        0x7405,                             // MOVEQ #5,D2
+        0x2611,                             // MOVE.L (A1),D3
+        0x4A51,                             // TST.W (A1)
+        0x2A69, 0x0003,                     // MOVEA.L 3(A1),A5
+        0x3869, 0x0001,                     // MOVEA.W 1(A1),A4
+        0x1031, 0x2004,                     // MOVE.B 4(A1,D2.W),D0
+        0x2029, 0x0102,                     // MOVE.L $102(A1),D0
+        0x2219, 0x3219, 0x1219,             // MOVE.L/.W/.B (A1)+,D1
+        0x1821, 0x3821, 0x2821,             // MOVE.B/.W/.L -(A1),D4
+        0xB251,                             // CMP.W (A1),D1
+        0xBBD1,                             // CMPA.L (A1),A5
+        0xB878, 0x2468,                     // CMP.W $2468.W,D4
+        0xB831, 0x2008,                     // CMP.B 8(A1,D2.W),D4
+        0xD691, 0x9651, 0xC611, 0x8691,     // ADD.L, SUB.W, AND.B, OR.L (A1),D3
+        0x0C91, 0x1234, 0x5678,             // CMPI.L #$12345678,(A1)
+        0x0CA9, 0x0001, 0x0203, 0x0010,     // CMPI.L #$10203,$10(A1)
+        0x0CB9, 0x0102, 0x0304, u16(a >> 16), u16(a + 0x20),   // CMPI.L #$1020304,a+$20.L
+        0x0829, 0x0003, 0x0007,             // BTST #3,7(A1)
+        0x0511,                             // BTST D2,(A1)
+        0x101F, 0x554F,                     // MOVE.B (A7)+,D0; SUBQ.W #2,A7
+    });
+}
+
+void dataCases() {
+    auto fill = [](Rig& r) {
+        r.both([](Cpu& c) { for (u32 i = 0; i < 0x2000; i += 2) c.put(kData + i, u16(i * 0x6D2B + 0x1357)); });
+    };
+    // Stores no cache is told of (a DMA's): a cached longword is served old;
+    // then clears, of the whole cache and of one longword
+    auto moves = [](Rig& r, u32 at) {
+        return [&r, at](int d) {
+            r.both([&](Cpu& c) {
+                c.put(kData + at + 2 * (u32(d) % 9), u16(d * 0x1D3));
+                if (d % 4 == 1) c.setCACR(r.s.cacr | 0x800);
+                if (d % 4 == 2) c.setCACR(r.s.cacr | 8);
+                if (d % 4 == 3) { c.setCAAR(kData + at + 4 * (u32(d) % 5)); c.setCACR(r.s.cacr | 0x400); }
+            });
+        };
+    };
+    for (const u32 at : {0x40u, 0x41u, 0x42u, 0x43u})
+        for (const u32 cacr : {0x101u, 0x301u, 0x2101u}) {        // ED; + FD; + WA
+            Setup s; s.cacr = cacr; s.at = kCode + 0x80 + (cacr == 0x301 ? 2 : 0);
+            Rig r(("reads at +" + std::to_string(at) + (cacr == 0x301 ? ", frozen" : cacr == 0x2101 ? ", WA" : "")).c_str(), s, reads(at));
+            fill(r); r.sweep(moves(r, at)); r.finish(Native::Most); }
+    // Off, a read is the bus's, at the port's cost
+    {   Setup s; s.at = kCode + 0x80;
+        Rig r("data cache off", s, reads(0x42)); fill(r); r.sweep(); r.finish(Native::None); }
+    // Both modes read the same longwords, under their own tags
+    for (const int mmu : {0, 12}) {
+        Setup s; s.cacr = 0x101; s.mmu = mmu; s.at = kCode + 0x80;
+        Rig r(mmu ? "reads, mode flips, MMU" : "reads, mode flips", s, reads(0x42)); fill(r);
+        r.both([](Cpu& c) { for (u32 i = 0; i < 16; i += 2) c.put(kStack - 0x1000 + i, 0x4321); });
+        r.sweep([&](int d) { r.both([&](Cpu& c) { c.put(kData + 0x42, u16(d)); }); if (d % 3 == 0) r.flipSuper(); });
+        r.finish(mmu ? Native::Some : Native::Most); }
+    // Over a page's end, the next page like it, inhibited by either side, or
+    // a device's
+    for (const int mmu : {0, 12, 13})
+        for (int k = 0; k < 4; k++) {
+            if (k == 1 && !mmu) continue;
+            Setup s; s.cacr = 0x101; s.mmu = mmu; s.at = kCode + 0x80;
+            const u32 end = mmu == 13 ? 0x2000u : 0x1000u;
+            if (k == 1) s.ciData = kData + end;
+            if (k == 2) s.port.inhibited = kData + end;
+            if (k == 3) s.port.device = kData + end;
+            static const char* n[] = {"plain", "cache-inhibited", "CIIN", "a device"};
+            Rig r(("reads over a page, MMU " + std::to_string(mmu) + ", next " + n[k]).c_str(), s, reads(end - 2));
+            fill(r); r.sweep(moves(r, end - 2)); r.finish(k ? Native::Some : Native::Most); }
+    // The operand's own page inhibited; its ATC entry gone, or its history
+    // (the instruction cache cleared too: a fetch it serves asks for no
+    // translation, so nothing would make the code page provable again); or
+    // the page turned inhibited and back, its longwords cached by the other mode
+    for (int k = 0; k < 5; k++) {
+        Setup s; s.cacr = 0x101; s.mmu = 12; s.at = kCode + 0x80;
+        if (k == 0) s.ciData = kData;
+        if (k == 1) s.port.inhibited = kData;
+        static const char* n[] = {"cache-inhibited page", "CIIN", "ATC flushed", "history cleared", "CI comes and goes"};
+        Rig r((std::string("reads, ") + n[k]).c_str(), s, reads(0x42)); fill(r);
+        r.sweep([&](int d) {
+            r.both([&](Cpu& c) {
+                if (d % 2 && k < 4) c.setCACR(r.s.cacr | 0x800);
+                if (k >= 2) c.setCACR(r.s.cacr | 8);
+                if (k == 2 && d % 16 == 0) c.mmu.mmu030.atcFlush();
+                if (k == 3 && d % 16 == 0) c.forgetHistory();
+                if (k == 4 && d % 8 == 0) {
+                    c.put32(kTables + 0x1000 + 4 * (kData >> 12), kData | (d % 16 ? 0x40 : 0) | 1);
+                    c.mmu.mmu030.atcFlush();
+                }
+            });
+            if (k == 4 && d % 8 == 0) r.flipSuper();
+        });
+        r.finish(Native::Some); }
+    // A burst fills four longwords: Moira's
+    {   Setup s; s.cacr = 0x1101; s.port = kBurst; s.at = kCode + 0x80;
+        Rig r("reads, burst", s, reads(0x42)); fill(r); r.sweep(moves(r, 0x42)); r.finish(Native::Some); }
+    // An address whose words changed under the run, both caches empty: the
+    // old address must not reach the data cache
+    for (const u32 off : {0u, 2u}) {
+        Setup s; s.cacr = 0x101; s.at = kCode + 0x100 + off;
+        Rig r(off ? "a read's address changes, +2" : "a read's address changes", s,
+              looped({0x5280, 0x2239, u16(kData >> 16), u16(kData & 0xFFFF), 0x5281, 0x5282}));
+        fill(r);
+        r.sweep([&](int d) {
+            if (d % 4) return;
+            r.patch(s.at + 6, u16((kData & 0xFFFF) + 4 * (u32(d) % 64)));
+            r.both([&](Cpu& c) { c.setCACR(s.cacr | 0x808); });
+        });
+        r.finish(Native::Some); }
+}
+
+// A run that ends `tail` words before the end of the address space, on a JMP
+// no run holds: with two, the address after the words it leaves in the queue
+// is 0 (CHANGELOG 2026-12-26)
+void topCases() {
+    for (const bool m040 : {false, true})
+        for (const u32 tail : {2u, 3u, 4u}) {
+            Code c{0x207C, 0, 0, 0x5280, 0x5281, 0x4840, 0x5282, 0x5283, 0x4ED0};   // MOVEA.L #start,A0; ...; JMP (A0)
+            for (u32 i = 1; i < tail; i++) c.push_back(u16(0x7001 + i));
+            Setup s; s.m040 = m040; s.at = 0u - 2 * u32(c.size());
+            c[1] = u16(s.at >> 16); c[2] = u16(s.at);
+            Rig r((std::string(m040 ? "68040, " : "") + "end of the address space, " + std::to_string(tail)).c_str(), s, c);
+            r.sweep(); r.finish(Native::Some); }
+}
+
 }  // namespace
 
 int main() {
@@ -533,6 +682,8 @@ int main() {
     wordCases();
     pageCases();
     branchCases();
+    dataCases();
+    topCases();
     if (failures) {
         std::printf("FAIL: [jit_run030] %d case(s) failed\n", failures);
         return 1;

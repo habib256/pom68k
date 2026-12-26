@@ -7,7 +7,8 @@
 // with an instruction cache (G::kICache). What a run may assume of it is
 // JitBackendNative030.inl's comment.
 //
-// w22 the penalty of the last instruction that looked a longword up, w25 the
+// x22 the penalty of the last instruction that had one (its fills, and
+// compareLess()'s cycle: signed), w25 the
 // cache tag of the run's 256-byte block (its address bits and the live
 // supervisor bit), x26 the cache's data[0], x27 the host byte 0 of the run's
 // 4 KB page, [sp, #kSumIn] x28 at entry.
@@ -50,9 +51,12 @@
     // are the values already there. No branch on it, a miss being as
     // frequent as a hit (measured, TODO.md § 68030).
     // (`stale()` makes that exit's label.)
+    // (`prove`: the proof alone, nothing made.)
     template <class Stale>
-    bool fetches(Asm& a, const Run& s, Fetch& f, uint32_t addr, unsigned words, Stale stale) const {
-        struct Need { uint32_t at; bool tagKnown, sameLine; } need[2];
+    bool fetches(Asm& a, const Run& s, Fetch& f, uint32_t addr, unsigned words, Stale stale,
+                 bool prove = false) const {
+        // `line`: the first of them in its cache line, whose registers it shares
+        struct Need { uint32_t at; bool tagKnown; unsigned line; } need[3];
         unsigned n = 0;
         for (unsigned i = 0; i < words; i++) {
             const uint32_t at = (addr + 2 * i) & ~3u, block = at & ~0xFFu;
@@ -64,9 +68,9 @@
             auto& line = f.line[at >> 4 & 15];
             const uint8_t bit = uint8_t(1u << (at >> 2 & 3));
             if (line.block == block && (line.valid & bit)) continue;
-            // (two longwords at most, and side by side: an instruction in
-            // scope has three words)
-            need[n] = {at, line.block == block, n && (need[0].at & ~15u) == (at & ~15u)};
+            // (three longwords at most, side by side: an instruction in
+            // scope has five words)
+            need[n] = {at, line.block == block, n && (need[n - 1].at & ~15u) == (at & ~15u) ? need[n - 1].line : n};
             n++;
             if (line.block != block) line = {block, 0};
             line.valid |= bit;
@@ -75,12 +79,12 @@
         const int staleL = stale();
         // Per longword: the line's valid bytes, its wanted tag, the
         // snapshot's value, its penalty. Scratch: w10, w12, w13.
-        static constexpr unsigned kV[2] = {9, 0}, kT[2] = {11, 1}, kK[2] = {16, 3}, kP[2] = {14, 2};
+        static constexpr unsigned kV[3] = {9, 0, 4}, kT[3] = {11, 1, 5}, kK[3] = {16, 3, 6}, kP[3] = {14, 2, 7};
         for (unsigned j = 0; j < n; j++) {
             const Need& x = need[j];
             const uint32_t slot = x.at >> 2 & 63, line = slot >> 2;
-            const unsigned v = x.sameLine ? kV[0] : kV[j];
-            if (!x.sameLine) {
+            const unsigned v = kV[x.line];
+            if (x.line == j) {
                 a.ldrW(v, 26, CpuSeam::PomICache030::kValid + 4 * line);
                 if (!x.tagKnown) {
                     const int32_t delta = int32_t((x.at & ~0xFFu) - (s.pc0 & ~0xFFu));
@@ -101,17 +105,73 @@
             a.cmpW(12, kK[j]);
             a.bCond(Asm::NE, staleL);
         }
+        if (prove) return true;
         for (unsigned j = 0; j < n; j++) {
             const Need& x = need[j];
             const uint32_t slot = x.at >> 2 & 63, line = slot >> 2;
-            const unsigned v = x.sameLine ? kV[0] : kV[j];
+            const unsigned v = kV[x.line];
             a.movW(13, 1u << (8 * (slot & 3))); a.orrW(v, v, 13);
             a.strW(v, 26, CpuSeam::PomICache030::kValid + 4 * line);
-            if (!x.sameLine && !x.tagKnown) a.strW(kT[j], 26, CpuSeam::PomICache030::kTags + 4 * line);
+            if (x.line == j && !x.tagKnown) a.strW(kT[j], 26, CpuSeam::PomICache030::kTags + 4 * line);
             a.strW(kK[j], 26, 4 * slot);
         }
-        if (n == 2) a.addW(22, kP[0], kP[1]); else a.movRegW(22, kP[0]);
+        if (n >= 2) a.addW(22, kP[0], kP[1]); else a.movRegW(22, kP[0]);
+        if (n == 3) a.addW(22, 22, kP[2]);
         return true;
+    }
+
+    // ── Data reads ──────────────────────────────────────────────────────
+    static uint32_t readStep(const DirectInstr& d) { return (d.an == 7 && d.size == 1) ? 2u : uint32_t(d.size); }
+    // CMP and CMPA of an operand not at an absolute address cost one cycle less
+    // than the 68020's table (Moira::cmpEaAdjustment030())
+    static bool compareLess(const DirectInstr& d) {
+        return (d.op == Op::LdCmp || d.op == Op::CmpaM) && d.mode != 7 && d.mode != 8;
+    }
+    // The operand into w17 from the data cache (DCache::read()'s hit), or to
+    // `miss` with nothing changed: another tag, a longword not valid, an
+    // operand over two longwords. The bits above its size are not cleared.
+    // w25's low byte is the tag's: the supervisor bit.
+    void readHit(Asm& a, const Run& s, const Item& it, int miss) const {
+        const int sz = it.d.size;
+        eaInto(a, s, it, readStep(it.d));
+        if (sz > 1) {
+            a.ubfxW(5, 1, 0, 2);
+            if (sz == 4) a.cbnzW(5, miss); else { a.cmpImmW(5, 3); a.bCond(Asm::EQ, miss); }
+        }
+        if (dcData_ > icData_ && dcData_ - icData_ < 4096) a.addImmX(8, 26, unsigned(dcData_ - icData_));
+        else a.ldrLiteralX(8, dcData_);
+        a.ubfxW(6, 1, 4, 4); a.addXlsl(6, 8, 6, 2); a.ldrW(6, 6, CpuSeam::PomICache030::kTags);
+        a.movRegW(7, 1); a.bfiW(7, 25, 0, 8);
+        a.cmpW(6, 7); a.bCond(Asm::NE, miss);
+        a.ubfxW(4, 1, 2, 6);
+        a.addXlsl(6, 8, 4, 0); a.ldrB(6, 6, CpuSeam::PomICache030::kValid);
+        a.cbzW(6, miss);
+        a.addXlsl(4, 8, 4, 2); a.ldrW(17, 4, 0);
+        if (sz == 4) return;
+        // >> 8 * (4 - size - offset)
+        if (sz == 1) a.ubfxW(5, 1, 0, 2);
+        a.movW(6, 4u - unsigned(sz)); a.subW(5, 6, 5); a.lslW(5, 5, 3);
+        a.lsrVarW(17, 17, 5);
+    }
+    // The other reads. The instruction's extension words made the address: the
+    // ones it fetches itself are proved (against what the code knew before
+    // it, `f`) before the read may insert a longword; the fetches
+    // themselves come after, as on a hit.
+    template <class Stale>
+    void readCold(Asm& a, const Run& s, const Item& it, Fetch f, int miss, int have, int refuseL, Stale stale) const {
+        a.bind(miss);
+        fetches(a, s, f, it.pc0 + 4, it.fetches, stale, true);
+        eaInto(a, s, it, readStep(it.d));
+        a.movRegX(0, 19);
+        a.movW(2, uint32_t(it.d.size));
+        a.ldrLiteralX(9, reinterpret_cast<uint64_t>(&readHelper));
+        a.blr(9);
+        a.cbzX(0, refuseL);
+        a.movRegW(17, 0);
+        a.b(have);
+    }
+    static uint64_t readHelper(CpuSeam* c, uint32_t ea, uint32_t size) {
+        return c->pomNative030Read(ea, size, self(c)->ports_.data());
     }
 
     // exitAt()'s state for the 68030 (w3 the penalty register)

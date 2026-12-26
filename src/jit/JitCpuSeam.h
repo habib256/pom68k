@@ -358,6 +358,7 @@ public:
         u32* latchData = nullptr;
     };
     PomICache030 pomICache;
+    PomICache030 pomDCache;   // the data cache, laid out alike (no latch)
     bool pomNative030Bind() {
         struct Fields {
             char* at[194] = {};
@@ -368,12 +369,20 @@ public:
         } f;
         iCache.serialize(f);
         if (f.n != 194 || sizeof(bool) != 1 || cpuModel != moira::CPUModel::M68030) return false;
+        auto laidOut = [](const Fields& c) {
+            char* const base = c.at[0];
+            if (reinterpret_cast<uintptr_t>(base) & 3) return false;
+            for (int i = 0; i < 64; i++)
+                if (c.at[3 * i] != base + 4 * i ||
+                    (i < 16 && c.at[3 * i + 1] != base + PomICache030::kTags + 4 * i) ||
+                    c.at[3 * i + 2] != base + PomICache030::kValid + i) return false;
+            return true;
+        };
+        Fields g;
+        dCache.serialize(g);
+        if (g.n != 192 || !laidOut(f) || !laidOut(g)) return false;
         char* const base = f.at[0];
-        if (reinterpret_cast<uintptr_t>(base) & 3) return false;
-        for (int i = 0; i < 64; i++)
-            if (f.at[3 * i] != base + 4 * i ||
-                (i < 16 && f.at[3 * i + 1] != base + PomICache030::kTags + 4 * i) ||
-                f.at[3 * i + 2] != base + PomICache030::kValid + i) return false;
+        pomDCache = {reinterpret_cast<u32*>(g.at[0]), nullptr, nullptr};
         pomICache = {reinterpret_cast<u32*>(base), reinterpret_cast<u32*>(f.at[192]),
                      reinterpret_cast<u32*>(f.at[193])};
         return true;
@@ -425,6 +434,48 @@ public:
         if (!p.cost || (p.burst && (reg.cacr & moira::CACR::IBE))) return nullptr;
         cost = p.cost;
         return fillWindow(phys);
+    }
+    // The data reads of a run go through the data cache, which has to be on
+    // (off, a read is a bus cycle at the operand's size and the port's cost).
+    bool pomNative030DataReady() const { return dCache.active; }
+    // A data read of `size` bytes as Moira::readDataCache() makes it, when
+    // nothing in it can fail, reach a device or change the MMU: each longword
+    // it needs is in the cache, or its page is an ATC hit that changes nothing
+    // (or not translated), not inhibited by either side, not bursting, and
+    // host memory. Proved for both longwords before the first is read, which
+    // DCache::read() then does. 1 << 32 | the operand, else 0 with nothing
+    // changed.
+    uint64_t pomNative030Read(u32 addr, u32 size, PomPort030* ports) {
+        const bool super = reg.sr.s;
+        const u8 fc = super ? 5 : 1;
+        const u32 base = addr & ~3u, off = addr & 3;
+        const bool spans = off + size > 4;
+        const auto& m = mmu.mmu030;
+        auto provable = [&](u32 a) {
+            const u32 slot = a >> 2 & 63;
+            const u32 tag = pomDCache.data[PomICache030::kTags / 4 + (slot >> 2)];
+            if (reinterpret_cast<const bool*>(pomDCache.data)[PomICache030::kValid + slot] &&
+                tag == ((a & ~0xFFu) | u32(super))) return true;
+            u32 phys = a;
+            if (m.isEnabled()) {
+                const auto* e = m.lookup(a, fc, false);
+                if (!e || e->ci) return false;
+                phys = e->physical | (a & m.pageMask());
+            } else if ((m.tt0 | m.tt1) & 0x8000) {
+                return false;
+            }
+            PomPort030& p = ports[(phys >> 12) % kPomPorts030];
+            if (p.tag != (phys >> 12) + 1) p = pomNative030Port(phys & ~0xFFFu);
+            if (!p.cost || (p.burst && (reg.cacr & moira::CACR::DBE))) return false;
+            return fillWindow(phys) != nullptr;
+        };
+        if (!provable(base) || (spans && !provable(base + 4))) return 0;
+        u32 v1 = 0, v2 = 0;
+        dCache.read(base, fc, v1);
+        if (spans) dCache.read(base + 4, fc, v2);
+        const uint64_t window = uint64_t(v1) << 32 | v2;
+        const u32 mask = size == 4 ? 0xFFFFFFFFu : size == 2 ? 0xFFFFu : 0xFFu;
+        return uint64_t(1) << 32 | (u32(window >> (64 - 8 * off - 8 * size)) & mask);
     }
     // pomNativeExit() for the 68030: `latch` is the longword at pc, the last
     // one fetched, `penalty` the fills of the instruction completed at pc0Done.

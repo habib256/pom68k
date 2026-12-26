@@ -652,6 +652,12 @@
         if (sz == 4) { a.ldrW(9, 0, 0); a.rev32W(9, 9); }
         else if (sz == 2) { a.ldrH(9, 0, 0); a.rev16W(9, 9); }
         else a.ldrB(9, 0, 0);
+        return loadBody(a, s, it, step);
+    }
+    // A read's register side, the operand in w9 (above its size, any bits)
+    bool loadBody(Asm& a, const Run& s, const Item& it, uint32_t step) const {
+        const DirectInstr& d = it.d;
+        const int sz = d.size;
         stepAn(a, d, step);
         switch (d.op) {
             case Op::LdMove: moveFlags(a, sz, 9); writeD(a, d.rx, sz, 9); return true;
@@ -848,6 +854,10 @@
             return st.label;
         };
 
+        // 68030: the reads the emitted lookup does not serve, after the run
+        struct ColdRead { int i, miss, have; Fetch before; };
+        std::vector<ColdRead> coldReads;
+
         for (int i = 0; i < n; i++) {
             const Item& it = items[size_t(i)];
             const DirectInstr& d = it.d;
@@ -858,11 +868,33 @@
             // 68030: every fetch of an instruction is proved, then made,
             // before its first effect. A branch's come once it is decided.
             if constexpr (G::kICache)
+                if (memoryOp(d.op)) {
+                    // The operand first, nothing changed yet (in w17, which
+                    // fetches() leaves alone), then the fetches
+                    const ColdRead c{i, a.label(), a.label(), fetch};
+                    readHit(a, s, it, c.miss);
+                    a.bind(c.have);
+                    coldReads.push_back(c);
+                }
+            if constexpr (G::kICache)
                 if (!terminator(d.op)) pens[size_t(i)] = fetches(a, s, fetch, it.pc0 + 4, it.fetches, [&] { return refuse(i, true); });
             if (d.op == Op::Pea || d.op == Op::LinkW || d.op == Op::Unlk || d.op == Op::Move16) {
                 if (!(d.op == Op::Move16 ? move16Body(a, s, it, refuse(i)) : stackBody(a, s, it, refuse(i)))) return false;
                 Post p = linearPost(i);
                 charge(a, stubs, d.cycles, it.fetches, p);
+                if (i == n - 1) { Stub st{a.label(), StubKind::Exit, p}; a.b(st.label); stubs.push_back(st); }
+                continue;
+            }
+            if (G::kICache && memoryOp(d.op)) {
+                // Moira::cmpEaAdjustment030(): a cycle less, in the penalty
+                if (compareLess(d)) {
+                    if (pens[size_t(i)]) a.subImmX(22, 22, 1); else a.movX(22, ~0ull);
+                    pens[size_t(i)] = true;
+                }
+                a.movRegW(9, 17);
+                if (!loadBody(a, s, it, readStep(d))) return false;
+                Post p = linearPost(i);
+                charge(a, stubs, cyclesOf(s, it), it.fetches, p);
                 if (i == n - 1) { Stub st{a.label(), StubKind::Exit, p}; a.b(st.label); stubs.push_back(st); }
                 continue;
             }
@@ -1067,6 +1099,11 @@
             if constexpr (G::kICache) takenFetch(before);
             takenEnd(d.imm == 0 ? 10 : 6);
         }
+
+        if constexpr (G::kICache)
+            for (const ColdRead& c : coldReads)
+                readCold(a, s, items[size_t(c.i)], c.before, c.miss, c.have, refuse(c.i),
+                         [&] { return refuse(c.i, true); });
 
         // Stubs: the index of their post, then a common tail
         const unsigned loopLen = unsigned(n);

@@ -270,6 +270,7 @@ private:
     struct RunRec {
         int (*code)(CpuSeam*) = nullptr;
         uint32_t cost = 0;           // 68030: the cycles a miss costs, compiled in
+        bool loads = false;          // 68030: it reads data (the data cache has to be on)
         bool refused = false;        // nothing worth a run starts here
         // A run whose entries keep retiring nothing (its first instruction
         // refused every time, a device register's address): after kZeroLimit
@@ -502,11 +503,11 @@ private:
     }
     std::array<CpuSeam::PomPort030, CpuSeam::kPomPorts030> ports_{};
     mutable std::vector<Long> longs_;   // the longwords of the run being assembled
-    uint64_t icData_ = 0;               // the CPU's instruction cache (prepare())
+    uint64_t icData_ = 0, dcData_ = 0;  // the CPU's instruction and data caches (prepare())
     bool stale_ = false;                // the last run left on a word that changed
     // The run's page in host memory when it can be entered now, else null
     const uint8_t* enterPage(CpuSeam& cpu, uint32_t pc0, RunRec& rec, Slot& s) {
-        if (!cpu.pomNative030Ready()) return nullptr;
+        if (!cpu.pomNative030Ready() || (rec.loads && !cpu.pomNative030DataReady())) return nullptr;
         uint32_t cost = 0;
         const uint8_t* page = cpu.pomNative030Page(pc0, ports_.data(), cost);
         if (!page) return nullptr;
@@ -614,6 +615,7 @@ private:
             if constexpr (G::kICache) {
                 layoutOk_ = layoutOk_ && cpu.pomNative030Bind();
                 icData_ = reinterpret_cast<uint64_t>(cpu.pomICache.data);
+                dcData_ = reinterpret_cast<uint64_t>(cpu.pomDCache.data);
             }
             bufReady_ = layoutOk_ && buf_.reserve(codeBytes_);
         }
@@ -757,6 +759,8 @@ private:
         if (items.empty()) return false;
         if (items.size() < G::kMinItems && !loop) return false;
         if (items[0].pc0 != pc0) return false;
+        rec.loads = false;
+        for (const Item& o : items) rec.loads |= memoryOp(o.d.op);
         // The snapshot: from the lowest item to the two words after the highest
         lo = pc0; hi = pc0;
         for (const Item& o : items) { lo = o.pc0 < lo ? o.pc0 : lo; hi = o.next + 4 > hi ? o.next + 4 : hi; }

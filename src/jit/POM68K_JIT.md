@@ -160,6 +160,14 @@
 > LC II bench it is 6.5 % faster than the interpreter at 3 000 frames and
 > 7.3 % at 9 000 (`CHANGELOG.md` 2026-12-25
 > (third)).
+>
+> **Version 2a (2026-12-26): data reads.** Loads to a register, and
+> operands compared or tested, go through the emulated data cache: a hit is
+> compiled; a fill, or an operand over two longwords, is proved and then made
+> by `DCache::read()` (`CpuSeam::pomNative030Read()`); a device, an inhibited
+> page or an ATC search ends the run before the instruction. 18.1 % faster
+> than the interpreter at 3 000 frames and 20.3 % at 9 000 (`CHANGELOG.md`
+> 2026-12-26).
 
 A **second execution engine**, living beside the Moira interpreter and never
 in front of it. It is the default on the fully proved 68040 family **and,
@@ -1569,7 +1577,7 @@ do not affect an injected session.
 | Variable | Default | Meaning |
 |---|---|---|
 | `POM68K_CPU_ENGINE` | 68040+68030 `jit`, others `interp` | explicit `interp` or `jit` overrides the per-family default (the GUI menu still switches live) |
-| `POM68K_JIT_BACKEND` | `auto` (68040: `native040` where built, else `direct040`) | `auto` \| `threaded` \| `direct040` \| `native040` (AArch64, x86-64) \| `native030` (68030, AArch64; register runs and branches, stage S6b) \| `x64` \| `a64` (the fork's, out of every build) |
+| `POM68K_JIT_BACKEND` | `auto` (68040: `native040` where built, else `direct040`) | `auto` \| `threaded` \| `direct040` \| `native040` (AArch64, x86-64) \| `native030` (68030, AArch64; register instructions, loads and branches, stage S6b) \| `x64` \| `a64` (the fork's, out of every build) |
 | `POM68K_JIT_PROFILE` | `production` | coherent bundle: `production` = current fast conformant defaults; `conservative` = whole-instruction replay, no links/native 040-line shortcuts, paranoid revalidation; `instrumented` = production access paths plus paranoid validation, histograms and 040 native-hit counters, with links off. A leaf variable below always overrides the profile |
 | `POM68K_PERF_HOST_PROFILE` | host architecture | stable performance-policy identity written to metrics; use a named measured host such as `reference_x86_64` or `apple_m4` for wall-clock baselines, never one architecture-wide threshold |
 | `POM68K_JIT_METRICS_FILE` | unset | write the flat `pom68k.jit.metrics.v1` JSON artifact used by CI and fixed-cycle benches |

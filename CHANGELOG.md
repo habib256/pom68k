@@ -635,6 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-26 — `native030` reads memory: loads through the emulated data cache join its runs, 18.1 % faster than the interpreter on the LC II bench at 3 000 frames and 20.3 % at 9 000; a run that ended eight bytes before the end of the address space left two wrong words in the queue, on the 68040 too](#2026-12-26-native030-loads)
 - [2026-12-25 (third) — `native030` runs the 68030's register instructions and branches in host code, filling the instruction cache itself: exact against the interpreter, 6.5 % faster on the LC II bench at 3 000 frames and 7.3 % at 9 000](#2026-12-25-native030-runs)
 - [2026-12-25 (second) — `auto` chooses `native040` for the 68040: the nightly on the AArch64 port is green on both architectures and under the sanitizers](#2026-12-25-auto-native040)
 - [2026-12-25 — The 68030's time is its memory path: cache fills from host memory and inline ATC and cache hits take a third off the LC II, before any instruction is translated](#2026-12-25-030-memory-path)
@@ -1532,6 +1533,69 @@ Newest first.
 - **2026-07-14** — [M4.5: SingleStepTests/680x0 — 1 000 058 / 1 000 060](#2026-07-14--m45-singlesteptests680x0--1-000-058--1-000-060)
 - **2026-07-14** — [M4 complete: cycle-accurate boot hardware](#2026-07-14--m4-complete-cycle-accurate-boot-hardware)
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
+
+---
+
+<a id="2026-12-26-native030-loads"></a>
+## 2026-12-26 — `native030` reads memory: loads through the emulated data cache join its runs, 18.1 % faster than the interpreter on the LC II bench at 3 000 frames and 20.3 % at 9 000; a run that ended eight bytes before the end of the address space left two wrong words in the queue, on the 68040 too
+
+Stage S6b, version 2a, still AArch64 only and on request only: MOVE, MOVEA,
+TST, CMP, CMPA, CMPI, ADD, SUB, AND, OR and BTST from (An), (An)+, -(An),
+(d16,An), brief indexed and absolute operands.
+
+**The count first** (counters since removed, fingerprints unchanged; LC II,
+interpreter). Such loads are 27.7 % of the instructions at 3 000 frames and
+28.2 % at 9 000. At 9 000: 36.9 % are served by the data cache, 41.0 % filled
+under the ATC entry last used, 11.8 % both (an operand over two longwords),
+3.0 % need an ATC search, 3.3 % reach a device or an inhibited page, 4.0 %
+run with the data cache off (11 % at 3 000). Runs of registers and loads
+cover 67 to 69 % of the instructions, 2.4 to 2.8 a run, for about as many
+entries as register runs alone. The threshold set before the code was
+written: 10 % at both lengths, else the stage stops there.
+
+**How.** A hit is compiled. Anything else calls
+`CpuSeam::pomNative030Read()`, which proves every longword of the operand
+(cached; or its page an ATC hit that changes nothing, not inhibited by either
+side, not bursting, host memory) and then lets `DCache::read()` make the read
+and the fill. What it cannot prove ends the run before the instruction with
+nothing changed, after the instruction's own fetches were proved: a stale
+address must not reach the data cache.
+
+**One cycle.** The first draft was off by one cycle per CMP or CMPA: the
+68030 takes one less than the 68020's table there, except at an absolute
+address (`Moira::cmpEaAdjustment030()`), and the decoder's counts are the
+68020 column.
+
+**A defect older than the loads.** The deep fuzz failed on one seed in 70 000
+(403002986), and so did the `native030` pushed the day before. A run whose
+last instruction ends at $FFFFFFFC has its two following words end at
+address 0: the snapshot's bound compared below the others, the words were not
+recorded, and the run left zeros in the queue. The compiler is shared:
+`native040`, `auto`'s choice for the 68040, did the same. It takes code in
+the last eight bytes of the address space, so no machine gate could meet it.
+Such an instruction is now left to the interpreter.
+
+**Proof.** `jit_run030_test` gains the data cases (four alignments, frozen
+and write-allocate caches, cache off, both modes, page ends against a plain,
+inhibited, CIIN or device page, ATC flushed or without history, a burst port,
+an address that changed) and the end of the address space on both CPUs, red
+without the fix. Of 18 mutations of the reads, 16 turn it red. The two left
+green are redundant refusals: `DCache::read()` makes a burst itself, and with
+the MMU off a run is not entered at all while a TT register is enabled. `jit_program_fuzz --model 30`:
+70 000 fresh seeds in nine sets, no divergence; `--model 40` under
+`native040`: 14 000. `jit_lockstep_030_test`: 120 000 and 400 000 steps
+identical, 65 % of the instructions in runs. An independent reading against
+Moira's handlers found no divergence.
+
+**Speed**, LC II bench, M4, LTO and native tuning, one process, ABBA, five
+repeats, fingerprints `545ebd4be2674e00` and `09826a961bc4c2f1`: 6.74 s to
+5.52 s at 3 000 frames (−18.1 %), 19.53 s to 15.56 s at 9 000 (−20.3 %);
+arm spreads 0.7 % at most, floor 1.1 %. (The one-minute load was still falling
+from the build; three repeats before the fix gave −18.1 % and −20.9 %.)
+
+**Limits.** As version 1's: V8 boards, AArch64. A run that holds a load is not
+entered while the data cache is off. `auto` keeps the interpreter on the
+68030.
 
 ---
 
