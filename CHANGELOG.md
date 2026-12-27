@@ -635,6 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-27 — `native030` writes memory and calls: stores, MOVEM, PEA, LINK, UNLK, BSR, JSR, JMP and RTS join its runs, 30.4 % faster than the interpreter on the LC II bench at 3 000 frames and 36.9 % at 9 000](#2026-12-27-native030-stores)
 - [2026-12-26 — `native030` reads memory: loads through the emulated data cache join its runs, 18.1 % faster than the interpreter on the LC II bench at 3 000 frames and 20.3 % at 9 000; a run that ended eight bytes before the end of the address space left two wrong words in the queue, on the 68040 too](#2026-12-26-native030-loads)
 - [2026-12-25 (third) — `native030` runs the 68030's register instructions and branches in host code, filling the instruction cache itself: exact against the interpreter, 6.5 % faster on the LC II bench at 3 000 frames and 7.3 % at 9 000](#2026-12-25-native030-runs)
 - [2026-12-25 (second) — `auto` chooses `native040` for the 68040: the nightly on the AArch64 port is green on both architectures and under the sanitizers](#2026-12-25-auto-native040)
@@ -1533,6 +1534,72 @@ Newest first.
 - **2026-07-14** — [M4.5: SingleStepTests/680x0 — 1 000 058 / 1 000 060](#2026-07-14--m45-singlesteptests680x0--1-000-058--1-000-060)
 - **2026-07-14** — [M4 complete: cycle-accurate boot hardware](#2026-07-14--m4-complete-cycle-accurate-boot-hardware)
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
+
+---
+
+<a id="2026-12-27-native030-stores"></a>
+## 2026-12-27 — `native030` writes memory and calls: stores, MOVEM, PEA, LINK, UNLK, BSR, JSR, JMP and RTS join its runs, 30.4 % faster than the interpreter on the LC II bench at 3 000 frames and 36.9 % at 9 000
+
+Stage S6b, version 2b, still AArch64 only and on request only: MOVE to
+memory and between memory operands, CLR, the ALU operations on memory, MOVEM
+both ways, PEA, LINK.W, UNLK and MOVE SR,Dn; BSR, JSR, JMP and RTS, which end
+a run at any provable target and may be a run of their own. Native code now
+executes 90.6 % of the bench's instructions at 9 000 frames.
+
+**Stores.** The contract is version 2a's: everything is proved before the
+first effect, else the run ends before the instruction. A store asks for the
+data cache on, not frozen, CACR.WA as the run was compiled, and one 4 KB page
+whose ATC entry takes a write and changes nothing, in host memory. The
+backend keeps 32 such pages (`CpuSeam::PomPage030`): the live ATC entry is
+compared at each use, and the table is emptied at a run's entry when the
+translation registers, the map, the memory epoch or the mode moved. The data
+cache then changes as `DCache::write()` would change it. A store into the
+instruction's own fetched longwords is refused; a later instruction compares
+its longwords where it fetches them, so after the store.
+
+**Calls.** Both words at the target are proved before the push or the pop,
+then fetched live. The 68030 differs from the decoder's 68020 cycle column:
+BSR 6, RTS 9, JSR 6, 8 with a displacement, 10 indexed
+(`MoiraExec_cpp.h`, `is68030()`).
+
+**Reads again.** The profile then showed data reads translating an address
+twice on a miss. They now use the same checked pages, and insert the longword
+themselves: 12.5 % off the 9 000-frame time (two ABBA pairs, native030
+alone).
+
+**Three defects found before the commit.**
+
+- By the fuzzer, only with the MMU on: a target's fetch that missed was
+  translated with the function-code pins still on data space.
+- By an independent reading against Moira's handlers: a MOVEM load ending
+  exactly at 2^32 was accepted with nothing proved, because the end of its
+  proof loop wrapped to 0. Its registers received zeros where the page could
+  not be read. The longwords are now counted.
+- While the test cases were repaired: `MMU030::lookup()` looks at the last
+  line hit alone, so a page whose code the instruction cache served was
+  refused for good once another page had been translated. No state was wrong;
+  the run was not entered. The other lines are now searched
+  (`CpuSeam::pomAtc030()`), with no change to the ATC.
+
+**Proof.** `jit_run030_test` gains the store, MOVEM and call cases. Of 35
+mutations of the new code, 26 turned it red, three only the fuzzer, and six
+nothing: the cases were too weak (a program rewritten with the same words,
+pages adjacent in host memory too, a protected page that an unmodified one
+also refused). Those cases were strengthened, and the six, plus one that
+restores the MOVEM defect, now turn it red. `jit_program_fuzz --model 30`:
+70 000 fresh seeds in nine sets, no divergence; `--model 40` under
+`native040`: 14 000. `jit_lockstep_030_test`: 120 000 and 400 000 steps
+identical.
+
+**Speed**, LC II bench, M4, LTO and native tuning, one process, ABBA, five
+repeats, fingerprints `545ebd4be2674e00` and `09826a961bc4c2f1`: 6.72 s to
+4.68 s at 3 000 frames (−30.4 %), 19.63 s to 12.38 s at 9 000 (−36.9 %); arm
+spreads 1.0 % at most, floor 1.1 %. The one-minute load was still falling
+from the build.
+
+**Limits.** As version 1's: V8 boards, AArch64. A run that holds a data
+access is not entered while the data cache is off, nor one that stores while
+it is frozen. `auto` keeps the interpreter on the 68030.
 
 ---
 

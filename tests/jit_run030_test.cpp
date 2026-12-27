@@ -110,6 +110,8 @@ struct Setup {
     int mmu = 0;                     // 0 off, else the page size's log2
     bool ciPage = false;             // the code page's CI bit
     u32 ciData = ~0u;                // another page's
+    u32 wpData = ~0u;                // a write-protected page
+    u32 moved = ~0u;                 // a page mapped $3000 further
     u32 tt0 = 0;
     u32 at = kCode;
     int slices = 0;                  // slice lengths swept (0: the default)
@@ -134,6 +136,7 @@ struct Rig {
             c->put(kHandler, 0x4E73);                                   // RTE
             // An address error starts the program over: MOVEA.L #kStack,A7; JMP
             c->put32(4 * 3, kRestart);
+            if (s.wpData != ~0u) c->put32(4 * 2, kRestart);           // ... and so does a refused store
             c->put(kRestart, 0x2E7C); c->put32(kRestart + 2, kStack);
             c->put(kRestart + 6, 0x4EF9); c->put32(kRestart + 8, s.at);
             c->port = s.port;
@@ -162,6 +165,12 @@ struct Rig {
             len = p < kRam ? kRam - p : 0;
             return len ? static_cast<Cpu*>(c)->ram.data() + p : nullptr;
         };
+        h.dataSpan = [](void* c, u32 p, u32& len, int) -> u8* {
+            Cpu& m = *static_cast<Cpu*>(c);
+            const u32 page = p & ~0xFFFu;
+            len = p < kRam && page != m.port.device ? page + 0x1000 - p : 0;
+            return len ? m.ram.data() + p : nullptr;
+        };
         engine = std::make_unique<jit::Engine>(*nat, h, s.m040 ? jit::kGuest68040 : jit::kGuest68030, config);
         engine->setEnabled(true);
         engine->setPeriphDeadline(&nat->deadline, [](moira::Moira* c) { static_cast<Cpu*>(c)->due(); });
@@ -176,8 +185,8 @@ struct Rig {
         for (u32 j = 0; j < 1u << tib; j++) {
             const u32 log = j << ps;
             const bool code = log + page > kCode && log < kCode + 0x4000;
-            const u32 phys = code ? log - kCode + kPhys : log;
-            c.put32(kTables + 0x1000 + 4 * j, phys | ((code && s.ciPage) || log == s.ciData ? 0x40 : 0) | 1);
+            const u32 phys = code ? log - kCode + kPhys : log == s.moved ? log + 0x3000 : log;
+            c.put32(kTables + 0x1000 + 4 * j, phys | ((code && s.ciPage) || log == s.ciData ? 0x40 : 0) | (log == s.wpData ? 0x14 : 0) | 1);
         }
         c.setCRP(u64(0x7FFF0002) << 32 | kTables);
         c.setTC(0x80000000u | ps << 20 | 8u << 16 | 4u << 12 | tib << 8);
@@ -655,6 +664,262 @@ void dataCases() {
         r.finish(Native::Some); }
 }
 
+// Data writes of every kind, from kData + `at` on, the stack `sp` bytes under
+// kStack: each instruction that stores, over what the reads before it cached
+Code writes(u32 at, u32 sp) {
+    const u32 a = kData + at, top = kStack - sp;
+    return looped({
+        0x2E7C, u16(top >> 16), u16(top),   // MOVEA.L #top,A7
+        0x43F9, u16(a >> 16), u16(a),       // LEA a.L,A1
+        0x45F9, u16(a >> 16), u16(a + 8),   // LEA a+8.L,A2
+        0x7405,                             // MOVEQ #5,D2
+        0x2611, 0x2829, 0x0006,             // MOVE.L (A1),D3; MOVE.L 6(A1),D4
+        0x5283,                             // ADDQ.L #1,D3
+        0x2283, 0x3283, 0x1283,             // MOVE.L/.W/.B D3,(A1)
+        0x3343, 0x0005, 0x1343, 0x0007,     // MOVE.W D3,5(A1); MOVE.B D3,7(A1)
+        0x2389, 0x2004,                     // MOVE.L A1,4(A1,D2.W)
+        0x24C4, 0x34C4, 0x14C4,             // MOVE.L/.W/.B D4,(A2)+
+        0x1504, 0x3504, 0x2504,             // MOVE.B/.W/.L D4,-(A2)
+        0x23C3, u16(a >> 16), u16(a + 0x30),   // MOVE.L D3,a+$30.L
+        0x31C3, 0x2468,                     // MOVE.W D3,$2468.W
+        0x4291, 0x4269, 0x0009, 0x421A, 0x5389,   // CLR.L (A1); CLR.W 9(A1); CLR.B (A2)+; SUBQ.L #1,A1
+        0x5289,                             // ADDQ.L #1,A1
+        0xD791, 0x9751, 0xC711, 0x8791, 0xB791,   // ADD.L, SUB.W, AND.B, OR.L, EOR.L D3,(A1)
+        0xD969, 0x000B,                     // ADD.W D4,11(A1)
+        0x22DA, 0x3352, 0x0003, 0x12E2,     // MOVE.L (A2)+,(A1)+; MOVE.W (A2),3(A1); MOVE.B -(A2),(A1)+
+        0x2321, 0x2499,                     // MOVE.L -(A1),-(A1); MOVE.L (A1)+,(A2)
+        0x32D9, 0x2321,                     // MOVE.W (A1)+,(A1)+; MOVE.L -(A1),-(A1)
+        0x5889,                             // ADDQ.L #4,A1
+        0x48D2, 0x001F, 0x4892, 0x0218,     // MOVEM.L D0-D4,(A2); MOVEM.W D3-D4/A1,(A2)
+        0x48E7, 0xF8C1, 0x4CDF, 0x831F,     // MOVEM.L D0-D4/A0-A1/A7,-(A7); MOVEM.L (A7)+,D0-D4/A0-A1/A7
+        0x4C92, 0x0060, 0x48A2, 0x1860,     // MOVEM.W (A2),D5-D6; MOVEM.W D3-D4/A1-A2,-(A2)
+        0x4E55, 0xFFF6, 0x4E5D,             // LINK A5,#-10; UNLK A5
+        0x4851, 0x4869, 0x0012, 0x486F, 0x0002, 0x4878, 0x1234,   // PEA (A1), 18(A1), 2(A7), $1234.W
+        0x2F0F, 0x2E5F,                     // MOVE.L A7,-(A7); MOVEA.L (A7)+,A7
+        0x40C7,                             // MOVE SR,D7
+    });
+}
+
+void writeCases() {
+    auto fill = [](Rig& r) {
+        r.both([](Cpu& c) { for (u32 i = 0; i < 0x2000; i += 2) c.put(kData + i, u16(i * 0x6D2B + 0x1357)); });
+    };
+    auto clears = [](Rig& r, u32 at) {
+        return [&r, at](int d) {
+            r.both([&](Cpu& c) {
+                if (d % 4 == 1) c.setCACR(r.s.cacr | 0x800);
+                if (d % 4 == 2) c.setCACR(r.s.cacr | 8);
+                if (d % 4 == 3) { c.setCAAR(kData + at + 4 * (u32(d) % 13)); c.setCACR(r.s.cacr | 0x400); }
+            });
+        };
+    };
+    for (const u32 at : {0x40u, 0x41u, 0x42u, 0x43u})
+        for (const u32 cacr : {0x101u, 0x2101u, 0x2301u})          // ED; + WA; + FD
+            for (const int mmu : {0, 12}) {
+                Setup s; s.cacr = cacr; s.mmu = mmu; s.slices = 420; s.at = kCode + 0x80 + (at & 2);
+                Rig r(("writes at +" + std::to_string(at) + (cacr == 0x101 ? "" : cacr == 0x2101 ? ", WA" : ", frozen") + (mmu ? ", MMU" : "")).c_str(),
+                      s, writes(at, at & 2 ? 2 : 0));
+                fill(r); r.sweep(clears(r, at)); r.finish(cacr == 0x2301 ? Native::None : Native::Most); }
+    // CACR.WA turned over under the compiled runs, and the freeze bit
+    {   Setup s; s.cacr = 0x101; s.slices = 420; s.at = kCode + 0x80;
+        Rig r("writes, WA and FD change", s, writes(0x42, 0)); fill(r);
+        r.sweep([&](int d) { r.both([&](Cpu& c) { c.setCACR(0x101 | (d / 16 & 1 ? 0x2000 : 0) | (d % 16 == 3 ? 0x200 : 0) | (d % 5 ? 0 : 0x800)); }); });
+        r.finish(Native::Some); }
+    // User and supervisor under their own tags and function codes
+    for (const int mmu : {0, 12}) {
+        Setup s; s.cacr = 0x2101; s.mmu = mmu; s.slices = 420; s.at = kCode + 0x80;
+        Rig r(mmu ? "writes, mode flips, MMU" : "writes, mode flips", s, writes(0x42, 0)); fill(r);
+        r.sweep([&](int d) { if (d % 3 == 0) r.flipSuper(); }); r.finish(Native::Some); }
+    // Over a page's end, the next page plain, protected, inhibited or a device's
+    for (const int mmu : {0, 12, 13})
+        for (int k = 0; k < 5; k++)
+            for (const u32 back : {2u, 14u}) {
+                if ((k == 1 || k == 2 || k == 4) && !mmu) continue;
+                Setup s; s.cacr = 0x2101; s.mmu = mmu; s.slices = 420; s.at = kCode + 0x80;
+                const u32 end = mmu == 13 ? 0x2000u : 0x1000u;
+                if (k == 1) s.wpData = kData + end;
+                if (k == 2) s.ciData = kData + end;
+                if (k == 3) s.port.device = kData + end;
+                if (k == 4) s.moved = kData + end;
+                static const char* n[] = {"plain", "write-protected", "cache-inhibited", "a device", "elsewhere"};
+                Rig r(("writes over a page, MMU " + std::to_string(mmu) + ", next " + n[k] + ", -" + std::to_string(back)).c_str(), s, writes(end - back, 0));
+                fill(r); r.sweep(clears(r, end - back)); r.finish(Native::Some); }
+    // The page's entry gone, its history, its M bit, its protection or its
+    // physical page changed behind runs that hold it
+    for (int k = 0; k < 6; k++) {
+        Setup s; s.cacr = 0x2101; s.mmu = 12; s.slices = 420; s.at = kCode + 0x80;
+        static const char* n[] = {"ATC flushed", "history cleared", "M cleared", "protection comes and goes", "another physical page", "CI comes and goes"};
+        Rig r((std::string("writes, ") + n[k]).c_str(), s, writes(0x42, 0)); fill(r);
+        r.sweep([&](int d) {
+            if (d % 8) return;
+            r.both([&](Cpu& c) {
+                const u32 at = kTables + 0x1000 + 4 * (kData >> 12);
+                const bool on = d % 16;
+                c.setCACR(s.cacr | 0x808);
+                if (k == 1) { c.forgetHistory(); return; }
+                if (k == 2) c.put32(at, kData | 1);
+                if (k == 3) c.put32(at, kData | (on ? 0x14 : 0) | 1);
+                if (k == 4) c.put32(at, (on ? kData + 0x3000 : kData) | 1);
+                if (k == 5) c.put32(at, kData | (on ? 0x40 : 0) | 1);
+                c.mmu.mmu030.atcFlush();
+            });
+        });
+        r.finish(Native::Some); }
+    // TT0 over every space, or TC off and on, under runs compiled without
+    for (int k = 0; k < 2; k++) {
+        Setup s; s.cacr = 0x2101; s.mmu = 12; s.slices = 420; s.at = kCode + 0x80;
+        Rig r(k ? "writes, TC off and on" : "writes, TT0 on and off", s, writes(0x42, 0)); fill(r);
+        if (k) r.both([&](Cpu& c) { for (u32 i = 0; i < 0x400; i += 2) c.put(kCode + i, c.word(kPhys + i)); });
+        const u32 tc = r.ref->mmu.mmu030.tc;
+        r.sweep([&](int d) {
+            r.both([&](Cpu& c) { if (k) c.setTC(d % 8 < 3 ? tc & 0x7FFFFFFF : tc); else c.setTT0(d % 8 < 3 ? 0x00FF8507 : 0); });
+        });
+        r.finish(Native::Some); }
+    // A program that stores into itself: the word after, its own extension
+    // word, the word its queue holds, further on; the caches cleared or not
+    for (const u32 off : {0u, 2u})
+        for (int k = 0; k < 8; k++)
+            for (const bool clear : {false, true}) {
+                Setup s; s.cacr = 0x2101; s.at = kCode + 0x100 + off;
+                // ADDI.W #$200,D1; ANDI.W #$E00,D1; ORI.W #$5080,D1; MOVE.W D1,d(A0); ADDQs,
+                // one of which takes another register at each lap
+                Code c = looped({0x41F9, u16(s.at >> 16), u16(s.at), 0x0641, 0x0200, 0x0241, 0x0E00, 0x0041, 0x5080, 0x3141,
+                                 u16(20 + 2 * k), 0x5280, 0x5280, 0x5280, 0x5280, 0x5280, 0x5280, 0x5280});
+                Rig r(("a store into the run, word " + std::to_string(k) + ", +" + std::to_string(off) + (clear ? ", clears" : "")).c_str(), s, c);
+                r.sweep([&](int d) {
+                    // (its extension word changed: put back)
+                    if (k == 0) r.patch(s.at + 20, 20);
+                    if (clear && d % 3) r.clearICache();
+                });
+                r.finish(Native::Some); }
+}
+
+// MOVEM: a list stored over the instruction's own next words, uncached; a load
+// that ends the address space, in host memory or not
+void movemCases() {
+    for (const u32 off : {0u, 2u}) {
+        Setup s; s.cacr = 0x2101; s.at = kCode + 0x100 + off;
+        const u32 to = s.at + 22;
+        // LEA to.L,A0; EORI.L #$02000200,D1; MOVEM.L D1/D3,(A0); NOP... : D1 and D3 hold ADDQs
+        Rig r(off ? "MOVEM over its next words, +2" : "MOVEM over its next words", s,
+              looped({0x41F9, u16(to >> 16), u16(to), 0x0A81, 0x0200, 0x0200, 0x4E71, 0x48D0, 0x000A, 0x4E71, 0x4E71,
+                      0x5280, 0x5280, 0x5284, 0x5284, 0x4E71}));
+        r.both([](Cpu& c) { c.setD(1, 0x52805280); c.setD(3, 0x52845284); });
+        r.sweep([&](int d) { if (d % 3) r.clearICache(); });
+        r.finish(Native::Some); }
+    for (const bool hosted : {true, false})
+        for (const u32 at : {0xFFF0u, 0xFFEEu, 0xFFF8u}) {
+            Setup s; s.cacr = 0x101; s.at = kCode + 0x80;
+            if (!hosted) s.port.device = kRam - 0x1000;
+            Rig r(("MOVEM loads at the top, " + std::to_string(at) + (hosted ? "" : ", no host memory")).c_str(), s,
+                  looped({0x41F8, u16(at), 0x4CD0, 0x000F, 0x4C98, 0x0030, 0x5280, 0x41F8, 0xFFFC, 0x4C90, 0x0040,
+                          0x41F8, 0xFFFA, 0x4C90, 0x0080, 0x5281}));
+            r.both([](Cpu& c) { for (u32 i = 2; i < 0x40; i += 2) c.put(kRam - i, u16(i * 0x1357)); });
+            r.sweep([&](int d) { if (d % 3 == 0) r.both([&](Cpu& c) { c.setCACR(s.cacr | 0x800); }); });
+            r.finish(Native::Some); }
+}
+
+void callCases() {
+    // A jump back to the longword the latch held at the run's entry, its cache
+    // entry gone: a miss
+    for (const u32 off : {0u, 2u})
+        for (int k = 0; k < 2; k++) {
+            Setup s; s.cacr = 0x2101; s.at = kCode + 0x40 + off;
+            const Code jump = {0x4EF9, u16(s.at >> 16), u16(s.at)}, call = {0x4EB9, u16(s.at >> 16), u16(s.at)};
+            Rig r((std::string(k ? "JSR" : "JMP") + " to the run's start" + (off ? ", +2" : "")).c_str(), s,
+                  Code{0x5280, 0x5281, 0x5282} + (k ? call : jump) + Code{0x4E71, 0x4E71});
+            r.sweep([&](int d) {
+                r.clearEntry(s.at + 4 * (u32(d) % 2));
+                r.both([](Cpu& c) { c.setA(7, kStack); });
+            });
+            r.finish(Native::Most); }
+    // A callee whose second word is the next page's: plain, inhibited
+    // there, or behind a faster port
+    for (int k = 0; k < 4; k++) {
+        Setup s; s.cacr = 0x2101; s.at = kCode + 0x40; s.mmu = k >= 2 ? 12 : 0;
+        if (k == 1) s.port.inhibited = kCode + 0x2000;
+        if (k == 2) s.ciData = kCode + 0x2000;
+        const u32 f = 0x2000 - 2 - 0x40;
+        Code c = {0x2E7C, 0x0001, 0x8000, 0x5280, 0x5283, 0x5284, 0x4840, 0x4841, 0x5285, 0x6100, u16(f - 20), 0x5281, 0x60E6};
+        c.resize(f / 2, 0x4E71);
+        c = c + Code{0x5282, 0x4E75, 0x4E71, 0x4E71};
+        Rig r(k == 0 ? "a callee over a page's end" : k == 1 ? "a callee over a page's end, CIIN" : k == 2 ? "a callee over a page's end, CI"
+                                                     : "a callee over a page's end, faster", s, c);
+        if (k == 3) r.both([&](Cpu& m) {
+            for (u32 i = 0; i < 0x20; i += 2) m.put(kFast + i, m.word(kPhys + 0x2000 + i));
+            m.put32(kTables + 0x1000 + 4 * ((kCode + 0x2000) >> 12), kFast | 1);
+        });
+        r.sweep([&](int d) { if (d % 2) r.clearICache(); }); r.finish(Native::Some); }
+    // BSR.B, BSR.W, BSR.L, JSR and JMP in each mode, RTS; the callee `gap`
+    // bytes ahead: in the page, over its end, in another one
+    for (const u32 at : {0x40u, 0x42u, 0xF00u})
+        for (const u32 gap : {0x80u, 0xC2u, 0xFEu, 0x1000u, 0x1102u})
+            for (const int mmu : {0, 12}) {
+                Setup s; s.cacr = 0x2101; s.mmu = mmu; s.slices = 420; s.at = kCode + at;
+                const u32 f = s.at + gap;
+                Code c = {
+                    0x2E7C, 0x0001, u16(0x8000 - (at & 2)),    // MOVEA.L #kStack,A7
+                    0x41F9, u16(f >> 16), u16(f),              // LEA f.L,A0
+                    0x7404,                                    // MOVEQ #4,D2
+                    0x4E90, 0x4EA8, 0x0004, 0x4EB0, 0x20FC,    // JSR (A0); 4(A0); -4(A0,D2.W)
+                    0x4EB9, u16(f >> 16), u16(f)};             // JSR f.L
+                auto rel = [&] { return u16(f - (s.at + 2 * u32(c.size()))); };
+                c.push_back(0x6100); c.push_back(rel());                                   // BSR.W
+                c.push_back(0x61FF); { const u32 d = f - (s.at + 2 * u32(c.size())); c.push_back(u16(d >> 16)); c.push_back(u16(d)); }
+                c.push_back(0x4EBA); c.push_back(rel());                                   // JSR f(PC)
+                c = c + Code{0x6102, 0x6004, 0x5287, 0x4E75};                              // BSR.S; BRA.S over; ADDQ.L; RTS
+                const u32 back = s.at;
+                c = c + Code{0x4EF9, u16(back >> 16), u16(back), 0x4E71};                  // JMP back.L
+                c.resize(gap / 2, 0x4E71);
+                c = c + Code{0x5280, 0x5281, 0x5282, 0x5382, 0x4E75, 0x4E71, 0x4E71};     // the callee
+                Rig r(("calls, +" + std::to_string(at) + ", " + std::to_string(gap) + " ahead" + (mmu ? ", MMU" : "")).c_str(), s, c);
+                r.sweep([&](int d) {
+                    if (d % 4 == 1) r.clearICache();
+                    if (d % 4 == 2) r.clearEntry(f + 4 * (u32(d) % 3));
+                    if (d % 4 == 3) r.both([&](Cpu& m) { m.setCACR(s.cacr | 0x800); });
+                    if (mmu && d % 32 == 0) r.both([](Cpu& m) { m.mmu.mmu030.atcFlush(); m.setCACR(0x2101 | 0x808); });
+                });
+                // (a callee whose first word is a page's last begins outside the runs)
+                r.finish((f & 0xFFF) == 0xFFE ? Native::Some : Native::Most); }
+    // The callee's page inhibited, behind another port, or a device's
+    for (int k = 0; k < 3; k++) {
+        Setup s; s.cacr = 0x2101; s.at = kCode + 0x40;
+        if (k == 0) s.port.inhibited = kCode + 0x1000;
+        if (k == 1) s.port.split = true;
+        if (k == 1) { s.port.dsack = moira::DSACK_32; }
+        const u32 f = 0x1000;        // from s.at: $40 bytes into the next page
+        Code c = {0x2E7C, 0x0001, 0x8000, 0x5280, 0x5283, 0x5284, 0x4840, 0x4841, 0x5285, 0x6100, u16(f - 20), 0x5281, 0x60E6};
+        c.resize(f / 2, 0x4E71);
+        c = c + Code{0x5282, 0x4E75, 0x4E71, 0x4E71};
+        Rig r(k == 0 ? "a callee under CIIN" : k == 1 ? "a callee's page of two ports" : "a callee, plain", s, c);
+        r.sweep([&](int d) { if (d % 2) r.clearICache(); }); r.finish(k == 1 ? Native::None : Native::Some); }
+    // A return address, odd now and then; a stack over a page's end, or on one
+    // that takes no store
+    {   Setup s; s.cacr = 0x2101; s.at = kCode + 0x40;
+        Rig r("an odd return address", s, looped({0x2E7C, 0x0001, 0x8000, 0x5280, 0x487A, 0x0006, 0x4E75, 0x5281, 0x5282, 0x5283}));
+        r.sweep([&](int d) { r.patch(s.at + 10, d % 7 == 6 ? 5 : 6); if (d % 2) r.clearICache(); }); r.finish(Native::Some); }
+    for (int k = 0; k < 4; k++)
+        for (const u32 sp : {0u, 2u}) {
+            Setup s; s.cacr = 0x2101; s.mmu = 12; s.at = kCode + 0x40;
+            if (k == 1) s.wpData = 0x11000;
+            if (k == 2) s.ciData = 0x11000;
+            if (k == 3) s.port.device = 0x11000;
+            // MOVEA.L #$12002,A7: the pushes at $11FFE, then on under it
+            Rig r(("a stack over a page's end, " + std::to_string(k) + ", +" + std::to_string(sp)).c_str(), s,
+                  looped({0x2E7C, 0x0001, u16(0x2002 + sp), 0x5280, 0x6106, 0x5281, 0x5282, 0x6008, 0x6102, 0x4E75, 0x5283, 0x4E75, 0x4E71}));
+            r.sweep([&](int d) { if (d % 8 == 1) r.both([&](Cpu& m) { m.setCACR(s.cacr | 0x808); }); });
+            // (protected, the fault's own frame has nowhere to go: both halt;
+            // the device's clock as a return address: mostly odd)
+            r.finish(k == 1 || (k == 3 && !sp) ? Native::None : Native::Some); }
+    // The return address pushed over the callee's own words, uncached
+    {   Setup s; s.cacr = 0x2101; s.at = kCode + 0x40;
+        const u32 f = s.at + 0x20;
+        Code c = {0x2E7C, u16(f >> 16), u16(f + 4), 0x5280, 0x23FC, 0x5281, 0x5282, u16(f >> 16), u16(f), 0x6100, u16(0x20 - 20), 0x5283, 0x60E8};
+        c.resize(0x20 / 2, 0x4E71);
+        c = c + Code{0x5281, 0x5282, 0x4EF9, u16(s.at >> 16), u16(s.at), 0x4E71, 0x4E71};
+        Rig r("a push over the callee", s, c); r.sweep([&](int d) { if (d % 2) r.clearICache(); }); r.finish(Native::Some); }
+}
+
 // A run that ends `tail` words before the end of the address space, on a JMP
 // no run holds: with two, the address after the words it leaves in the queue
 // is 0 (CHANGELOG 2026-12-26)
@@ -683,6 +948,9 @@ int main() {
     pageCases();
     branchCases();
     dataCases();
+    writeCases();
+    movemCases();
+    callCases();
     topCases();
     if (failures) {
         std::printf("FAIL: [jit_run030] %d case(s) failed\n", failures);

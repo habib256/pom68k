@@ -136,6 +136,7 @@ struct Guest040 {
     static constexpr bool kICache = false;
     // A shorter run that is no loop costs more to enter than it saves
     static constexpr size_t kMinItems = 2;
+    static constexpr bool kCallStarts = false;
     // The words a compilation reads
     struct Words {
         CpuSeam& cpu;
@@ -156,7 +157,8 @@ public:
             static const std::vector<uint8_t> table = [] {
                 std::vector<uint8_t> t(65536);
                 for (uint32_t o = 0; o < 65536; o++)
-                    t[o] = G::compilable(decoded_[o].op) || G::terminator(decoded_[o].op);
+                    t[o] = G::compilable(decoded_[o].op) || G::terminator(decoded_[o].op) ||
+                           (G::kCallStarts && G::call(decoded_[o].op));
                 return t;
             }();
             startable_ = table.data();
@@ -271,6 +273,8 @@ private:
         int (*code)(CpuSeam*) = nullptr;
         uint32_t cost = 0;           // 68030: the cycles a miss costs, compiled in
         bool loads = false;          // 68030: it reads data (the data cache has to be on)
+        bool stores = false;         // 68030: it writes data (pomNative030WriteReady())
+        bool allocate = false;       // 68030: ... compiled with this CACR.WA
         bool refused = false;        // nothing worth a run starts here
         // A run whose entries keep retiring nothing (its first instruction
         // refused every time, a device register's address): after kZeroLimit
@@ -505,9 +509,26 @@ private:
     mutable std::vector<Long> longs_;   // the longwords of the run being assembled
     uint64_t icData_ = 0, dcData_ = 0;  // the CPU's instruction and data caches (prepare())
     bool stale_ = false;                // the last run left on a word that changed
+    // The pages its runs store into, by logical page (CpuSeam::pomNative030Store())
+    static constexpr unsigned kStores030 = 32;
+    std::array<CpuSeam::PomPage030, kStores030> stores_{};
+    CpuSeam::PomKey030 pageKey_{};   // what they, and the pages read, were proved under
+    // What a call, a return or a jump found at its target: the exit's state
+    struct Flow { uint32_t pc = 0, cost[2] = {}; uint16_t words[2] = {}; } flow_;
+    uint8_t* span_ = nullptr;           // MOVEM's operand, proved
     // The run's page in host memory when it can be entered now, else null
     const uint8_t* enterPage(CpuSeam& cpu, uint32_t pc0, RunRec& rec, Slot& s) {
         if (!cpu.pomNative030Ready() || (rec.loads && !cpu.pomNative030DataReady())) return nullptr;
+        if (rec.stores && !cpu.pomNative030WriteReady(rec.allocate)) {
+            if (cpu.pomNative030WriteReady(!rec.allocate)) drop(rec, s);
+            return nullptr;
+        }
+        if (rec.loads)
+            if (const auto k = cpu.pomKey030(); !(k == pageKey_)) [[unlikely]] {
+                pageKey_ = k;
+                stores_ = {};
+                for (auto& p : cpu.pomReads030) p = {};
+            }
         uint32_t cost = 0;
         const uint8_t* page = cpu.pomNative030Page(pc0, ports_.data(), cost);
         if (!page) return nullptr;
@@ -582,6 +603,13 @@ private:
                 return false;
         }
     }
+    // It accesses data, or writes some
+    static bool stackOp(Op o) { return o == Op::Pea || o == Op::LinkW || o == Op::Unlk; }
+    static bool dataOp(Op o) { return memoryOp(o) || stackOp(o) || (callOp(o) && o != Op::Jmp); }
+    static bool storeOp(Op o) {
+        return o == Op::StMove || o == Op::ClrM || o == Op::Rmw || o == Op::MoveMM || o == Op::MovemStore ||
+               o == Op::Pea || o == Op::LinkW || (callOp(o) && o != Op::Jmp && o != Op::Rts && o != Op::Rtd);
+    }
     // The frame's scratch slot (sp + kScratch)
     static constexpr uint32_t kScratch = 96;
     static constexpr uint32_t kTarget = 104;   // RTS, JSR (An): the target
@@ -626,7 +654,7 @@ private:
     // also its page in host memory and what a miss in it costs
     struct Run {
         uint32_t pc0; uint32_t base; uint16_t words; const uint8_t* bytes;
-        const uint8_t* page = nullptr; uint32_t cost = 0;
+        const uint8_t* page = nullptr; uint32_t cost = 0; bool allocate = false;
         bool inPage(uint32_t addr) const { return (addr ^ pc0) < 0x1000u; }
     };
     using Words = typename G::Words;
@@ -701,7 +729,7 @@ private:
             if (!mem.covers(pc, 1)) break;
             const uint16_t op = mem.peek(pc);
             DirectInstr d = decode(op);
-            if (!compilable(d.op) && !terminator(d.op) && !(callOp(d.op) && i > 0)) break;
+            if (!compilable(d.op) && !terminator(d.op) && !(callOp(d.op) && (i > 0 || G::kCallStarts))) break;
             if (!mem.covers(pc, d.words + 2u)) break;   // its words and the two after
             // ... which do not end the address space: `next + 4` would be 0,
             // below every other bound of the snapshot
@@ -712,6 +740,8 @@ private:
             if (memoryOp(d.op) && !nativeMode(d.mode)) break;
             if (d.op == Op::MoveMM && !nativeMode(d.dm)) break;
             if (!extOk(mem, pc, d)) break;
+            // an empty list still reads ahead: Moira's
+            if (G::kICache && (d.op == Op::MovemLoad || d.op == Op::MovemStore) && !mem.peek(pc + 2)) break;
             if ((d.op == Op::BsrB || d.op == Op::BsrW || d.op == Op::BsrL || d.op == Op::Jsr || d.op == Op::Jmp) &&
                 (callTarget(mem, pc, d.op, op) & 1)) break;
             lo = nlo; hi = nhi;
@@ -759,8 +789,9 @@ private:
         if (items.empty()) return false;
         if (items.size() < G::kMinItems && !loop) return false;
         if (items[0].pc0 != pc0) return false;
-        rec.loads = false;
-        for (const Item& o : items) rec.loads |= memoryOp(o.d.op);
+        rec.loads = rec.stores = false;
+        for (const Item& o : items) { rec.loads |= dataOp(o.d.op); rec.stores |= storeOp(o.d.op); }
+        if constexpr (G::kICache) rec.allocate = cpu.pomNative030Allocates();
         // The snapshot: from the lowest item to the two words after the highest
         lo = pc0; hi = pc0;
         for (const Item& o : items) { lo = o.pc0 < lo ? o.pc0 : lo; hi = o.next + 4 > hi ? o.next + 4 : hi; }
@@ -773,7 +804,7 @@ private:
         rec.posts.clear();
         if (!commons()) return false;
         std::vector<uint8_t>& code = code_;
-        if (!assemble(Run{pc0, lo, sn.words, sn.bytes, runPage(mem), rec.cost}, items, loop, rec.posts, code)) return false;
+        if (!assemble(Run{pc0, lo, sn.words, sn.bytes, runPage(mem), rec.cost, rec.allocate}, items, loop, rec.posts, code)) return false;
         if (buf_.used() + code.size() + 64 > codeBytes_) {
             // A run that no drop makes room for is refused; else every run
             // goes, and the next compilation starts an empty buffer

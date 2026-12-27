@@ -60,7 +60,7 @@ le 68040 sur `direct040` (les gates JIT admis s'enregistrent). Bascule et
 Tout le reste (jalons produit, vitesse hors CPU, NeoST, dépôt) est après les
 deux phases, hors du chemin principal.
 
-**Reprendre ici (état au 2026-12-26, sur le M4 ; avant, 2026-12-23 sur l'hôte x86-64).**
+**Reprendre ici (état au 2026-12-27, sur le M4 ; avant, 2026-12-23 sur l'hôte x86-64).**
 Le 2026-12-25 (`CHANGELOG.md` 2026-12-25) : JIT 68030 ouvert, étape S6a
 faite (chemin mémoire, correctif 25 : −34 % et −37 % sur `jit_bench_lcii`
 sous l'interpréteur). S6b version 1 faite (`CHANGELOG.md`
@@ -68,10 +68,9 @@ sous l'interpréteur). S6b version 1 faite (`CHANGELOG.md`
 registres et les branchements du 68030, sur demande seulement : −6,5 % et
 −7,3 % sur `jit_bench_lcii`. Version 2a faite le 2026-12-26
 (`CHANGELOG.md` 2026-12-26) : les lectures mémoire vers un registre, −18,1 %
-et −20,3 %. Les défauts du cache d'instructions viennent de
-boucles plus longues que ses 256 octets, jamais d'un refus. Suite : (1) écritures, BSR, JSR, RTS (les
-écritures simples porteraient les séquences de 67 à 77 % des instructions,
-les appels à 87 %) ;
+et −20,3 %. Version 2b faite le 2026-12-27 (`CHANGELOG.md` 2026-12-27) :
+les écritures, MOVEM, BSR, JSR, JMP et RTS, −30,4 % et −36,9 %, 90,6 % des
+instructions du banc en code natif. Suite : (1) fait ;
 (2) les accroches d'échéance et de repos des autres cartes 68030 (RBV,
 Sonora et VASP par `src/Moira030Cpu.h`, puis IIfx, PowerBook et Duo), sans lesquelles aucune suite n'y est entrée ;
 (3) l'émetteur x86-64 ; (4) `auto` sur le 68030, au plus tôt quand (1) et (2)

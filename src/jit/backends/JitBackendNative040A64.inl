@@ -769,6 +769,7 @@
         unsigned loopF = 0;
         std::vector<Stub> stubs;
         cold_.clear();
+        if constexpr (G::kICache) cold030_.clear();
         dcyc_ = 0;
         // 68030: the instruction cache as the code knows it, and per item
         // whether its fetches (falling through) left a penalty in w22
@@ -867,6 +868,29 @@
             a.bind(bodyL[size_t(i)]);
             // 68030: every fetch of an instruction is proved, then made,
             // before its first effect. A branch's come once it is decided.
+            if constexpr (G::kICache) {
+                const auto staleL = [&] { return refuse(i, true); };
+                if (callOp(d.op)) {
+                    Post p;
+                    p.pc0Done = it.pc0; p.prevIdx = i - 1; p.count = unsigned(i) + 1;
+                    p.pen = p.dynamic = true;
+                    call030(a, s, it, fetch, refuse(i), staleL);
+                    charge(a, stubs, cycles030(d), 2, p);
+                    Stub st{a.label(), StubKind::Exit, p}; a.b(st.label); stubs.push_back(st);
+                    continue;
+                }
+                if (storeOp(d.op) || d.op == Op::Unlk || d.op == Op::MovemLoad) {
+                    bool pen = false;
+                    if (!data030(a, s, it, fetch, refuse(i), staleL, pen)) return false;
+                    pens[size_t(i)] = pen;
+                    Post p = linearPost(i);
+                    charge(a, stubs, cyclesOf(s, it), it.fetches, p);
+                    if (i == n - 1) { Stub st{a.label(), StubKind::Exit, p}; a.b(st.label); stubs.push_back(st); }
+                    continue;
+                }
+                // privileged: the trap is Moira's
+                if (d.op == Op::MoveSrD) { ldrHot(a, L_, 9, L_.srS, 1); a.cbzW(9, refuse(i)); }
+            }
             if constexpr (G::kICache)
                 if (memoryOp(d.op)) {
                     // The operand first, nothing changed yet (in w17, which
@@ -1001,7 +1025,7 @@
                 Stub st{a.label(), StubKind::Exit, p}; a.b(st.label); stubs.push_back(st);
                 continue;
             }
-            if (d.op == Op::MoveSrD) {
+            if (!G::kICache && d.op == Op::MoveSrD) {
                 // MOVE SR,Dn is privileged: in user mode, Moira's (the trap)
                 ldrHot(a, L_, 9, L_.srS, 1);
                 a.cbzW(9, refuse(i));
@@ -1104,6 +1128,8 @@
             for (const ColdRead& c : coldReads)
                 readCold(a, s, items[size_t(c.i)], c.before, c.miss, c.have, refuse(c.i),
                          [&] { return refuse(c.i, true); });
+
+        if constexpr (G::kICache) emitCold030(a, s);
 
         // Stubs: the index of their post, then a common tail
         const unsigned loopLen = unsigned(n);

@@ -9,12 +9,13 @@
 // Never `auto`'s choice (kAutoFamilies): POM68K_JIT_BACKEND=native030 with
 // POM68K_CPU_ENGINE=jit asks for it.
 //
-// A run holds register instructions, LEA, data reads into a register or
-// tested (through the emulated data cache), and the branches: a Bcc not taken
-// goes on, a BRA is followed, a taken Bcc or DBcc ends it or loops it. No
-// store, no call; not BFxxx Dn, nor DBcc's two exits, which charge
-// before their last fetch. Every word it can fetch lies in the 4 KB logical
-// page of its first instruction.
+// A run holds register instructions, LEA, data reads and writes through the
+// emulated data cache (MOVE, MOVEM, CLR, the ALU both ways, PEA, LINK.W,
+// UNLK), and the branches: a Bcc not taken goes on, a BRA is followed, a taken
+// Bcc or DBcc ends it or loops it; BSR, JSR, JMP and RTS end it, at any
+// target. Not BFxxx Dn, nor DBcc's two exits, which charge before their last
+// fetch. Every word compiled lies in the 4 KB logical page of its first
+// instruction (the two at a call's target are fetched, not compiled).
 //
 // The interpreter's instruction cache is state (data, tags, valid bits and
 // latch: all of it is in the core's checksum) and it is not coherent with
@@ -32,13 +33,22 @@
 //     was compiled with (CpuSeam::pomNative030Page()). Nothing in a run
 //     changes any of these: its data reads change nothing but the data
 //     cache (below), and a device runs only from the deadline handler, after
-//     which it returns.
+//     which it returns. A store changes memory (a longword is compared where
+//     it is fetched, so after it) and the data cache; one into the
+//     instruction's own fetches is refused.
 //   * a data read: the data cache on (at entry), the longword in it, or
 //     CpuSeam::pomNative030Read()'s proof that Moira's own read of it would
 //     only insert it from host memory; else (a device, an inhibited page, an
 //     ATC entry to look for) the run ends before the instruction. A read
 //     costs nothing beyond its instruction's cycles, hit or miss. With the
 //     data cache off, a run that holds a read is not entered at all.
+//   * a data write: the data cache on, not frozen, CACR.WA as compiled (at
+//     entry), in one 4 KB page whose ATC entry takes a write and changes
+//     nothing (compared at each store: CpuSeam::PomPage030), not inhibited,
+//     host memory; the cache then reflects it as DCache::write() does.
+//     Else the run ends before the instruction.
+//   * a target: even, its two fetches provable as the run's own page is
+//     (CpuSeam::pomNative030Target()), both before the push or the pop.
 //   * the supervisor bit: read at entry, part of every tag.
 //   * the batched charge and no trace, as native040.
 // Stored at the exit alone: the counters, the queue, the latch, readBuffer,
@@ -59,6 +69,7 @@ struct Guest030 {
     // One instruction already pays its entry: about 15 ns against 13 to 18
     // saved (CHANGELOG 2026-12-25, native030's step)
     static constexpr size_t kMinItems = 1;
+    static constexpr bool kCallStarts = true;
     // The words a compilation reads: the page's, in host memory
     struct Words {
         const uint8_t* page;
@@ -84,13 +95,16 @@ struct Guest030 {
             case Op::LdMove: case Op::LdMovea: case Op::LdTst: case Op::LdCmp: case Op::LdAdd:
             case Op::LdSub: case Op::LdAnd: case Op::LdOr: case Op::CmpaM: case Op::CmpiM:
             case Op::BtstImM: case Op::BtstDnM:
+            // ... or written, from registers, memory or both
+            case Op::StMove: case Op::ClrM: case Op::Rmw: case Op::MoveMM: case Op::MovemLoad:
+            case Op::MovemStore: case Op::Pea: case Op::LinkW: case Op::Unlk: case Op::MoveSrD:
                 return true;
             default:
                 return false;
         }
     }
     static constexpr bool terminator(Op o) { return nativeTerminator(o); }
-    static constexpr bool call(Op) { return false; }
+    static constexpr bool call(Op o) { return nativeCall(o) && o != Op::Rtd; }
 };
 
 using Native030Backend = NativeBackend<Guest030>;
