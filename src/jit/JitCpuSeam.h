@@ -57,6 +57,7 @@
 #endif
 
 #include <cstdint>
+#include <cstring>
 
 namespace jit {
 
