@@ -83,7 +83,7 @@
     // prove theirs after it.
     static void fetchRange(const Item& it, uint32_t& lo, uint32_t& hi) {
         lo = (it.pc0 + 4) & 0xFFCu;
-        hi = (((it.pc0 + 4) & 0xFFFu) + 2 * it.fetches - 1 | 3u) + 1;
+        hi = ((((it.pc0 + 4) & 0xFFFu) + 2 * it.fetches - 1) | 3u) + 1;
     }
 
     static void storeCache(CpuSeam* c, uint32_t ea, uint32_t size, uint32_t v) { c->pomNative030Cache(ea, size, v); }
