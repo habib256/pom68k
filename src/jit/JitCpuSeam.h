@@ -434,11 +434,14 @@ public:
     // in it is served without changing the MMU (an ATC hit with its history
     // bit set, or no translation), fills one longword of the cache from host
     // memory and costs `cost`; else null. No side effect on the CPU.
-    const u8* pomNative030Page(u32 addr, PomPort030* ports, u32& cost) {
+    // (`entry`: the ATC entry it rests on, or a blank one)
+    const u8* pomNative030Page(u32 addr, PomPort030* ports, u32& cost, const moira::AtcEntry** entry = nullptr) {
         const auto& m = mmu.mmu030;
         u32 phys = addr;
+        if (entry) *entry = &pomNoAtc;
         if (m.isEnabled()) {
             const auto* e = pomAtc030(addr, reg.sr.s ? 6 : 2, false);
+            if (entry) *entry = e;
             if (!e || e->ci || m.pageMask() < 0xFFF) return nullptr;
             phys = e->physical | (addr & m.pageMask());
         } else if ((m.tt0 | m.tt1) & 0x8000) {
@@ -451,8 +454,26 @@ public:
         cost = p.cost;
         return fillWindow(phys);
     }
-    // The data reads of a run go through the data cache, which has to be on
-    // (off, a read is a bus cycle at the operand's size and the port's cost).
+    // What a run entered without its page (above, null) finds in its place:
+    // no longword of the run, so that a fetch the cache does not serve
+    // leaves it before the instruction, which Moira then runs, its table
+    // search included. A cached loop whose ATC entry went runs on: a hit asks
+    // for no translation (served()).
+    static constexpr u32 kPomNoCode = 0x4AFC4AFC;   // ILLEGAL, twice: the same in either byte pair
+    static const u8* pomNative030NoPage() {
+        struct Page { alignas(8) u8 b[4096]; };
+        static const Page p = [] { Page q; for (u32 i = 0; i < 4096; i++) q.b[i] = u8(kPomNoCode >> (24 - 8 * (i & 3))); return q; }();
+        return p.b;
+    }
+    // Whether the instruction cache serves the longword at `base`
+    bool pomICacheHolds(u32 base) const {
+        const u32 slot = base >> 2 & 63;
+        return reinterpret_cast<const bool*>(pomICache.data)[PomICache030::kValid + slot] &&
+               pomICache.data[PomICache030::kTags / 4 + (slot >> 2)] == ((base & ~0xFFu) | u32(bool(reg.sr.s)));
+    }
+    // The data reads of a run go through the data cache; off, a read is a bus
+    // cycle at the operand's size, which costs nothing either (Moira::readBus():
+    // the instruction's cycles hold it), and so is a write.
     bool pomNative030DataReady() const { return dCache.active; }
     // A 4 KB logical page whose stores Moira::writeDataCache() would send to
     // plain memory, or whose longwords DCache::read() would take from it,
@@ -475,11 +496,13 @@ public:
     struct PomKey030 {
         u32 tc = 0, tt0 = 0, tt1 = 0, gen = 0, dtlb = 0;
         bool super = false, set = false;
+        u8 cache = 0;   // the data cache on, bursts allowed (data, instructions)
         bool operator==(const PomKey030&) const = default;
     };
     PomKey030 pomKey030() const {
         const auto& m = mmu.mmu030;
-        return {m.tc, m.tt0, m.tt1, pomJitMmuGen, pomJitDtlbEpoch, bool(reg.sr.s), true};
+        return {m.tc, m.tt0, m.tt1, pomJitMmuGen, pomJitDtlbEpoch, bool(reg.sr.s), true,
+                u8(u8(dCache.active) | (reg.cacr & moira::CACR::DBE ? 2 : 0) | (reg.cacr & moira::CACR::IBE ? 4 : 0))};
     }
     alignas(8) moira::AtcEntry pomNoAtc{};
     bool pomHolds030(const PomPage030& p) const {
@@ -512,6 +535,38 @@ public:
         const u32 base = addr & ~3u, off = addr & 3;
         const bool spans = off + size > 4;
         const auto& m = mmu.mmu030;
+        if (!dCache.active) return pomNative030ReadBus(addr, size);
+        // The usual one first: inside a page, each longword in the cache or
+        // its page proved before
+        if (const u32 last = addr + size - 1; !((addr ^ last) >> 12) && act && !dCache.frozen) [[likely]] {
+            u32* const data = pomDCache.data;
+            u8* const valid = reinterpret_cast<u8*>(data) + PomICache030::kValid;
+            const u32 tag = (addr & ~0xFFu) | u32(super), tag2 = (last & ~0xFFu) | u32(super);
+            const u32 s1 = addr >> 2 & 63, s2 = last >> 2 & 63;
+            const bool h1 = valid[s1] && data[PomICache030::kTags / 4 + (s1 >> 2)] == tag;
+            const bool h2 = s2 == s1 ? h1 : valid[s2] && data[PomICache030::kTags / 4 + (s2 >> 2)] == tag2;
+            const PomPage030& known = pomReads030[addr >> 12 & (kPomPages030 - 1)];
+            if ((h1 && h2) || (known.page == addr >> 12 && pomHolds030(known))) [[likely]] {
+                auto take = [&](bool held, u32 a, u32 slot, u32 t) __attribute__((always_inline)) {
+                    if (held) return data[slot];
+                    u32 v;
+                    std::memcpy(&v, reinterpret_cast<const u8*>(known.delta + a), 4);
+                    v = __builtin_bswap32(v);
+                    u32& tagAt = data[PomICache030::kTags / 4 + (slot >> 2)];
+                    if (tagAt != t) { std::memset(valid + (slot & ~3u), 0, 4); tagAt = t; }
+                    data[slot] = v;
+                    valid[slot] = 1;
+                    return v;
+                };
+                // (both proved before the first goes in, and the first leaves
+                // the second where it is: same tag, or another line)
+                const u32 v1 = take(h1, base, s1, tag);
+                const u32 v2 = s2 == s1 ? 0 : take(h2, last & ~3u, s2, tag2);
+                const uint64_t both = uint64_t(v1) << 32 | v2;
+                const u32 mask = size == 4 ? 0xFFFFFFFFu : size == 2 ? 0xFFFFu : 0xFFu;
+                return uint64_t(1) << 32 | (u32(both >> (64 - 8 * off - 8 * size)) & mask);
+            }
+        }
         auto provable = [&](u32 a, u32& value) {
             const u32 slot = a >> 2 & 63;
             const u32 tag = pomDCache.data[PomICache030::kTags / 4 + (slot >> 2)];
@@ -538,8 +593,8 @@ public:
             const u8* p8 = fillWindow(phys);
             if (!p8) return false;
             value = be(p8);
-            // (a page under 4 KB, or whose burst CACR alone allows: asked each time)
-            if (!p.burst && (!m.isEnabled() || m.pageMask() >= 0xFFF)) pomKeep030(known, a, p8, e);
+            // (a page under 4 KB: asked each time)
+            if (!m.isEnabled() || m.pageMask() >= 0xFFF) pomKeep030(known, a, p8, e);
             return true;
         };
         u32 v1 = 0, v2 = 0;
@@ -560,6 +615,31 @@ public:
         const u32 mask = size == 4 ? 0xFFFFFFFFu : size == 2 ? 0xFFFFu : 0xFFu;
         return uint64_t(1) << 32 | (u32(window >> (64 - 8 * off - 8 * size)) & mask);
     }
+    // ... with the data cache off: Moira::readBus() from host memory, in one
+    // 4 KB page whose ATC entry changes nothing (inhibited or not)
+    uint64_t pomNative030ReadBus(u32 addr, u32 size) {
+        const auto& m = mmu.mmu030;
+        if ((addr ^ (addr + size - 1)) >> 12) return 0;
+        PomPage030& known = pomReads030[addr >> 12 & (kPomPages030 - 1)];
+        if (known.page != addr >> 12 || !pomHolds030(known)) {
+            u32 phys = addr;
+            const moira::AtcEntry* e = &pomNoAtc;
+            if (m.isEnabled()) {
+                e = pomAtc030(addr, reg.sr.s ? 5 : 1, false);
+                if (!e || m.pageMask() < 0xFFF) return 0;
+                phys = e->physical | (addr & m.pageMask());
+            } else if ((m.tt0 | m.tt1) & 0x8000) {
+                return 0;
+            }
+            const u8* host = fillWindow(phys & ~0xFFFu);
+            if (!host) return 0;
+            pomKeep030(known, addr, host + (addr & 0xFFF), e);
+        }
+        const u8* p = reinterpret_cast<const u8*>(known.delta + addr);
+        u32 v = 0;
+        for (u32 i = 0; i < size; i++) v = v << 8 | p[i];
+        return uint64_t(1) << 32 | v;
+    }
     // ── Data writes ──
     // The write-through cache reflects a store (DCache::write()): frozen, or
     // with another CACR.WA than the run was compiled with, it does so otherwise.
@@ -567,6 +647,10 @@ public:
         return dCache.active && !dCache.frozen && bool(reg.cacr & moira::CACR::WA) == allocate;
     }
     bool pomNative030Allocates() const { return reg.cacr & moira::CACR::WA; }
+    // The two and the freeze, as one number (0: the cache off)
+    u8 pomNative030Mode() const {
+        return dCache.active ? u8(1 | (reg.cacr & moira::CACR::WA ? 2 : 0) | (dCache.frozen ? 4 : 0)) : u8(0);
+    }
     // The page of a store at `addr`, no side effect. False: a table search, a
     // write-protected, unmodified or inhibited page, a page under 4 KB, a
     // device, ROM, or a page that holds translated code.
@@ -576,7 +660,7 @@ public:
         u32 phys = addr;
         if (m.isEnabled()) {
             e = pomAtc030(addr, reg.sr.s ? 5 : 1, true);
-            if (!e || e->ci || m.pageMask() < 0xFFF) return false;
+            if (!e || (e->ci && dCache.active) || m.pageMask() < 0xFFF) return false;
             phys = e->physical | (addr & m.pageMask());
         } else if ((m.tt0 | m.tt1) & 0x8000) {
             return false;
@@ -590,6 +674,7 @@ public:
     }
     // What the cache does with a store made (Moira::writeDataCache())
     void pomNative030Cache(u32 addr, u32 size, u32 value) {
+        if (!dCache.active) return;
         const u32 off = addr & 3;
         const uint64_t mask = (size == 4 ? 0xFFFFFFFFull : size == 2 ? 0xFFFFull : 0xFFull) << (64 - 8 * off - 8 * size);
         const uint64_t data = (uint64_t(value) << (64 - 8 * off - 8 * size)) & mask;
@@ -597,11 +682,24 @@ public:
         if (u32(mask)) dCache.write((addr & ~3u) + 4, reg.sr.s, u32(mask), u32(data), false);
     }
     // ── A change of flow ──
-    // Both fetches at `target` as pomNative030Page() allows them
-    bool pomNative030Target(u32 target, PomPort030* ports, u32 cost[2]) {
-        if ((target & 1) || !pomNative030Page(target, ports, cost[0])) return false;
-        cost[1] = cost[0];
-        return (target & 0xFFF) != 0xFFE || pomNative030Page(target + 2, ports, cost[1]);
+    // Both fetches at `target` served by the cache, or as pomNative030Page()
+    // allows them. (The first one's fill leaves a second longword the cache
+    // holds: it is of the same line and tag, or of another line. A word the
+    // instruction fetches itself between this proof and the change of flow,
+    // at `between`, may take a line away: nothing is held in that line.)
+    bool pomNative030Target(u32 target, PomPort030* ports, u32 cost[2], u32 between) {
+        if (target & 1) return false;
+        auto holds = [&](u32 a) {
+            const u32 d = a ^ between;
+            return ((between & 1) || (d & 0xF0) || !(d & ~0xFFu)) && pomICacheHolds(a & ~3u);
+        };
+        const bool first = holds(target);
+        cost[0] = cost[1] = 0;
+        if (!first && !pomNative030Page(target, ports, cost[0])) return false;
+        const u32 second = target + 2;
+        if (holds(second)) return true;
+        if (!first && (second & 0xFFF)) { cost[1] = cost[0]; return true; }
+        return pomNative030Page(second, ports, cost[1]) != nullptr;
     }
     // ... made, as fullPrefetch() does: the words, and what their misses cost
     int pomNative030Flow(u32 target, const u32 cost[2], u16 words[2]) {

@@ -37,7 +37,7 @@
     // On a 68030 w22, w25, x26 and x27 hold the instruction cache's side of
     // the run (JitBackendNative030A64.inl) and the sum at entry its frame.
     // A stub: the label a branch takes, what it does there, and its post
-    struct Stub { int label; StubKind kind; Post post; };
+    struct Stub { int label; StubKind kind; Post post; int resume = -1; };
     static void ldrHot(Asm& a, const CpuSeam::PomNativeLayout& L, unsigned rt, uint32_t off, int bytes) {
         const uint32_t o = off - L.clock;
         if (bytes == 1) a.ldrB(rt, 20, o); else if (bytes == 2) a.ldrH(rt, 20, o);
@@ -721,6 +721,7 @@
         Stub limitS{a.label(), StubKind::Limit, post};
         a.cmpX(28, 24);
         a.bCond(Asm::GE, limitS.label);
+        if constexpr (kChain) a.bind(limitS.resume = a.label());
         stubs.push_back(limitS);
     }
 
@@ -748,19 +749,106 @@
         }
         const uint32_t prev = p.prev == 0 ? p.prevPc0
                             : (p.prev == 2 && iters) ? p.lastPc0 : c->pomReg().prev_pc0;
-        c->pomNativeExit(pc, ird, irc, p.pc0Done, prev, p.f, p.cumF + iters * p.loopF, p.fclData, due,
-                         p.iplAfterCharge, p.cumD + iters * p.loopD);
-        return int(p.count + iters * p.loopLen);
+        const Chain& h = self40(c)->chain_;   // (the runs before this one)
+        c->pomNativeExit(pc, ird, irc, p.pc0Done, prev, p.f, h.cumF + p.cumF + iters * p.loopF, p.fclData, due,
+                         p.iplAfterCharge, h.cumD + p.cumD + iters * p.loopD);
+        return int(h.carry + p.count + iters * p.loopLen);
     }
     static int exitPlain(CpuSeam* c, uint32_t idx, uint32_t iters, uint32_t dyn, const PostRec* posts) {
+        Link* l = posts[idx].link;
+        // An RTS or a computed jump: its link is for the last target, which
+        // may change so many times
+        if (l && posts[idx].words == 2 && l->pc != dyn) {
+            if (l->moved == kLinkMoves) l = nullptr;
+            else { l->moved++; l->pc = dyn; l->target = nullptr; }
+        }
+        self40(c)->want_ = l;
         return exitAt(c, idx, iters, dyn, posts, false);
+    }
+    // A run of a chain refused at its first instruction: the exit of the one
+    // before, whose counts `chain_` already holds
+    static int exitNone(CpuSeam* c, uint32_t, uint32_t, uint32_t, const PostRec*) {
+        auto* b = self40(c);
+        PostRec p = *b->chain_.pend;
+        Link* const l = p.link;
+        retiredNothing(*l->to);
+        l->target = nullptr;               // (its RunRec::in still names it: harmless)
+        p.count = 0; p.cumF = p.cumD = 0;
+        return exitAt(c, 0, 0, l->pc, &p, false);
+    }
+    static NativeBackend* self40(CpuSeam* c) {
+        return static_cast<NativeBackend*>(static_cast<Backend*>(c->pomDirectBackend));
+    }
+    // ── 68040: from run to run (kChain) ──
+    // Entered by `blr` from the exit of another run, whose state is still in
+    // the registers. What enterable() asks that a run can change: the words,
+    // compared in the window (which no run moves). x17: where to go on, x13
+    // the host byte of this run's first word; or x17 null and nothing done.
+    static constexpr unsigned kLinkWords = 64, kLinkMoves = 32;
+    void linkIn040(Asm& a, const Run& s, int body) const {
+        const int no = a.label(), go = a.label(), in = a.label();
+        a.bind(in);
+        entryAt_ = a.offsetOf(in);
+        ldrFar(a, 9, L_.fwHost, 8); ldrFar(a, 10, L_.fwBase, 4); ldrFar(a, 12, L_.fwLimit, 4);
+        a.movW(11, s.base); a.subW(11, 11, 10);
+        a.cmpW(11, 12); a.bCond(Asm::CS, no);
+        a.addImmW(14, 11, 2 * (unsigned(s.words) - 1)); a.cmpW(14, 12); a.bCond(Asm::CS, no);
+        a.addXuxtw(13, 9, 11);
+        const unsigned size = 2 * unsigned(s.words);
+        unsigned o = 0;
+        auto host = [&](unsigned bytes) { uint64_t v = 0; std::memcpy(&v, s.bytes + o, bytes); return v; };
+        for (; o + 8 <= size; o += 8) { a.ldrX(10, 13, o); a.ldrLiteralX(11, host(8)); a.cmpX(10, 11); a.bCond(Asm::NE, no); }
+        if (o + 4 <= size) { a.ldrW(10, 13, o); a.movW(11, uint32_t(host(4))); a.cmpW(10, 11); a.bCond(Asm::NE, no); o += 4; }
+        if (o + 2 <= size) { a.ldrH(10, 13, o); a.movW(11, uint32_t(host(2))); a.cmpW(10, 11); a.bCond(Asm::NE, no); }
+        a.adr(17, go);
+        a.ret();
+        a.bind(no);
+        a.movX(17, 0);
+        a.ret();
+        a.bind(go);
+        a.movRegX(27, 13);
+        a.movW(21, 0);
+        a.b(body);
+    }
+    // The exit of post `idx` through its link, else past this code
+    void follow040(Asm& a, const std::vector<PostRec>& posts, uint32_t idx) const {
+        const PostRec& p = posts[idx];
+        const int none = a.label();
+        a.ldrLiteralX(10, reinterpret_cast<uint64_t>(p.link));
+        a.ldrX(9, 10, offsetof(Link, target));
+        a.cbzX(9, none);
+        if (p.words == 2) {
+            a.ldrW(10, 10, offsetof(Link, pc)); a.ldrW(11, 31, kTarget);
+            a.cmpW(10, 11); a.bCond(Asm::NE, none);
+        }
+        a.blr(9);
+        a.cbzX(17, none);
+        static_assert(offsetof(Chain, cumF) == offsetof(Chain, carry) + 4);
+        a.ldrLiteralX(12, reinterpret_cast<uint64_t>(&chain_));
+        a.ldrX(10, 12, offsetof(Chain, carry));
+        a.movX(11, uint64_t(p.cumF) << 32 | p.count);
+        a.addX(10, 10, 11);
+        if (p.loopLen) { a.movX(11, uint64_t(p.loopF) << 32 | p.loopLen); a.mulX(11, 11, 21); a.addX(10, 10, 11); }
+        a.strX(10, 12, offsetof(Chain, carry));
+        if (p.cumD || p.loopD) {
+            a.ldrW(10, 12, offsetof(Chain, cumD));
+            a.addImmW(10, 10, p.cumD);
+            if (p.loopD) { a.movW(11, p.loopD); a.mulW(11, 11, 21); a.addW(10, 10, 11); }
+            a.strW(10, 12, offsetof(Chain, cumD));
+        }
+        a.ldrLiteralX(11, reinterpret_cast<uint64_t>(&p));
+        a.strX(11, 12, offsetof(Chain, pend));
+        a.movW(11, p.pc0Done);
+        strHot(a, L_, 11, L_.prevPc0, 4);
+        a.br(17);
+        a.bind(none);
     }
     static int exitDue(CpuSeam* c, uint32_t idx, uint32_t iters, uint32_t dyn, const PostRec* posts) {
         return exitAt(c, idx, iters, dyn, posts, true);
     }
 
     static uint64_t exitFn(bool due) {
-        if constexpr (G::kICache) return reinterpret_cast<uint64_t>(due ? &exit030<true> : &exit030<false>);
+        if constexpr (G::kICache) return reinterpret_cast<uint64_t>(due ? &leaveDue : &leave);
         else return reinterpret_cast<uint64_t>(due ? &exitDue : &exitPlain);
     }
 
@@ -786,10 +874,10 @@
         a.stpX(25, 26, 31, 64); a.stpX(27, 28, 31, 80);
         a.movRegX(19, 0);
         a.address(20, 19, L_.clock);
-        a.movW(21, 0);
         if constexpr (G::kICache) {
-            prologue030(a, s);
+            prologue030(a);
         } else {
+            a.movW(21, 0);
             ldrFar(a, 22, L_.fwNarrow, 1); a.lslW(22, 22, 2);
             a.ldrLiteralX(26, reinterpret_cast<uint64_t>(&tlb_));
         }
@@ -797,18 +885,25 @@
         // deadline and the slice's end do not move inside a run (a device
         // runs only from the deadline's exit). In debt, a limit every sum
         // reaches: the first charge goes to its stub.
-        ldrHot(a, L_, 23, L_.clock, 8);
-        ldrFar(a, 9, L_.batchDeadline, 8); a.ldrX(9, 9, 0);
-        ldrFar(a, 10, L_.target, 8);
-        a.cmpX(9, 10); a.cselX(24, 9, 10, Asm::LT);
-        a.eorW(9, 24, 23); a.ubfxW(9, 9, 0, 1); a.addX(24, 24, 9);
-        ldrHot(a, L_, 9, L_.accumulated, 4); a.addXsxtw(28, 23, 9);
-        if constexpr (G::kICache) a.strX(28, 31, kSumIn); else a.movRegX(25, 28);
-        {
+        auto budgetIn = [&] {
+            ldrHot(a, L_, 23, L_.clock, 8);
+            ldrFar(a, 9, L_.batchDeadline, 8); a.ldrX(9, 9, 0);
+            ldrFar(a, 10, L_.target, 8);
+            a.cmpX(9, 10); a.cselX(24, 9, 10, Asm::LT);
+            a.eorW(9, 24, 23); a.ubfxW(9, 9, 0, 1); a.addX(24, 24, 9);
+            ldrHot(a, L_, 9, L_.accumulated, 4); a.addXsxtw(28, 23, 9);
+            if constexpr (G::kICache) a.strX(28, 31, kSumIn); else a.movRegX(25, 28);
             const int ok = a.label();
             a.cmpX(28, 23); a.bCond(Asm::GE, ok);
             a.movX(24, 0x8000000000000000ull);
             a.bind(ok);
+        };
+        budgetIn();
+        if constexpr (G::kICache) {
+            const int in = a.label();
+            a.bind(in);
+            entryAt_ = a.offsetOf(in);
+            entry030(a, s);
         }
         // x27 = the host byte of the run's first word (68030: of its page)
         if constexpr (!G::kICache) {
@@ -834,6 +929,7 @@
                 return p;
             }
             const unsigned k = (it.next - s.base) / 2;
+            p.links = i == n - 1 && (!G::kICache || (s.inPage(it.next) && s.inPage(it.next + 2)));
             p.pc = it.next + 2; p.ird = word(s, k); p.irc = word(s, k + 1);
             p.pc0Done = it.pc0; p.prevIdx = i - 1; p.f = it.fetches; p.cumF = it.cumF; p.count = unsigned(i) + 1;
             p.fclData = it.fclData;
@@ -1021,6 +1117,7 @@
                     if (inSnap) { const unsigned k = (target - s.base) / 2; p.ird = word(s, k); p.irc = word(s, k + 1); }
                 }
                 p.cumD = dcyc_;
+                p.links = true;
                 charge(a, stubs, d.cycles, p.f, p);
                 Stub st{a.label(), StubKind::Exit, p}; a.b(st.label); stubs.push_back(st);
                 continue;
@@ -1062,6 +1159,7 @@
             if constexpr (G::kICache) {
                 if (targetNear) { taken.ird = pageWord(s, target); taken.irc = pageWord(s, target + 2); }
             } else if (inSnap) { const unsigned k = (target - s.base) / 2; taken.ird = word(s, k); taken.irc = word(s, k + 1); }
+            taken.links = (G::kICache ? targetNear : !(target & 1)) && !back;
             taken.pc0Done = it.pc0; taken.prevIdx = i - 1; taken.f = 2; taken.cumF = cumBefore + 2;
             taken.count = unsigned(i) + 1;
             taken.cumD = dcyc_;
@@ -1143,12 +1241,13 @@
             r.f = p.f; r.cumF = p.cumF; r.count = p.count; r.fclData = p.fclData;
             r.cumD = p.cumD; if (loop) r.loopD = dcyc_;
             r.iplAfterCharge = p.iplAfterCharge;
-            if constexpr (G::kICache) { r.pen = p.pen; r.stale = p.stale; r.latch = longAt(s, p.pc); }
+            if constexpr (G::kICache) { r.pen = p.pen; r.stale = p.stale; r.latch = longAt(s, p.pc); r.run = s.pc0; }
             if (loop) { r.loopLen = loopLen; r.loopF = loopF; }
             posts.push_back(r);
             return uint32_t(posts.size() - 1);
         };
         const int exitTail = a.label(), limitTail = a.label();
+        posts.reserve(stubs.size());   // (the links' code holds their addresses)
         for (size_t k = 0; k < stubs.size(); k++) {
             const Stub& st = stubs[k];
             a.bind(st.label);
@@ -1167,7 +1266,24 @@
                 }
                 continue;
             }
-            a.movW(1, record(st.post));
+            const uint32_t idx = record(st.post);
+            if constexpr (kChain && !G::kICache) {
+                if (st.kind == StubKind::Exit && st.post.links) {
+                    PostRec& p = posts[idx];
+                    links_.push_back({nullptr, p.words == 2 ? ~0u : p.pc - 2, uint32_t(p.ird) << 16 | p.irc, 0, 0, uint8_t(p.words != 0), 0, nullptr});
+                    p.link = &links_.back();
+                    follow040(a, posts, idx);
+                }
+            } else if constexpr (kChain) {
+                if (st.kind == StubKind::Limit) a.adr(5, st.resume);
+                else if (st.post.links) {
+                    PostRec& p = posts[idx];
+                    links_.push_back({nullptr, p.pc - 2, uint32_t(p.ird) << 16 | p.irc, p.latch, s.cost, s.mode, 0, nullptr});
+                    p.link = &links_.back();
+                    follow(a, posts, idx);
+                }
+            }
+            a.movW(1, idx);
             a.b(st.kind == StubKind::Limit ? limitTail : exitTail);
         }
         for (const ColdProbe& c : cold_) emitCold(a, c);
@@ -1188,6 +1304,7 @@
         auto sumIn = [&](unsigned tmp) {   // x28 at entry
             if constexpr (G::kICache) { a.ldrX(tmp, 31, kSumIn); return tmp; } else return 25u;
         };
+        const int goOn = a.label(), pendL = a.label();
         auto callExit = [&](uint64_t fn, int stored) {
             const int none = a.label();
             budgetOf();
@@ -1203,7 +1320,7 @@
             a.ldrLiteralX(4, reinterpret_cast<uint64_t>(posts.data()));
             a.ldrLiteralX(9, fn);
             a.blr(9);
-            epilogue(0);
+            if constexpr (kChain && G::kICache) a.b(goOn); else epilogue(0);
         };
         const int dueTail = a.label(), debtTail = a.label(), exitStored = a.label(), dueStored = a.label();
         // The limit reached after a charge (w1 its post): an entry in debt
@@ -1229,10 +1346,46 @@
         a.ldrLiteralX(9, reinterpret_cast<uint64_t>(&chargeDebt));
         a.blr(9);
         a.ldrW(1, 31, kDebtIdx);
+        if constexpr (kChain && G::kICache) a.movX(5, 0);   // (it ends here)
         a.cmpImmW(0, 2); a.bCond(Asm::EQ, dueStored);
         a.b(exitStored);
 
+        if constexpr (kChain && G::kICache) {
+            // Where the exit's function says: a run of the page it gives, or
+            // this one again; the deadline, the clock and the budget read anew
+            const int home = a.label();
+            a.bind(goOn);
+            a.movRegX(16, 0);
+            a.ldrLiteralX(11, reinterpret_cast<uint64_t>(&chain_));
+            a.cbzX(16, home);
+            a.ldrX(27, 11, offsetof(Chain, page));
+            budgetIn();
+            a.br(16);
+            a.bind(home);
+            a.ldrW(0, 11, offsetof(Chain, total));
+            epilogue(0);
+            // Refused at the first instruction: what a run before it left
+            a.bind(ret0);
+            const int alone = a.label();
+            a.ldrLiteralX(9, reinterpret_cast<uint64_t>(&chain_));
+            a.ldrW(9, 9, offsetof(Chain, carry));
+            a.cbzW(9, alone);
+            callExit(reinterpret_cast<uint64_t>(&leaveNone), pendL);
+            a.bind(alone);
+            epilogue(31);
+            return true;
+        }
         a.bind(ret0);
+        if constexpr (kChain) {
+            const int alone = a.label();
+            a.ldrLiteralX(9, reinterpret_cast<uint64_t>(&chain_));
+            a.ldrW(9, 9, offsetof(Chain, carry));
+            a.cbzW(9, alone);
+            callExit(reinterpret_cast<uint64_t>(&exitNone), pendL);
+            a.bind(alone);
+        }
         epilogue(31);
+        entryAt_ = 0;
+        if (kChain && unsigned(s.words) <= kLinkWords) linkIn040(a, s, bodyL[0]);
         return true;
     }

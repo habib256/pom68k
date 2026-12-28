@@ -255,6 +255,7 @@ private:
     };
     // What an exit stub hands the common exit: the state after the
     // instruction just completed, as compiled (emit's Post)
+    struct Link;
     struct PostRec {
         uint32_t pc = 0, target = 0, pc0Done = 0, prevPc0 = 0, lastPc0 = 0;
         uint32_t f = 0, cumF = 0, count = 0, loopLen = 0, loopF = 0;
@@ -268,13 +269,36 @@ private:
         bool pen = false;            // the instruction looked a longword up: its penalty is in w22
         bool stale = false;          // left on a word that is not the snapshot's
         uint32_t latch = 0;          // the longword at pc, the last fetched
+        uint32_t run = 0;            // the run's address (kChain)
+        Link* link = nullptr;        // where it goes on (kChain)
+    };
+    // ── From run to run (G::kICache, AArch64: kChain) ──
+    // An exit at an address of its page the compilation knows is a link: the
+    // run that starts there, once tryRun() has entered it from here, is
+    // jumped to directly. Both were compiled from the same words, the same
+    // cost of a miss and the same data cache mode, and nothing in a run
+    // changes what enterPage() asked, so the entry's proof holds for both.
+    // Emptied when that run is dropped; they live as long as the buffer.
+    struct RunRec;
+    struct Link {
+        const void* target = nullptr;
+        uint32_t pc = 0, queue = 0, latch = 0, cost = 0;
+        uint8_t mode = 0;
+        uint8_t moved = 0;           // 68040, a target known at run time: how often `pc` changed
+        RunRec* to = nullptr;
     };
     struct RunRec {
+        const void* entry = nullptr; // where a link or leave030() enters it (kChain)
+        std::vector<Link*> in;       // the links that lead here
         int (*code)(CpuSeam*) = nullptr;
+        uint32_t queue = 0;          // 68030: ird << 16 | irc at its entry
+        uint32_t latch = 0;          // 68030: ... and the latch's longword
+        bool wantPage = false;       // 68030: search for its page (enterPage())
         uint32_t cost = 0;           // 68030: the cycles a miss costs, compiled in
-        bool loads = false;          // 68030: it reads data (the data cache has to be on)
+        bool loads = false;          // 68030: it accesses data
         bool stores = false;         // 68030: it writes data (pomNative030WriteReady())
-        bool allocate = false;       // 68030: ... compiled with this CACR.WA
+        uint8_t mode = 0;            // 68030: ... compiled for this data cache (pomNative030Mode())
+        bool pageless = false;       // 68030: it may be entered without its page (pomNative030NoPage())
         bool refused = false;        // nothing worth a run starts here
         // A run whose entries keep retiring nothing (its first instruction
         // refused every time, a device register's address): after kZeroLimit
@@ -356,6 +380,8 @@ private:
     void dropAll() {
         for (Slot& s : slots_) s = Slot{};
         runs_.clear();
+        links_.clear();
+        want_ = nullptr;
         if (bufReady_) buf_.reset();
         bufHasRuns_ = false;
         commonsDropped();
@@ -451,10 +477,13 @@ private:
             if (!page) { if constexpr (kStats) st_.notEnterable++; return 0; }
         } else if (!enterable(cpu, pc0, sn)) {
     // The words changed under the run: compile again once hot
-            if (!sameWords(cpu, pc0, sn)) { rec->code = nullptr; s.heat = 0; if constexpr (kStats) st_.invalid++; }
+            if (!sameWords(cpu, pc0, sn)) { drop(*rec, s); if constexpr (kStats) st_.invalid++; }
             if constexpr (kStats) st_.notEnterable++;
             return 0;
         }
+        Link* const from = want_;
+        if constexpr (kChain && G::kICache) { chain_ = Chain{}; chain_.page = page; cur_ = rec; }
+        else if constexpr (kChain) { chain_.carry = chain_.cumF = chain_.cumD = 0; want_ = nullptr; }
         inRun_ = true;
         int k;
         if constexpr (G::kICache) k = enterRun030(cpu, *rec, page);
@@ -469,15 +498,52 @@ private:
             return k;
         }
         if constexpr (G::kICache)
-            if (stale_ || !k) [[unlikely]] { stale_ = false; dropIfStale(*rec, s, page); }
-        if (k) [[likely]] { rec->zeros = 0; rec->level = 0; }
-        else if (++rec->zeros >= kZeroLimit) {
-            rec->zeros = 0;
-            rec->skip = kZeroSkip << rec->level;
-            if (rec->level < kZeroLevels) rec->level++;
+            if (stale_ || !k) [[unlikely]] {
+                // (under kChain the word is the last run's)
+                RunRec* at = rec;
+                Slot* as = &s;
+                if constexpr (kChain) {
+                    page = chain_.page;
+                    if (stale_ && staleRun_ != pc0) {
+                        as = &slots_[(staleRun_ >> 1) & (kSlots - 1)];
+                        at = as->pc0 == staleRun_ ? as->rec : nullptr;
+                    }
+                }
+                stale_ = false;
+                // (a miss without the page: looked for next time)
+                if (page == CpuSeam::pomNative030NoPage()) { if (at) at->wantPage = true; return k; }
+                if (at) dropIfStale(*at, *as, page);
+            }
+        if (k) [[likely]] {
+            rec->zeros = 0; rec->level = 0;
+            if constexpr (kChain && !G::kICache) {
+                // (mode: its words are the memory's at the exit, which the link compares)
+                if (from && from->pc == pc0 && !from->target && rec->code && rec->entry &&
+                    (from->mode || from->queue == (uint32_t(snapWord(rec->snap, pc0)) << 16 | snapWord(rec->snap, pc0 + 2)))) {
+                    from->target = rec->entry;
+                    from->to = rec;
+                    rec->in.push_back(from);
+                    if (want_ == from) want_ = nullptr;
+                }
+            } else if constexpr (kChain)
+                if (from && from->pc == pc0 && !from->target && rec->code && rec->pageless && from->queue == rec->queue &&
+                    from->latch == rec->latch && from->cost == rec->cost && from->mode == rec->mode) {
+                    from->target = rec->entry;
+                    from->to = rec;
+                    rec->in.push_back(from);
+                    if (want_ == from) want_ = nullptr;
+                }
         }
+        else retiredNothing(*rec);
         if constexpr (kStats) { st_.entered++; st_.instrs += unsigned(k); if (!k) { st_.zero++; opsZero_[size_t(decoded_[cpu.getIRD()].op)]++; zeroPc_[pc0]++; } }
         return k;
+    }
+
+    static void retiredNothing(RunRec& rec) {
+        if (++rec.zeros < kZeroLimit) return;
+        rec.zeros = 0;
+        rec.skip = kZeroSkip << rec.level;
+        if (rec.level < kZeroLevels) rec.level++;
     }
 
     static uint16_t snapWord(const Snap& s, uint32_t addr) {
@@ -507,7 +573,8 @@ private:
     }
     std::array<CpuSeam::PomPort030, CpuSeam::kPomPorts030> ports_{};
     mutable std::vector<Long> longs_;   // the longwords of the run being assembled
-    uint64_t icData_ = 0, dcData_ = 0;  // the CPU's instruction and data caches (prepare())
+    uint64_t cpuAt_ = 0, icData_ = 0, dcData_ = 0;   // the CPU, its instruction and data caches (prepare())
+    uint64_t readPages_ = 0;            // ... and the pages its reads proved
     bool stale_ = false;                // the last run left on a word that changed
     // The pages its runs store into, by logical page (CpuSeam::pomNative030Store())
     static constexpr unsigned kStores030 = 32;
@@ -516,37 +583,77 @@ private:
     // What a call, a return or a jump found at its target: the exit's state
     struct Flow { uint32_t pc = 0, cost[2] = {}; uint16_t words[2] = {}; } flow_;
     uint8_t* span_ = nullptr;           // MOVEM's operand, proved
+    static constexpr unsigned kCodes030 = 32;
+    std::array<CpuSeam::PomPage030, kCodes030> codes_{};   // the runs' own pages (`unused`: a miss's cost)
+#if defined(__aarch64__)
+    static constexpr bool kChain = true;
+#else
+    static constexpr bool kChain = false;
+#endif
+    // What a chain of runs keeps outside its registers, from tryRun() on.
+    // `pend`: the last run's exit, left to be made if the next one retires
+    // nothing (null: the CPU's state is up to date, but for its clock).
+    struct Chain {
+        uint32_t carry = 0;                // retired by the runs before this one
+        uint32_t cumF = 0;                 // 68040: ... and the words they fetched (one add with `carry`)
+        uint32_t pendPen = 0;              // the penalty of `pend`
+        const PostRec* pend = nullptr;
+        const uint8_t* page = nullptr;     // the run's page (x27)
+        int total = 0;                     // what the chain returns
+        uint32_t cumD = 0;                 // 68040: the data cycles of the runs before this one
+    } chain_;
+    std::deque<Link> mutable links_;       // stable addresses: the code holds them
+    Link* want_ = nullptr;                 // the link the last exit left by, empty
+    RunRec* cur_ = nullptr;                // the run entered through the CPU's state
+    uint32_t staleRun_ = 0;                // where stale_ was found
+    mutable size_t entryAt_ = 0;           // RunRec::entry in the run being assembled, from its start
     // The run's page in host memory when it can be entered now, else null
     const uint8_t* enterPage(CpuSeam& cpu, uint32_t pc0, RunRec& rec, Slot& s) {
-        if (!cpu.pomNative030Ready() || (rec.loads && !cpu.pomNative030DataReady())) return nullptr;
-        if (rec.stores && !cpu.pomNative030WriteReady(rec.allocate)) {
-            if (cpu.pomNative030WriteReady(!rec.allocate)) drop(rec, s);
-            return nullptr;
+        if (!cpu.pomNative030Ready()) return nullptr;
+        if (const auto k = cpu.pomKey030(); !(k == pageKey_)) [[unlikely]] {
+            pageKey_ = k;
+            stores_ = {};
+            codes_ = {};
+            for (auto& p : cpu.pomReads030) p = {};
         }
-        if (rec.loads)
-            if (const auto k = cpu.pomKey030(); !(k == pageKey_)) [[unlikely]] {
-                pageKey_ = k;
-                stores_ = {};
-                for (auto& p : cpu.pomReads030) p = {};
-            }
+        const uint8_t mode = cpu.pomNative030Mode();
+        if (mode != rec.mode) { drop(rec, s); return nullptr; }
+        if (rec.stores && (mode & 4)) return nullptr;   // frozen
+        // The page as it was last proved, its ATC entry unchanged; else
+        // searched for. Absent, a run the cache may serve goes without it,
+        // and does not search again until it meets a miss
+        CpuSeam::PomPage030& code = codes_[pc0 >> 12 & (kCodes030 - 1)];
+        const uint8_t* page = nullptr;
         uint32_t cost = 0;
-        const uint8_t* page = cpu.pomNative030Page(pc0, ports_.data(), cost);
-        if (!page) return nullptr;
-        const Snap& sn = rec.snap;
-        // longs[0] is the longword at pc0 + 2 (compileAt())
-        if (cpu.getIRD() != snapWord(sn, pc0) || cpu.getIRC() != snapWord(sn, pc0 + 2) ||
-            *cpu.pomICache.latchAddr != ((pc0 + 2) & ~3u) || *cpu.pomICache.latchData != sn.longs[0].value) {
-            dropIfStale(rec, s, page);
+        if (code.page == pc0 >> 12 && cpu.pomHolds030(code)) [[likely]] {
+            page = reinterpret_cast<const uint8_t*>(code.delta + (pc0 & ~0xFFFu));
+            cost = code.unused;
+        } else if (!rec.pageless || rec.wantPage) {
+            const moira::AtcEntry* entry;
+            page = cpu.pomNative030Page(pc0, ports_.data(), cost, &entry);
+            rec.wantPage = page != nullptr;
+            if (page) { cpu.pomKeep030(code, pc0 & ~0xFFFu, page, entry); code.unused = cost; }
+        }
+        if ((uint32_t(cpu.getIRD()) << 16 | cpu.getIRC()) != rec.queue ||
+            *cpu.pomICache.latchAddr != ((pc0 + 2) & ~3u) || *cpu.pomICache.latchData != rec.latch) {
+            if (page) dropIfStale(rec, s, page);
             return nullptr;
         }
+        if (!page) return rec.pageless ? CpuSeam::pomNative030NoPage() : nullptr;
         if (cost != rec.cost) { drop(rec, s); return nullptr; }
         return page;
     }
-    static POM_DIRECT_INLINE int enterRun030(CpuSeam& cpu, const RunRec& r, const uint8_t* page) {
+    POM_DIRECT_INLINE int enterRun030(CpuSeam& cpu, const RunRec& r, const uint8_t* page) const {
+#if defined(__aarch64__)
         return reinterpret_cast<int (*)(CpuSeam*, const uint8_t*)>(reinterpret_cast<void*>(r.code))(&cpu, page);
+#else
+        return enter_(&cpu, reinterpret_cast<void*>(r.code), page);
+#endif
     }
     void drop(RunRec& rec, Slot& s) {
         rec.code = nullptr;
+        for (Link* l : rec.in) l->target = nullptr;
+        rec.in.clear();
         s.heat = 0;
         if constexpr (kStats) st_.invalid++;
     }
@@ -585,6 +692,7 @@ private:
         bool fclData = false;      // FC pins left at user data, not user program
         bool iplAfterCharge = false; // BFxxx Dn: its charge precedes its last prefetch
         bool pen = false, stale = false;   // 68030 (PostRec)
+        bool links = false;        // kChain: an address of the page known here, the run's natural end
         uint32_t latch = 0;
     };
     enum class StubKind : uint8_t { Exit, Refuse0, Limit };
@@ -642,8 +750,10 @@ private:
                         L_.flags > L_.clock && L_.penalty > L_.clock;
             if constexpr (G::kICache) {
                 layoutOk_ = layoutOk_ && cpu.pomNative030Bind();
+                cpuAt_ = reinterpret_cast<uint64_t>(&cpu);
                 icData_ = reinterpret_cast<uint64_t>(cpu.pomICache.data);
                 dcData_ = reinterpret_cast<uint64_t>(cpu.pomDCache.data);
+                readPages_ = reinterpret_cast<uint64_t>(cpu.pomReads030);
             }
             bufReady_ = layoutOk_ && buf_.reserve(codeBytes_);
         }
@@ -654,7 +764,10 @@ private:
     // also its page in host memory and what a miss in it costs
     struct Run {
         uint32_t pc0; uint32_t base; uint16_t words; const uint8_t* bytes;
-        const uint8_t* page = nullptr; uint32_t cost = 0; bool allocate = false;
+        const uint8_t* page = nullptr; uint32_t cost = 0; uint8_t mode = 0;
+        // the data cache off; on, allocating on a write
+        bool uncached() const { return !(mode & 1); }
+        bool allocate() const { return mode & 2; }
         bool inPage(uint32_t addr) const { return (addr ^ pc0) < 0x1000u; }
     };
     using Words = typename G::Words;
@@ -710,6 +823,11 @@ private:
             for (const uint32_t a : {pc0 + 2, pc0}) longs_.push_back({a & 0xFFCu, hostLong(page, a & 0xFFCu)});
             if (!compileRun(cpu, mem, pc0, rec)) return false;
             rec.snap.longs = longs_;
+            rec.queue = uint32_t(cpu.getIRD()) << 16 | cpu.getIRC();
+            rec.latch = longs_[0].value;   // the longword at pc0 + 2
+            rec.wantPage = true;
+            rec.pageless = true;
+            for (const Long& l : longs_) rec.pageless &= l.value != CpuSeam::kPomNoCode;
             return true;
         } else {
             return compileRun(cpu, Words{cpu}, pc0, rec);
@@ -791,7 +909,7 @@ private:
         if (items[0].pc0 != pc0) return false;
         rec.loads = rec.stores = false;
         for (const Item& o : items) { rec.loads |= dataOp(o.d.op); rec.stores |= storeOp(o.d.op); }
-        if constexpr (G::kICache) rec.allocate = cpu.pomNative030Allocates();
+        if constexpr (G::kICache) rec.mode = cpu.pomNative030Mode();
         // The snapshot: from the lowest item to the two words after the highest
         lo = pc0; hi = pc0;
         for (const Item& o : items) { lo = o.pc0 < lo ? o.pc0 : lo; hi = o.next + 4 > hi ? o.next + 4 : hi; }
@@ -804,7 +922,7 @@ private:
         rec.posts.clear();
         if (!commons()) return false;
         std::vector<uint8_t>& code = code_;
-        if (!assemble(Run{pc0, lo, sn.words, sn.bytes, runPage(mem), rec.cost, rec.allocate}, items, loop, rec.posts, code)) return false;
+        if (!assemble(Run{pc0, lo, sn.words, sn.bytes, runPage(mem), rec.cost, rec.mode}, items, loop, rec.posts, code)) return false;
         if (buf_.used() + code.size() + 64 > codeBytes_) {
             // A run that no drop makes room for is refused; else every run
             // goes, and the next compilation starts an empty buffer
@@ -825,6 +943,7 @@ private:
         bufHasRuns_ = true;
         if (!buf_.makeExecutable()) return false;
         rec.code = reinterpret_cast<int (*)(CpuSeam*)>(at);
+        if constexpr (kChain) rec.entry = entryAt_ ? at + entryAt_ : nullptr;
         return true;
     }
 
@@ -844,11 +963,13 @@ private:
         return it.pc0 + 2 + uint32_t(int32_t(int16_t(mem.peek(it.pc0 + 2))));
     }
 
+#include "JitBackendNative030Common.inl"
 #if defined(__aarch64__)
 #include "JitBackendNative040A64.inl"
 #include "JitBackendNative030A64.inl"
 #else
 #include "JitBackendNative040X64.inl"
+#include "JitBackendNative030X64.inl"
 #endif
 };
 

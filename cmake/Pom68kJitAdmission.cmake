@@ -123,3 +123,15 @@ function(pom68k_drop_held var)
     endif()
     set(${var} "${kept}" PARENT_SCOPE)
 endfunction()
+
+# The gates that prove the portable engine on the 68030 name `threaded`:
+# `auto` is native030 there on AArch64 (CHANGELOG 2026-12-28), which has its
+# own (Pom68kJitNativeGates.cmake) and cannot enter a run where the rig gives
+# no device deadline (the SST replays, the fuzz sets without --batch).
+get_property(pom68k_threaded_030 DIRECTORY PROPERTY TESTS)
+list(FILTER pom68k_threaded_030 INCLUDE REGEX
+     "^(jit_program_fuzz_030_.*|jit_sst68030.*|cpu_vectors030_jit_test|jit_lockstep_030_(test|no_data_window_test)|jit_lockstep_board_lc3_test)$")
+list(FILTER pom68k_threaded_030 EXCLUDE REGEX "native030|a64|x64")
+foreach(t IN LISTS pom68k_threaded_030)
+    set_property(TEST ${t} APPEND PROPERTY ENVIRONMENT "POM68K_JIT_BACKEND=threaded")
+endforeach()

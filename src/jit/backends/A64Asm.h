@@ -68,6 +68,12 @@ public:
         emit(0x14000000u);
     }
     // BL to a label (cond 1 marks the link form)
+    // ADR Xd, label
+    void adr(unsigned rd, int l) {
+        fixes_.push_back({code_.size(), l, true, 19, rd});
+        emit(0x10000000u | rd);
+    }
+    size_t offsetOf(int l) const { return 4 * labels_[size_t(l)]; }
     void bl(int l) {
         fixes_.push_back({code_.size(), l, false, 1});
         emit(0x94000000u);
@@ -385,6 +391,7 @@ public:
                 if (f.cond == 16) code_[f.at] = 0x35000000u | (imm << 5) | f.rt;
                 else if (f.cond == 17) code_[f.at] = 0x34000000u | (imm << 5) | f.rt;
                 else if (f.cond == 18) code_[f.at] = 0xB4000000u | (imm << 5) | f.rt;
+                else if (f.cond == 19) code_[f.at] = 0x10000000u | (imm << 5) | f.rt;
                 else code_[f.at] = 0x54000000u | (imm << 5) | f.cond;
             } else {
                 if (d < -(1 << 25) || d >= (1 << 25)) return false;

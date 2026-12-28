@@ -120,6 +120,7 @@ protected:
     Moira030Cpu(Memory& mem, const jit::ResolvedConfig& jitConfig,
                      const CoreCpuConfig& cpuConfig, bool withFpu)
         : Base(mem, jit::kGuest68030, jitConfig) {
+        this->hookPeriphDeadline(periphDeadline_);
         this->setModel(moira::CPUModel::M68030);
         this->setFPUModel(withFpu ? MoiraFpu::M68882
                                   : MoiraFpu::NONE);

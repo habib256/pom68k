@@ -2,11 +2,12 @@
 // VERHILLE Arnaud — Copyright (C) 2026 — MIT (see LICENSE-MIT)
 //
 // ── native030 — stage S6b of the JIT rebuild: runs for the 68030 ──
-// Included by JitBackendDirect040.cpp after JitBackendNative040.inl, on
-// AArch64 hosts: NativeBackend's guest policy for the 68030. There is no
+// Included by JitBackendDirect040.cpp after JitBackendNative040.inl, on its
+// hosts (AArch64, x86-64): NativeBackend's guest policy for the 68030. There is no
 // direct030: an instruction outside the runs is Moira's handler
 // (CpuSeam::pomDirectExecute), under the engine's direct window loop.
-// Never `auto`'s choice (kAutoFamilies): POM68K_JIT_BACKEND=native030 with
+// `auto`'s choice on AArch64 (kAutoFamilies, CHANGELOG 2026-12-28), where the 68030 then runs the
+// engine by default; on x86-64 POM68K_JIT_BACKEND=native030 with
 // POM68K_CPU_ENGINE=jit asks for it.
 //
 // A run holds register instructions, LEA, data reads and writes through the
@@ -20,7 +21,7 @@
 // The interpreter's instruction cache is state (data, tags, valid bits and
 // latch: all of it is in the core's checksum) and it is not coherent with
 // stores, so a run makes every fetch through it, as Moira::readInstr() does
-// (JitBackendNative030A64.inl). What it assumes, and where that is checked:
+// (JitBackendNative030A64.inl, JitBackendNative030X64.inl). What it assumes, and where that is checked:
 //   * the words: each longword is compared with the one compiled where it is
 //     fetched, in the cache on a hit, in host memory on a miss; a difference
 //     leaves the run before the instruction. The queue's two words and the
@@ -30,25 +31,35 @@
 //     (CpuSeam::pomNative030Ready()); the page's translation an ATC hit
 //     that changes nothing, or none, not cache-inhibited; its host memory;
 //     its port not inhibiting (CIIN), not bursting, and costing what the run
-//     was compiled with (CpuSeam::pomNative030Page()). Nothing in a run
+//     was compiled with (CpuSeam::pomNative030Page()). Without an ATC entry
+//     the cache may still serve the whole run: it is entered with a page that
+//     matches no longword (pomNative030NoPage()), so that a miss leaves it
+//     before the instruction (RunRec::pageless). Nothing in a run
 //     changes any of these: its data reads change nothing but the data
 //     cache (below), and a device runs only from the deadline handler, after
-//     which it returns. A store changes memory (a longword is compared where
+//     which it returns, or goes on (AArch64, leaveDue()) once they are asked
+//     again. A store changes memory (a longword is compared where
 //     it is fetched, so after it) and the data cache; one into the
 //     instruction's own fetches is refused.
-//   * a data read: the data cache on (at entry), the longword in it, or
-//     CpuSeam::pomNative030Read()'s proof that Moira's own read of it would
-//     only insert it from host memory; else (a device, an inhibited page, an
-//     ATC entry to look for) the run ends before the instruction. A read
-//     costs nothing beyond its instruction's cycles, hit or miss. With the
-//     data cache off, a run that holds a read is not entered at all.
-//   * a data write: the data cache on, not frozen, CACR.WA as compiled (at
-//     entry), in one 4 KB page whose ATC entry takes a write and changes
+//   * a data read: the data cache as compiled, on or off (at entry). On, the
+//     longword in it, or CpuSeam::pomNative030Read()'s proof that Moira's own
+//     read of it would only insert it from host memory; off, host memory in a
+//     page the ATC proves (pomNative030ReadBus()); else (a device, an ATC
+//     entry to look for, an inhibited page under a cache) the run ends before
+//     the instruction. A read costs nothing beyond its instruction's cycles,
+//     hit or miss.
+//   * a data write: the data cache off, or on, not frozen, CACR.WA as
+//     compiled (at entry); in one 4 KB page whose ATC entry takes a write and changes
 //     nothing (compared at each store: CpuSeam::PomPage030), not inhibited,
 //     host memory; the cache then reflects it as DCache::write() does.
 //     Else the run ends before the instruction.
 //   * a target: even, its two fetches provable as the run's own page is
-//     (CpuSeam::pomNative030Target()), both before the push or the pop.
+//     (CpuSeam::pomNative030Target()), or held by the instruction cache, in
+//     a line the instruction's own last fetch does not take; both before the
+//     push or the pop.
+//   * another run (AArch64, kChain): entered from an exit of this one under
+//     the same proof, its queue, latch, cost and data cache mode equal to
+//     what this one leaves (Link), or through enterPage() after a call.
 //   * the supervisor bit: read at entry, part of every tag.
 //   * the batched charge and no trace, as native040.
 // Stored at the exit alone: the counters, the queue, the latch, readBuffer,
@@ -60,9 +71,20 @@
 struct Guest030 {
     static constexpr const char* kName = "native030";
     static constexpr const char* kDescription =
-        "AArch64 — 68030, its register runs and loops compiled to host code";
+#if defined(__aarch64__)
+        "AArch64 — 68030, its runs and loops compiled to host code";
+#else
+        "x86-64 — 68030, its runs and loops compiled to host code";
+#endif
     static constexpr uint32_t kFamilies = kGuest68030;
+    // Measured faster than the interpreter on nine boards, on the M4 only
+    // (CHANGELOG 2026-12-28): on x86-64, on request until a real host has
+    // measured it
+#if defined(__aarch64__)
+    static constexpr uint32_t kAutoFamilies = kGuest68030;
+#else
     static constexpr uint32_t kAutoFamilies = 0;
+#endif
     static constexpr bool kDirectSteps = false;
     static constexpr bool kHasData = false;
     static constexpr bool kICache = true;

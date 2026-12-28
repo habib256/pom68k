@@ -60,7 +60,7 @@ le 68040 sur `direct040` (les gates JIT admis s'enregistrent). Bascule et
 Tout le reste (jalons produit, vitesse hors CPU, NeoST, dépôt) est après les
 deux phases, hors du chemin principal.
 
-**Reprendre ici (état au 2026-12-27, sur le M4 ; avant, 2026-12-23 sur l'hôte x86-64).**
+**Reprendre ici (état au 2026-12-28, sur le M4 ; avant, 2026-12-23 sur l'hôte x86-64).**
 Le 2026-12-25 (`CHANGELOG.md` 2026-12-25) : JIT 68030 ouvert, étape S6a
 faite (chemin mémoire, correctif 25 : −34 % et −37 % sur `jit_bench_lcii`
 sous l'interpréteur). S6b version 1 faite (`CHANGELOG.md`
@@ -70,11 +70,17 @@ registres et les branchements du 68030, sur demande seulement : −6,5 % et
 (`CHANGELOG.md` 2026-12-26) : les lectures mémoire vers un registre, −18,1 %
 et −20,3 %. Version 2b faite le 2026-12-27 (`CHANGELOG.md` 2026-12-27) :
 les écritures, MOVEM, BSR, JSR, JMP et RTS, −30,4 % et −36,9 %, 90,6 % des
-instructions du banc en code natif. Suite : (1) fait ;
-(2) les accroches d'échéance et de repos des autres cartes 68030 (RBV,
-Sonora et VASP par `src/Moira030Cpu.h`, puis IIfx, PowerBook et Duo), sans lesquelles aucune suite n'y est entrée ;
-(3) l'émetteur x86-64 ; (4) `auto` sur le 68030, au plus tôt quand (1) et (2)
-sont mesurées et le palier `m030` vert sous `native030`. Aucun gate ne tient
+instructions du banc en code natif. Le 2026-12-28 (`CHANGELOG.md` 2026-12-27
+(second), 2026-12-28) : toutes les cartes 68030, cache de données coupé, page
+absente de l'ATC, enchaînement des suites sur AArch64 ; `native030` est le
+choix d'`auto` sur AArch64 (−15 à −47 % sur neuf cartes), et `native040` y
+enchaîne ses suites (−4 %). Suite : (1) **sur l'hôte x86-64**, `native030` :
+`jit_run030_test`, les jeux de fuzz et les huit locksteps de carte (l'émetteur
+a changé le 2026-12-28 sans pouvoir être exécuté), puis le banc des neuf
+cartes (`POM68K_BENCH_COMPARE` sur `jit_lockstep_board_test`) avant tout
+`auto` ; (2) l'enchaînement dans l'émetteur x86-64, pour les deux familles ;
+(3) sur les PowerBook, la moitié des sorties sont des échéances (8 cycles
+machine) : la suite y reprend, le gain restant est là. Aucun gate ne tient
 les conditions `dataCycle.completed` et `fcSource` de `pomNative030Ready()`.
 Le 2026-12-24 (`CHANGELOG.md` 2026-12-24) : la jambe AArch64 due est faite
 et verte (locksteps et palier `m040` sous `native040`, palier

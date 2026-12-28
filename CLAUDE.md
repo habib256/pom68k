@@ -227,13 +227,15 @@ from 2026-11-23, `POM68K_JIT=ON` again by default since 2026-12-10). The
 engine runs a family by default only where a backend measured faster than the
 interpreter and the family's tier is green under it (owner's ruling
 2026-12-10): the 68040, on `native040` (AArch64 and x86-64 hosts, since
-2026-12-25) or the portable `direct040` elsewhere; every other family runs
-the interpreter (the 68000 with its fetch window, `POM68K_JIT.md` § 2.2) until
+2026-12-25) or the portable `direct040` elsewhere, and the 68030, on
+`native030` (AArch64 hosts, since 2026-12-28; on request on x86-64); every
+other family runs the interpreter (the 68000 with its fetch window, `POM68K_JIT.md` § 2.2) until
 a measurement admits it. Only the gates in `cmake/pom68k_jit_admitted.tsv`
 register. `threaded` is always compiled and correct for every family;
-`native040` (stage S5) compiles `direct040`'s runs to host code; the fork's
+`native040` (stage S5) compiles `direct040`'s runs to host code, `native030`
+(S6b) the 68030's through its emulated caches; the fork's
 generators (`a64`, `x64`) stay out of every build.
-`POM68K_CPU_ENGINE=interp|jit` and `POM68K_JIT_BACKEND=auto|threaded|direct040|native040`
+`POM68K_CPU_ENGINE=interp|jit` and `POM68K_JIT_BACKEND=auto|threaded|direct040|native040|native030`
 remain diagnostic/user overrides. Backend `guestFamilies` declares correctness, `autoFamilies` measured
 automatic policy; never infer one from the other (each backend's `caps()` is
 the source of truth). Opcode coverage alone never makes a native backend the

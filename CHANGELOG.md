@@ -635,6 +635,9 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-28 (second) — `native040` jumps from run to run on AArch64: 4 % off the Quadra 605 bench](#2026-12-28-native040-links)
+- [2026-12-28 — `native030` goes from run to run without leaving its code, runs with the data cache off, and is the default on 68030 Macs on AArch64: 15 to 47 % under the interpreter on nine boards](#2026-12-28-native030-auto)
+- [2026-12-27 (second) — every 68030 board gives `native030` its deadline and its idle test, and x86-64 has its emitter](#2026-12-27-native030-boards)
 - [2026-12-27 — `native030` writes memory and calls: stores, MOVEM, PEA, LINK, UNLK, BSR, JSR, JMP and RTS join its runs, 30.4 % faster than the interpreter on the LC II bench at 3 000 frames and 36.9 % at 9 000](#2026-12-27-native030-stores)
 - [2026-12-26 — `native030` reads memory: loads through the emulated data cache join its runs, 18.1 % faster than the interpreter on the LC II bench at 3 000 frames and 20.3 % at 9 000; a run that ended eight bytes before the end of the address space left two wrong words in the queue, on the 68040 too](#2026-12-26-native030-loads)
 - [2026-12-25 (third) — `native030` runs the 68030's register instructions and branches in host code, filling the instruction cache itself: exact against the interpreter, 6.5 % faster on the LC II bench at 3 000 frames and 7.3 % at 9 000](#2026-12-25-native030-runs)
@@ -1534,6 +1537,134 @@ Newest first.
 - **2026-07-14** — [M4.5: SingleStepTests/680x0 — 1 000 058 / 1 000 060](#2026-07-14--m45-singlesteptests680x0--1-000-058--1-000-060)
 - **2026-07-14** — [M4 complete: cycle-accurate boot hardware](#2026-07-14--m4-complete-cycle-accurate-boot-hardware)
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
+
+---
+
+<a id="2026-12-28-native040-links"></a>
+## 2026-12-28 (second) — `native040` jumps from run to run on AArch64: 4 % off the Quadra 605 bench
+
+An exit whose target the compilation knows (the end of a run, a branch taken,
+BSR, JSR, JMP) is a link: once `tryRun()` has entered the run there, the exit
+jumps to it. An RTS or a computed jump keeps one link for its last target,
+which may change 32 times. No run changes what `enterable()` asks, except the
+words: the entered run compares its snapshot with the window's bytes before
+the first one commits (`linkIn040()`), so a store into it is seen. What the
+exit would have stored is counted in `chain_` and made by the last run, or by
+`exitNone()` when the next refuses its first instruction. AArch64 only; the
+x86-64 emitter keeps its exits.
+
+**Speed**, Quadra 605 bench, M4, LTO and native tuning, the binaries before
+and after run in the order before, after, after, before, each against the
+interpreter in its own process: 1.08 s to 1.03 s at 3 000 frames, 7.90 s to
+7.57 s at 8 000; fingerprints `ab22180f604bf087` and `cf75650a23d5713e`, the
+interpreter's.
+
+**Proof.** `jit_run030_test` has the 68040's cases too (two callers of a
+subroutine, a run that changes the next or itself, each word a link compares,
+two loops in a row, a deadline handler that stores, flushes or takes time, and
+the count of instructions). Of 20 mutations 16 are found; the four left are
+the two window bounds (a flat window cannot fail them), the queue compared
+when the link is made, and the host address of a linked run's own words, which
+the cases written for it did not reach. `jit_program_fuzz --model 40`: 42 000
+seeds in twelve sets. Quadra 700 and Duo 280 locksteps: 300 000 steps of about
+2 000 cycles, identical.
+
+---
+
+<a id="2026-12-28-native030-auto"></a>
+## 2026-12-28 — `native030` goes from run to run without leaving its code, runs with the data cache off, and is the default on 68030 Macs on AArch64: 15 to 47 % under the interpreter on nine boards
+
+Two causes kept the other boards at 9 to 16 %, and one more the whole family.
+
+**A page the ATC does not hold.** Code the instruction cache serves asks for
+no translation, so its page leaves the ATC while the loop goes on, and the
+entry was refused. Such a run is now entered with a page that matches no
+longword (`pomNative030NoPage()`): a hit needs none, a miss leaves before the
+instruction (`RunRec::pageless`). A call may likewise go to a target the cache
+holds.
+
+**The data cache off.** These boards spend part of their time so. Reads and
+writes then go to host memory in a page the ATC proves, inhibited or not
+(`pomNative030ReadBus()`); a run is compiled for one mode of the data cache
+(`pomNative030Mode()`).
+
+**Leaving and entering again.** 85 to 113 million entries for runs of three or
+four instructions. On AArch64 an exit inside the page is a link, jumped to
+once the run there has been entered from it; a call looks its target up and
+goes on; after a device's tick the run resumes where it was when nothing it
+was entered under has moved (`leaveDue()`).
+
+**Speed**, M4, LTO and native tuning, one process, ABBA, three pairs, arm
+spreads 2.7 % at most, floor 1.1 %; interpreter against `native030`:
+
+| Board | 3 000 frames | 9 000 frames |
+|---|---:|---:|
+| LC II | −43.8 % | −47.2 % |
+| IIci | −26.3 % | −31.9 % |
+| LC III | −27.4 % | −30.7 % |
+| IIvx | −22.9 % | −26.5 % |
+| PowerBook 170 | −21.7 % | −18.7 % |
+| PowerBook 180 | −20.5 % | −15.1 % |
+| PowerBook Duo 230 | −23.2 % | −34.7 % |
+| SE/30 | −40.1 % | −39.4 % |
+| IIfx | −22.8 % | −23.5 % |
+
+The one-minute load was over the harness's bar (2.5) at the start of the
+LC II and IIci runs, from 2.8 to 3.9. The Duo's first run at 9 000 frames had
+two fingerprints: its constructor takes the host's time of day, and the arms
+started in different minutes. The stopwatch now sets that clock.
+
+**Default.** `caps().autoFamilies` is the 68030 on AArch64: `auto` gives
+`native030` there and the engine runs those Macs by default. On x86-64 it is
+on request until a real host has measured it. Windows, the Universal macOS
+package and the portable build have no `native030`: they keep the interpreter.
+
+The gates that proved the portable engine on the 68030 through `auto` now name
+`threaded` (`Pom68kJitAdmission.cmake`): two dozen of them ran under
+`native030` after the change, and 15 failed because their rigs give no device
+deadline, so that no run was entered.
+
+**A defect found by the bench's fingerprint** and by no gate: a JSR abs.L
+whose own second extension word takes, in the instruction cache, the line of a
+target judged held. The target's refill then went uncharged, 12 clocks on the
+PowerBook 180 and the IIfx. `pomNative030Target()` now knows that fetch, and
+three cases hold it.
+
+**Proof.** Locksteps of the eight boards over the bench's whole length
+(450 000 steps, every 2 000 cycles and more): identical. `jit_program_fuzz
+--model 30`: 70 000 fresh seeds in nine sets. `jit_run030_test`: the cases of
+each mechanism; of 34 mutations, 22 were found at once and four more after
+cases were added, two of these by the engine's count of instructions, now
+compared with what ran. Eight are left. Six change no state that the cases
+see: the latch and the cost a link compares, which run is held stale, a
+chain's page (its words are compared), and the penalty of a pending exit,
+twice (the next instruction clears it). Two are guards whose loss made no
+difference in the cases that reach them: a flush asked by a deadline handler,
+and the resume address after an entry in debt.
+
+**Not proved.** The x86-64 emitter took the first two changes. It compiles,
+but was not run: from 01:46 on, Rosetta on the M4 started no new x86-64
+program, an empty one included. Linux CI and the x86-64 host have to judge it.
+
+---
+
+<a id="2026-12-27-native030-boards"></a>
+## 2026-12-27 (second) — every 68030 board gives `native030` its deadline and its idle test, and x86-64 has its emitter
+
+`native030` ran on the V8 boards alone: a run needs the board's next device
+deadline (`pomBatchDeadline`) and an idle test, and only `Cpu030` gave them.
+`Moira030Cpu` (RBV, Sonora, VASP), `Cpu020` (SE/30, IIx, IIcx), `IIfxCpu`,
+`Pb030Cpu` and `MscCpu` now do (`MoiraCpu::hookPeriphDeadline()`). Eight
+locksteps, one a board, join the gates.
+
+The x86-64 emitter (`JitBackendNative030X64.inl`) has the whole of version
+2b; what both emitters decide alike is `JitBackendNative030Common.inl`. Under
+Rosetta that evening its directed cases, fuzz sets and locksteps were green,
+and 25 mutations of it all found; it has changed since (2026-12-28).
+
+`jit_lockstep_board_test` is a stopwatch too (`POM68K_BENCH_COMPARE`), for the
+boards without a bench. It gave 9 to 16 % on most of them, against 35 % on the
+LC II: too little for `auto`, hence the next entry.
 
 ---
 

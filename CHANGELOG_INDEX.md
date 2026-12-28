@@ -1,6 +1,6 @@
 # CHANGELOG — index by subsystem
 
-**Generated** by `tools/changelog_index.py` from the 969 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
+**Generated** by `tools/changelog_index.py` from the 972 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
 
 `CHANGELOG.md` carries two indexes of its own — [by date](CHANGELOG.md#index-by-date), newest first, and [by topic](CHANGELOG.md#index-by-topic), phrased as the question a reader arrives with. This third one answers a different question: *everything that ever happened to one subsystem*.
 
@@ -8,15 +8,15 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 
 | Subsystem | Entries |
 |---|---:|
-| [JIT — the second execution engine](#jit--the-second-execution-engine) | 140 |
-| [CPU cores, MMU, FPU and the WinUAE oracle](#cpu-cores-mmu-fpu-and-the-winuae-oracle) | 202 |
+| [JIT — the second execution engine](#jit--the-second-execution-engine) | 141 |
+| [CPU cores, MMU, FPU and the WinUAE oracle](#cpu-cores-mmu-fpu-and-the-winuae-oracle) | 203 |
 | [MCU firmware LLE — Egret, Cuda, PIC, PG&E](#mcu-firmware-lle--egret-cuda-pic-pge) | 38 |
 | [Storage — SCSI, IWM, SWIM, media](#storage--scsi-iwm-swim-media) | 106 |
 | [Video — decoders, the raster beam, DAFB](#video--decoders-the-raster-beam-dafb) | 32 |
 | [Sound](#sound) | 15 |
 | [Serial, LocalTalk and AppleTalk](#serial-localtalk-and-appletalk) | 27 |
 | [Save states](#save-states) | 11 |
-| [Machine bring-ups](#machine-bring-ups) | 113 |
+| [Machine bring-ups](#machine-bring-ups) | 114 |
 | [Build, packaging and release](#build-packaging-and-release) | 30 |
 | [Tests, gates and measurement](#tests-gates-and-measurement) | 49 |
 | [Documentation, audits and reviews](#documentation-audits-and-reviews) | 10 |
@@ -166,6 +166,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 - **2026-12-23 (third)** — [`native040`'s prologue and exit tails are shared on x86-64, the write guard knows when it guards nothing (`CodeGuard::live`), a flush asked under a run is deferred, and the drop of a full code buffer has a gate](CHANGELOG.md#2026-12-23-native040-commons)
 - **2026-12-24** — [`native040`'s AArch64 emitter passes its locksteps and the `m040` tier on the M4; `jit_program_fuzz` records written pages on macOS too (52 sets, 738 s → 89 s), after the full-buffer gate timed out there](CHANGELOG.md#2026-12-24-m4-legs)
 - **2026-12-24 (second)** — [`native040`'s AArch64 emitter takes the x86-64 one's compact charge, counted data cycles and out-of-line probe: runs 35 % smaller, −15.6 % at 3 000 frames and −10.0 % at 8 000 on the M4](CHANGELOG.md#2026-12-24-a64-density)
+- **2026-12-27 (second)** — [every 68030 board gives `native030` its deadline and its idle test, and x86-64 has its emitter](CHANGELOG.md#2026-12-27-native030-boards)
 
 ## CPU cores, MMU, FPU and the WinUAE oracle
 
@@ -371,6 +372,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 - **2026-12-25 (second)** — [`auto` chooses `native040` for the 68040: the nightly on the AArch64 port is green on both architectures and under the sanitizers](CHANGELOG.md#2026-12-25-auto-native040)
 - **2026-12-25 (third)** — [`native030` runs the 68030's register instructions and branches in host code, filling the instruction cache itself: exact against the interpreter, 6.5 % faster on the LC II bench at 3 000 frames and 7.3 % at 9 000](CHANGELOG.md#2026-12-25-native030-runs)
 - **2026-12-26** — [`native030` reads memory: loads through the emulated data cache join its runs, 18.1 % faster than the interpreter on the LC II bench at 3 000 frames and 20.3 % at 9 000; a run that ended eight bytes before the end of the address space left two wrong words in the queue, on the 68040 too](CHANGELOG.md#2026-12-26-native030-loads)
+- **2026-12-28** — [`native030` goes from run to run without leaving its code, runs with the data cache off, and is the default on 68030 Macs on AArch64: 15 to 47 % under the interpreter on nine boards](CHANGELOG.md#2026-12-28-native030-auto)
 
 ## MCU firmware LLE — Egret, Cuda, PIC, PG&E
 
@@ -734,6 +736,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 - **2026-12-17 (evening)** — [Queue patch 24 granted and merged: a data-translation epoch in `MMU040` lets `direct040`'s probe memo hold on three compares (−3.0 % on the Quadra 605 bench)](CHANGELOG.md#2026-12-17-data-epoch)
 - **2026-12-17 (night)** — [Stage S5 begins: `native040` compiles `direct040`'s runs to AArch64, each instruction at `direct040`'s boundary contract; −28.4 % against `direct040` on the Quadra 605 bench (provisional: host busy), not yet `auto`'s choice](CHANGELOG.md#2026-12-17-native040)
 - **2026-12-27** — [`native030` writes memory and calls: stores, MOVEM, PEA, LINK, UNLK, BSR, JSR, JMP and RTS join its runs, 30.4 % faster than the interpreter on the LC II bench at 3 000 frames and 36.9 % at 9 000](CHANGELOG.md#2026-12-27-native030-stores)
+- **2026-12-28 (second)** — [`native040` jumps from run to run on AArch64: 4 % off the Quadra 605 bench](CHANGELOG.md#2026-12-28-native040-links)
 
 ## Build, packaging and release
 

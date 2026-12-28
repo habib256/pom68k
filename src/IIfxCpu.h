@@ -41,6 +41,7 @@ public:
     template <class Ar> void visit(Ar& ar) {
         visitCpuCommon(ar);
         ar(lastPeriphClock_);
+        if constexpr (Ar::loading) periphDeadline_ = lastPeriphClock_ + kPeriphBatch;
     }
 
 private:
@@ -52,5 +53,8 @@ private:
     void catchUp();
 
     static constexpr int kPeriphBatch = 64;
+    // lastPeriphClock_ + kPeriphBatch, held for the engine: not a state of
+    // its own, so not saved.
+    moira::i64 periphDeadline_ = kPeriphBatch;
     int cacrFlushPolicy_ = -1;
 };

@@ -2115,14 +2115,14 @@ engine needs inside the vendored core is in `extern/moira/POM68K_VENDOR.md`
 - **It is a second engine, not a replacement.** It runs a family by default
   only where a backend measured faster than the interpreter and the
   family's tier is green under it (owner's ruling 2026-12-10,
-  `jit::Engine`'s constructor): today the 68040 alone, on `direct040`
-  (`caps().autoFamilies = kGuest68040`). The 68030 starts on the
-  interpreter (`threaded`, its only backend, measured 6.0 % slower,
-  `CHANGELOG.md` 2026-12-11), and the engine does not execute the 68000 or
-  the 68020 at all. `native040` (stage S5) is valid for the 68040 and
-  compiled for a single AArch64 or x86-64 target outside Windows, but its
-  `autoFamilies` is 0: only an explicit `POM68K_JIT_BACKEND=native040`
-  selects it. An explicit `x64` or `a64`, the fork's generators, is an
+  `jit::Engine`'s constructor): today the 68040, on `native040` (stage S5,
+  since 2026-12-25) or `direct040` where it is not built, and the 68030 on
+  AArch64, on `native030` (stage S6b, since 2026-12-28). Both native backends
+  are compiled for a single AArch64 or x86-64 target outside Windows. On
+  x86-64 `native030` is on request; there, and where it is not built, the
+  68030 starts on the interpreter (`threaded` measured 6.0 % slower,
+  `CHANGELOG.md` 2026-12-11). The engine does not execute the 68000 or the
+  68020 at all. An explicit `x64` or `a64`, the fork's generators, is an
   unknown backend and falls back to `auto`. On the fork (0.3.5's engine)
   both generators were `auto`'s choice for the 68030 and the 68040
   (`CHANGELOG.md` 2026-08-18 to 2026-09-06).
@@ -2171,7 +2171,8 @@ engine needs inside the vendored core is in `extern/moira/POM68K_VENDOR.md`
   `auto`'s choice wherever no other backend is; `direct040` declares the
   68040 and is `auto`'s choice there where `native040` is not built or the
   host grants no executable memory; `native040` declares the 68040 and is
-  `auto`'s choice there since 2026-12-25.
+  `auto`'s choice there since 2026-12-25; `native030` declares the 68030 and
+  is `auto`'s choice there on AArch64 since 2026-12-28.
 - **…and what it is worth there**, because "wired" and "worth switching on"
   are not the same claim. On the current core, on the Quadra 605 bench in
   the release configuration, `direct040` took 18 to 22 % less time than the
@@ -2180,8 +2181,9 @@ engine needs inside the vendored core is in `extern/moira/POM68K_VENDOR.md`
   run length; `native040` 68 % less than `direct040` over 3 000 frames,
   40 % over 8 000 on the x86-64 host (2026-12-22), 62 % and 36 % on the M4
   (2026-12-18 (third), its emitter unchanged since)
-  (`CHANGELOG.md` 2026-12-16 to 2026-12-22). The 68030 has no backend faster
-  than its interpreter yet. On the 68020 and the 68000 the engine lost or
+  (`CHANGELOG.md` 2026-12-16 to 2026-12-22). On the 68030
+  `native030` took 15 to 47 % less time than the interpreter on the M4, by
+  board and run length (`CHANGELOG.md` 2026-12-28). On the 68020 and the 68000 the engine lost or
   did nothing on a fixed budget (2026-11-21) and no longer runs there. The
   fork's figures (68040 ×5.0, 68030 ×1.21 under the native generators) and
   their method are in `POM68K_JIT.md` § 2.2 and § 3.

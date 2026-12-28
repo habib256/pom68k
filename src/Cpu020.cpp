@@ -18,10 +18,9 @@ Cpu020::Cpu020(MacIIMemory& mem, const jit::ResolvedConfig& jitConfig,
     eventDriven_ = cpuConfig.macIiEventDriven;
     if (cpuConfig.cacr030Flush)
         cacrFlushPolicy_ = *cpuConfig.cacr030Flush ? 1 : 0;
-    // The JIT is paced by the same batch that caps the deadline below: the
-    // cap is the worst case, so telling the engine the batch keeps it
-    // conservative whatever the devices ask for on a given quantum.
-    jit_.setPeriphPacing(&lastPeriphClock_, kPeriphBatch);
+    // The JIT is paced by the wrapper's own deadline, whichever policy below
+    // sets it.
+    hookPeriphDeadline(periphDeadline_);
 }
 
 void Cpu020::hardReset() {

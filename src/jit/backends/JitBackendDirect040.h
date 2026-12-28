@@ -15,11 +15,9 @@ Backend* direct040Backend();
 #if defined(POM68K_JIT_NATIVE040) && (defined(__aarch64__) || defined(__x86_64__))
 #define POM68K_HAS_NATIVE040 1
 Backend* native040Backend();
-// Stage S6b: the 68030's (JitBackendNative030.inl), AArch64 only
-#if defined(__aarch64__)
+// Stage S6b: the 68030's (JitBackendNative030.inl), on the same hosts
 #define POM68K_HAS_NATIVE030 1
 Backend* native030Backend();
-#endif
 #endif
 
 }  // namespace jit

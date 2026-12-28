@@ -145,3 +145,11 @@ jit_program_fuzz_030_native030_debt_test	S6b	CHANGELOG.md#2026-12-25-native030-r
 jit_program_fuzz_030_native030_mmu_test	S6b	CHANGELOG.md#2026-12-25-native030-runs
 jit_program_fuzz_030_native030_tinybuf_test	S6b	CHANGELOG.md#2026-12-25-native030-runs
 jit_lockstep_030_native030_test	S6b	CHANGELOG.md#2026-12-25-native030-runs
+jit_lockstep_board_iici_native030_test	S6b	CHANGELOG.md#2026-12-27-native030-boards
+jit_lockstep_board_lc3_native030_test	S6b	CHANGELOG.md#2026-12-27-native030-boards
+jit_lockstep_board_iivx_native030_test	S6b	CHANGELOG.md#2026-12-27-native030-boards
+jit_lockstep_board_pb170_native030_test	S6b	CHANGELOG.md#2026-12-27-native030-boards
+jit_lockstep_board_pb180_native030_test	S6b	CHANGELOG.md#2026-12-27-native030-boards
+jit_lockstep_board_duo230_native030_test	S6b	CHANGELOG.md#2026-12-27-native030-boards
+jit_lockstep_board_se30_native030_test	S6b	CHANGELOG.md#2026-12-27-native030-boards
+jit_lockstep_board_iifx_native030_test	S6b	CHANGELOG.md#2026-12-27-native030-boards

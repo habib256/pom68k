@@ -694,6 +694,13 @@
             return true;
         }
         loadBE(a, T9, XReg::RAX, 0, sz);
+        return loadBody(a, s, it, step);
+    }
+    // The operand in T9 (memBody(); 68030: from the data cache): its An, then
+    // the operation
+    bool loadBody(Asm& a, const Run& s, const Item& it, uint32_t step) const {
+        const DirectInstr& d = it.d;
+        const int sz = d.size;
         stepAn(a, d, step);
         switch (d.op) {
             case Op::LdMove: moveFlags(a, sz, T9); writeD(a, d.rx, sz, T9); return true;
@@ -749,6 +756,7 @@
     // that limit raised to the clock's parity (the prologue's): the stub
     // finds which of the two was reached.
     void charge(Asm& a, std::vector<XStub>& stubs, unsigned cycles, unsigned f, const Post& post) const {
+        if constexpr (G::kICache) f = post.pen ? 1 : 0;   // r13: what its misses cost
         const unsigned sc = f >= 4 ? 4 : f >= 2 ? 2 : f;
         if (sc) a.leaIdx(kSum, kSum, kPen, int(sc), int32_t(cycles));
         else if (cycles) a.aluRI(AOp::ADD, Sz::Q, kSum, int32_t(cycles));
@@ -806,13 +814,18 @@
     struct Commons { const uint8_t* enter = nullptr; const uint8_t* limit = nullptr; const uint8_t* exit = nullptr; const uint8_t* ret0 = nullptr; };
     Commons cm_;
     bool cmReady_ = false;
-    int (*enter_)(CpuSeam*, void*) = nullptr;
+    // (`page`: the 68030's, the host bytes of the run's)
+    int (*enter_)(CpuSeam*, void*, const uint8_t* page) = nullptr;
     void commonsDropped() { cmReady_ = false; enter_ = nullptr; cm_ = {}; }
     // A run's code exists only in a buffer whose commons are placed (the
     // two are dropped together, dropAll()): enter_ is never null where a
     // run is entered, and a run is never called without it (no frame)
     POM_DIRECT_INLINE int enterRun(CpuSeam& cpu, const RunRec& r) const {
-        return enter_(&cpu, reinterpret_cast<void*>(r.code));
+        return enter_(&cpu, reinterpret_cast<void*>(r.code), nullptr);
+    }
+    static uint64_t exitFn(bool due) {
+        if constexpr (G::kICache) return reinterpret_cast<uint64_t>(due ? &exit030<true> : &exit030<false>);
+        else return reinterpret_cast<uint64_t>(due ? &exitDue : &exitPlain);
     }
     bool commons() {
         if (cmReady_) return true;
@@ -834,7 +847,12 @@
         a.aluRI(AOp::SUB, Sz::Q, XReg::RSP, kXFrame);
         a.leaRM(kCpu, x64::mem(XReg::RDI, bias()));
         a.aluRR(AOp::XOR, Sz::L, kIters, kIters);
-        a.movzx(Sz::B, kPen, cpuAt(L_.fwNarrow)); a.shiftRI(Sz::L, kPen, 4, 2);
+        if constexpr (G::kICache) {
+            a.movRR(Sz::Q, kHost, XReg::RDX);
+            a.aluRR(AOp::XOR, Sz::L, kPen, kPen);
+        } else {
+            a.movzx(Sz::B, kPen, cpuAt(L_.fwNarrow)); a.shiftRI(Sz::L, kPen, 4, 2);
+        }
         // r15 = clock + budget.accumulated, r14 the limit (charge()). The
         // deadline and the slice's end do not move inside a run (a device
         // runs only from the deadline's exit). In debt, a limit every sum
@@ -889,7 +907,8 @@
             a.bind(stored);
             cpuArg(a);
             a.movRR(Sz::L, XReg::RDX, kIters);
-            a.movRM(Sz::L, XReg::RCX, x64::mem(XReg::RSP, kXTarget));
+            if constexpr (G::kICache) a.movRR(Sz::L, XReg::RCX, kPen);
+            else a.movRM(Sz::L, XReg::RCX, x64::mem(XReg::RSP, kXTarget));
             callAbs(a, fn);
             epilogue();
         };
@@ -905,9 +924,9 @@
         a.aluRM(AOp::CMP, Sz::Q, XReg::RCX, x64::mem(XReg::RAX, 0));
         a.jcc(Cc::GE, dueL);
         a.bind(exitL);
-        callExit(reinterpret_cast<uint64_t>(&exitPlain), exitStored);
+        callExit(exitFn(false), exitStored);
         a.bind(dueL);
-        callExit(reinterpret_cast<uint64_t>(&exitDue), dueStored);
+        callExit(exitFn(true), dueStored);
         // In debt, the run's first charge: the CPU's clock and budget are
         // still the entry's, and pomDirectCharge() (chargeDebt()) charges
         // the cycles since; the run ends after this instruction whatever
@@ -933,7 +952,7 @@
         std::memcpy(at, asmBuf_.data(), a.size());
         if (!buf_.makeExecutable()) return false;
         cm_ = {at, at + limitL.bound, at + exitL.bound, at + ret0L.bound};
-        enter_ = reinterpret_cast<int (*)(CpuSeam*, void*)>(at);
+        enter_ = reinterpret_cast<int (*)(CpuSeam*, void*, const uint8_t*)>(at);
         cmReady_ = true;
         cc_.commons++;
         if (afterDrop_) { cc_.commonsAfterDrop++; afterDrop_ = false; }
@@ -946,6 +965,14 @@
         std::vector<XStub> stubs;
         cold_.clear();
         dcyc_ = 0;
+        // 68030: as the AArch64 emitter's
+        if constexpr (G::kICache) {
+            if (!cachesNear()) return false;
+            cold030_.clear();
+        }
+        Fetch fetch{(s.pc0 + 2) & ~3u, {}};
+        std::vector<bool> pens(static_cast<size_t>(n));
+        Post backPost;
         std::vector<Label*> bodyL(static_cast<size_t>(n));
         for (int i = 0; i < n; i++) bodyL[size_t(i)] = a.fresh();
         Label& ret0 = *a.fresh();
@@ -953,9 +980,12 @@
         // Entered from the common prologue (commons(): the frame, rbx, r12 to
         // r15)
         // rbp = the host byte of the run's first word
-        ldF(a, XReg::RAX, L_.fwHost, 8); ldF(a, XReg::RCX, L_.fwBase, 4);
-        a.movRI(XReg::RDX, s.base); a.aluRR(AOp::SUB, Sz::L, XReg::RDX, XReg::RCX);
-        a.leaIdx(kHost, XReg::RAX, XReg::RDX, 1, 0);
+        // (68030: of its page, the common prologue's)
+        if constexpr (!G::kICache) {
+            ldF(a, XReg::RAX, L_.fwHost, 8); ldF(a, XReg::RCX, L_.fwBase, 4);
+            a.movRI(XReg::RDX, s.base); a.aluRR(AOp::SUB, Sz::L, XReg::RDX, XReg::RCX);
+            a.leaIdx(kHost, XReg::RAX, XReg::RDX, 1, 0);
+        }
 
         // The state after item i, asked for once its code is emitted (or,
         // by a refusal before the next item, before that one's): the data
@@ -963,6 +993,7 @@
         auto linearPost = [&](int i) {
             const Item& it = items[size_t(i)];
             Post p;
+            p.pen = pens[size_t(i)];
             if (it.follow) {
                 // a followed BRA: the state after it is the taken branch's
                 const uint32_t t = it.pc0 + 2 + (it.d.op == Op::BccB ? uint32_t(int32_t(int8_t(it.op & 0xFF)))
@@ -982,13 +1013,15 @@
             return p;
         };
         // A refusal before item i: the state after item i - 1
-        auto refuse = [&](int i) -> Label& {
+        auto refuse = [&](int i, bool stale = false) -> Label& {
             if (i > 0) {
                 XStub st{a.fresh(), StubKind::Exit, linearPost(i - 1)};
+                st.post.stale = stale;
                 stubs.push_back(st);
                 return *st.label;
             }
             XStub st{a.fresh(), StubKind::Refuse0, Post{}};
+            st.post.stale = stale;
             stubs.push_back(st);
             return *st.label;
         };
@@ -1003,6 +1036,55 @@
             // field's come from their helpers: 6 and more)
             if (d.op != Op::ShiftD && d.op != Op::BitFieldD && !terminator(d.op) && cyclesOf(s, it) < 2) return false;
             a.bind(*bodyL[size_t(i)]);
+            // 68030: every fetch of an instruction is proved, then made,
+            // before its first effect. A branch's come once it is decided.
+            if constexpr (G::kICache) {
+                const auto staleL = [&]() -> Label& { return refuse(i, true); };
+                if (callOp(d.op)) {
+                    Post p;
+                    p.pc0Done = it.pc0; p.prevIdx = i - 1; p.count = unsigned(i) + 1;
+                    p.pen = p.dynamic = true;
+                    call030(a, s, it, fetch, refuse(i), staleL);
+                    charge(a, stubs, cycles030(d), 2, p);
+                    exitStub(p);
+                    continue;
+                }
+                bool pen = false;
+                if (storeOp(d.op) || d.op == Op::Unlk || d.op == Op::MovemLoad) {
+                    if (!data030(a, s, it, fetch, refuse(i), staleL, pen)) return false;
+                    pens[size_t(i)] = pen;
+                    Post p = linearPost(i);
+                    charge(a, stubs, cyclesOf(s, it), it.fetches, p);
+                    if (i == n - 1) exitStub(p);
+                    continue;
+                }
+                // privileged: the trap is Moira's
+                if (d.op == Op::MoveSrD) { a.aluMI(AOp::CMP, Sz::B, cpuAt(L_.srS), 0); a.jcc(Cc::E, refuse(i)); }
+                if (memoryOp(d.op)) {
+                    // The operand first, nothing changed yet (in T12, which
+                    // fetches() leaves alone), then the fetches
+                    Cold030 c{Cold030::Read, a.fresh(), a.fresh(), &refuse(i), &refuse(i, true)};
+                    c.it = &it; c.before = fetch;
+                    readHit(a, s, it, *c.from);
+                    a.bind(*c.back);
+                    cold030_.push_back(c);
+                }
+                if (!terminator(d.op)) pens[size_t(i)] = fetches(a, s, fetch, it.pc0 + 4, it.fetches, staleL);
+                if (memoryOp(d.op)) {
+                    // Moira::cmpEaAdjustment030(): a cycle less, in the penalty
+                    if (compareLess(d)) {
+                        if (pens[size_t(i)]) a.aluRI(AOp::SUB, Sz::Q, kPen, 1); else a.movRI64(kPen, ~0ull);
+                        pens[size_t(i)] = true;
+                    }
+                    a.movRR(Sz::L, T9, T12);
+                    if (d.size == 1) a.movzxRR(Sz::B, T9, T9);
+                    if (!loadBody(a, s, it, readStep(d))) return false;
+                    Post p = linearPost(i);
+                    charge(a, stubs, cyclesOf(s, it), it.fetches, p);
+                    if (i == n - 1) exitStub(p);
+                    continue;
+                }
+            }
             if (d.op == Op::Pea || d.op == Op::LinkW || d.op == Op::Unlk || d.op == Op::Move16) {
                 Label& refuseL = refuse(i);
                 if (!(d.op == Op::Move16 ? move16Body(a, s, it, refuseL) : stackBody(a, s, it, refuseL))) return false;
@@ -1113,7 +1195,7 @@
                 exitStub(p);
                 continue;
             }
-            if (d.op == Op::MoveSrD) {
+            if (!G::kICache && d.op == Op::MoveSrD) {
                 // MOVE SR,Dn is privileged: in user mode, Moira's (the trap)
                 a.aluMI(AOp::CMP, Sz::B, cpuAt(L_.srS), 0);
                 a.jcc(Cc::E, refuse(i));
@@ -1128,6 +1210,10 @@
             if (it.follow) {
                 // A BRA the run follows: taken (10 cycles, two fetches at
                 // the target, which the snapshot holds), then the next item
+                if constexpr (G::kICache) {
+                    fetch.latch = ~0u;
+                    pens[size_t(i)] = fetches(a, s, fetch, items[size_t(i) + 1].pc0, 2, [&]() -> Label& { return refuse(i, true); });
+                }
                 charge(a, stubs, 10, 2, linearPost(i));
                 continue;
             }
@@ -1137,11 +1223,15 @@
             const uint32_t target = d.op == Op::BccB ? it.pc0 + 2 + uint32_t(int32_t(int8_t(it.op & 0xFF)))
                                                      : it.pc0 + 2 + uint32_t(int32_t(int16_t(word(s, it.firstExt))));
             const unsigned cumBefore = it.cumF - it.fetches;
-            const bool inSnap = target >= s.base && target + 4 <= s.base + 2u * s.words;
+            const bool inSnap = G::kICache || (target >= s.base && target + 4 <= s.base + 2u * s.words);
+            // (68030: the run stays in its page, which the compilation reads)
+            const bool targetNear = !(target & 1) && s.inPage(target) && s.inPage(target + 2);
             Post taken;
             taken.pc = target + 2; taken.target = target;
             taken.runtime = !inSnap;
-            if (inSnap) { const unsigned k = (target - s.base) / 2; taken.ird = word(s, k); taken.irc = word(s, k + 1); }
+            if constexpr (G::kICache) {
+                if (targetNear) { taken.ird = pageWord(s, target); taken.irc = pageWord(s, target + 2); }
+            } else if (inSnap) { const unsigned k = (target - s.base) / 2; taken.ird = word(s, k); taken.irc = word(s, k + 1); }
             taken.pc0Done = it.pc0; taken.prevIdx = i - 1; taken.f = 2; taken.cumF = cumBefore + 2;
             taken.count = unsigned(i) + 1;
             taken.cumD = dcyc_;
@@ -1153,6 +1243,14 @@
                 a.aluRM(AOp::CMP, Sz::L, XReg::RDX, cpuAt(L_.fwLimit)); a.jcc(Cc::AE, refuseL);
                 a.aluRI(AOp::ADD, Sz::L, XReg::RDX, 2);
                 a.aluRM(AOp::CMP, Sz::L, XReg::RDX, cpuAt(L_.fwLimit)); a.jcc(Cc::AE, refuseL);
+            };
+            // 68030: a taken branch flushes the latch and fetches both words
+            // at its target; the cache as before the branch (`f`), not after
+            // the path not taken
+            auto takenFetch = [&](Fetch f) {
+                f.latch = ~0u;
+                taken.pen = fetches(a, s, f, target, 2, [&]() -> Label& { return refuse(i, true); });
+                if (back) backPost = taken;
             };
             auto takenEnd = [&](unsigned cycles) {
                 charge(a, stubs, cycles, 2, taken);
@@ -1170,6 +1268,7 @@
                 cond(a, d.imm, refuseL);
                 a.testMI(Sz::W, regAt(d.ry), 0xFFFF); a.jcc(Cc::E, refuseL);
                 nearCheck();
+                if constexpr (G::kICache) takenFetch(fetch);
                 // Dn.w -= 1
                 a.aluMI(AOp::SUB, Sz::W, regAt(d.ry), 1);
                 takenEnd(6);
@@ -1178,17 +1277,23 @@
             // Bcc/BRA
             Label& takenL = *a.fresh();
             cond(a, d.imm, takenL);
-            {   // not taken: .B prefetch (4), .W readExt + prefetch (6)
+            const Fetch before = fetch;
+            if (!G::kICache || d.imm != 0) {
+                if constexpr (G::kICache) pens[size_t(i)] = fetches(a, s, fetch, it.pc0 + 4, it.fetches, [&]() -> Label& { return refuse(i, true); });
+                // not taken: .B prefetch (4), .W readExt + prefetch (6)
                 Post p = linearPost(i);
                 charge(a, stubs, d.op == Op::BccB ? 4 : 6, it.fetches, p);
                 if (last) exitStub(p);
                 else a.jmp(*bodyL[size_t(i) + 1]);
             }
             a.bind(takenL);
-            if (target & 1) { a.jmp(refuseL); continue; }
+            if ((target & 1) || (G::kICache && !targetNear)) { a.jmp(refuseL); continue; }
             nearCheck();
+            if constexpr (G::kICache) takenFetch(before);
             takenEnd(d.imm == 0 ? 10 : 6);
         }
+
+        if constexpr (G::kICache) emitCold030(a, s);
 
         // Stubs: the index of their post, then a common tail
         const unsigned loopLen = unsigned(n);
@@ -1202,6 +1307,7 @@
             r.f = p.f; r.cumF = p.cumF; r.count = p.count; r.fclData = p.fclData;
             r.cumD = p.cumD; if (loop) r.loopD = dcyc_;
             r.iplAfterCharge = p.iplAfterCharge;
+            if constexpr (G::kICache) { r.pen = p.pen; r.stale = p.stale; r.latch = longAt(s, p.pc); }
             if (loop) { r.loopLen = loopLen; r.loopF = loopF; }
             posts.push_back(r);
             return uint32_t(posts.size() - 1);
@@ -1218,6 +1324,7 @@
                     Post p;
                     p.pc = s.pc0 + 2; p.ird = word(s, (s.pc0 - s.base) / 2); p.irc = word(s, (s.pc0 - s.base) / 2 + 1);
                     p.pc0Done = items.back().pc0; p.prevIdx = n - 2; p.f = 2; p.cumF = 0; p.count = 0;
+                    p.pen = backPost.pen; p.stale = st.post.stale;
                     a.movRI(XReg::RSI, record(p));
                     a.jmp(exitTail);
                 } else {

@@ -4,8 +4,8 @@
 > describes the engine as it ran on the fork's core (`0139930a`), and is the
 > design it is being rebuilt to. On `main` the engine is rebuilt on Dirk
 > Hoffmann's core by stages; since 2026-12-10 it is compiled in by default
-> again (`POM68K_JIT=ON`) and runs the 68040 on `direct040`, the other
-> families on the interpreter. Rebuilt by stages
+> again (`POM68K_JIT=ON`) and runs the 68040, and on AArch64 the 68030
+> (2026-12-28), the other families staying on the interpreter. Rebuilt by stages
 > (`TODO.md` § Phase 2). Stage S1 is a correctness scaffold: a
 > `-DPOM68K_JIT=ON` build has the engine and the `threaded` backend only,
 > on `jit::CpuSeam` (`src/jit/JitCpuSeam.h`), which is written from his
@@ -175,6 +175,18 @@
 > (`CpuSeam::PomPage030`). BSR, JSR, JMP and RTS end a run at any provable
 > target. 30.4 % faster than the interpreter at 3 000 frames and 36.9 % at
 > 9 000 (`CHANGELOG.md` 2026-12-27).
+>
+> **Version 3 (2026-12-28): every board, and the default on AArch64.** Each
+> 68030 wrapper gives its deadline and its idle test; an x86-64 emitter
+> exists (`JitBackendNative030X64.inl`), on request. A run is entered without
+> an ATC entry for its page when the instruction cache may serve it, and with
+> the data cache off, its accesses then made in host memory. On AArch64 a run
+> leads to the next without leaving host code (`kChain`): a link in the page,
+> a lookup after a call, a resumption after a device's deadline. 15 to 47 %
+> under the interpreter on nine boards; `auto`'s choice on the 68030 there
+> (`CHANGELOG.md` 2026-12-28). `native040` has the links too on AArch64, the
+> entered run comparing its own words: 4 % (`CHANGELOG.md` 2026-12-28
+> (second)).
 
 A **second execution engine**, living beside the Moira interpreter and never
 in front of it. It is the default on the fully proved 68040 family **and,
@@ -1584,7 +1596,7 @@ do not affect an injected session.
 | Variable | Default | Meaning |
 |---|---|---|
 | `POM68K_CPU_ENGINE` | 68040+68030 `jit`, others `interp` | explicit `interp` or `jit` overrides the per-family default (the GUI menu still switches live) |
-| `POM68K_JIT_BACKEND` | `auto` (68040: `native040` where built, else `direct040`) | `auto` \| `threaded` \| `direct040` \| `native040` (AArch64, x86-64) \| `native030` (68030, AArch64; register instructions, loads, stores, branches and calls, stage S6b) \| `x64` \| `a64` (the fork's, out of every build) |
+| `POM68K_JIT_BACKEND` | `auto` (68040: `native040` where built, else `direct040`; 68030: `native030` on AArch64, else `threaded`) | `auto` \| `threaded` \| `direct040` \| `native040` (AArch64, x86-64) \| `native030` (68030, AArch64 and x86-64; stage S6b) \| `x64` \| `a64` (the fork's, out of every build) |
 | `POM68K_JIT_PROFILE` | `production` | coherent bundle: `production` = current fast conformant defaults; `conservative` = whole-instruction replay, no links/native 040-line shortcuts, paranoid revalidation; `instrumented` = production access paths plus paranoid validation, histograms and 040 native-hit counters, with links off. A leaf variable below always overrides the profile |
 | `POM68K_PERF_HOST_PROFILE` | host architecture | stable performance-policy identity written to metrics; use a named measured host such as `reference_x86_64` or `apple_m4` for wall-clock baselines, never one architecture-wide threshold |
 | `POM68K_JIT_METRICS_FILE` | unset | write the flat `pom68k.jit.metrics.v1` JSON artifact used by CI and fixed-cycle benches |
@@ -2520,7 +2532,7 @@ from 149,265,073 to 72,507,478. Two fixed-budget runs improved from
   coverage.
 * **2026-08-09/10 — the default flipped on the 68040.** `defaultEngine()`
   stopped being a constant and became a per-family answer
-  (`JitConfig.h:199`, `JitEngine.cpp:209`): `jit/auto` on 68040, interpreter
+  (`JitConfig.h:199`, `JitEngine.cpp:213`): `jit/auto` on 68040, interpreter
   everywhere else, `POM68K_CPU_ENGINE` overriding either way. The plain
   `q605/centris650/q630/q700_boot_etalon` gates therefore now run the
   engine, and four `interp_*` registrations preserve one explicit

@@ -363,6 +363,11 @@ public:
         db(0x0F); db(uint8_t(0x90 + uint8_t(cc)));
         modrm(0, r);
     }
+    void cmovccRR(Cc cc, Sz sz, Reg dst, Reg src) {
+        opsize(sz); rex(sz, dst, src, true);
+        db(0x0F); db(uint8_t(0x40 + uint8_t(cc)));
+        modrm(dst, src);
+    }
     void cmovccRM(Cc cc, Sz sz, Reg dst, const Mem& m) {
         opsize(sz); rex(sz, dst, m.base);
         db(0x0F); db(uint8_t(0x40 + uint8_t(cc)));

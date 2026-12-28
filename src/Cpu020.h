@@ -68,7 +68,7 @@ private:
 
     moira::i64 periphDeadline_ = 0;
     void schedulePeriphDeadline();
-    // Upper bound on the computed deadline, and the cadence the JIT is
-    // paced at. Was the fixed batch until 2026-08-13.
+    // Upper bound on the computed deadline. Was the fixed batch until
+    // 2026-08-13.
     static constexpr int kPeriphBatch = 64;
 };

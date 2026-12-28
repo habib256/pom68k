@@ -46,8 +46,9 @@ capture dates from POM68K 0.2, on the previous CPU core and its JIT.*
   PowerBook 100, 140, 145, 145B, 150, 160, 165, 165c, 170, 180 and 180c, and
   the PowerBook Duo 210, 230, 250, 270c, 280 and 280c.
 - Dirk Hoffmann's Moira interpreter, with a short queue of local patches, as
-  the accuracy reference. On 68040 Macs an accelerated engine, `native040`
-  or `direct040`, runs by default; every other family runs the interpreter (see
+  the accuracy reference. On 68040 Macs, and on 68030 Macs where the host is
+  AArch64, an accelerated engine runs by default; every other family runs the
+  interpreter (see
   [CPU engines and JIT policy](#cpu-engines-and-jit-policy)).
 - IWM, SWIM1 and SWIM2 floppy support; SCSI disks and CDs; writable DiskCopy
   4.2, DART, MOOF and raw floppy images; persistent PRAM and save states.
@@ -630,12 +631,13 @@ The Moira interpreter is the reference for conformance. The accelerated
 engine is being rebuilt on Dirk Hoffmann's core one stage at a time
 ([`src/jit/POM68K_JIT.md`](src/jit/POM68K_JIT.md), `TODO.md`), and runs a CPU
 family by default only where a backend measured faster than the interpreter
-and that family's gates are green under it. Today that is the 68040 alone.
+and that family's gates are green under it. Today that is the 68040, and on
+AArch64 hosts the 68030.
 
 | Guest | Default engine | `auto` backend when the JIT runs | Also selectable |
 |---|---|---|---|
 | 68000 / 68020 | interpreter | none: the engine does not execute these families | — |
-| 68030 | interpreter | `threaded` (measured slower than the interpreter) | — |
+| 68030 | JIT on AArch64 builds, interpreter elsewhere | `native030` on AArch64, `threaded` elsewhere (slower than the interpreter) | `native030` on x86-64 builds outside Windows; `threaded` |
 | 68040 | JIT | `native040` on AArch64 and x86-64 builds outside Windows, `direct040` elsewhere | `direct040`; `threaded` |
 
 `direct040` executes the 68040 instructions it knows directly against the
@@ -648,6 +650,12 @@ took 66 % and 36 % less on the M4 (24 December 2026); it is `auto`'s
 choice since 25 December 2026. It is not compiled into the Windows package or the Universal
 macOS package, and an explicit request for it there prints a warning and
 falls back to `auto`. `threaded` is the portable floor, always compiled in.
+
+`native030` does the same for the 68030, its instruction and data caches
+included. On an M4 it takes 15 to 47 % less time than the interpreter,
+depending on the Macintosh and the length of the run (nine boards, 28 December
+2026). It is on request on x86-64, where no host has measured it yet, and
+absent from the packages that lack `native040`.
 
 POM68K 0.3.5 ran 68030 and 68040 guests through native `a64` (AArch64) and
 `x64` (x86-64) code generators written for the previous CPU core, and

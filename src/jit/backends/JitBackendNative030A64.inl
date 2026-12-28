@@ -15,29 +15,39 @@
 
     static constexpr uint32_t kSumIn = 120;
 
-    // What the code emitted so far knows of the instruction cache: the
-    // longword in the latch, and per line the block its tag names (1: not
-    // known) with the longwords valid in it. A longword known valid is the
-    // snapshot's: the run proved it there, and a store does not reach the
-    // instruction cache.
-    struct Fetch {
-        uint32_t latch = ~0u;
-        struct { uint32_t block = 1; uint8_t valid = 0; } line[16];
-    };
-
-    static uint32_t longAt(const Run& s, uint32_t addr) { return hostLong(s.page, addr & 0xFFCu); }
-    static uint16_t pageWord(const Run& s, uint32_t addr) {
-        return uint16_t(s.page[addr & 0xFFF] << 8 | s.page[(addr & 0xFFF) + 1]);
-    }
-
     // (x0 the CpuSeam, x1 the page)
-    void prologue030(Asm& a, const Run& s) const {
-        a.movW(22, 0);
+    void prologue030(Asm& a) const {
         a.movRegX(27, 1);
+        a.ldrLiteralX(26, icData_);
+    }
+    // ... what is the run's own: a link enters here
+    void entry030(Asm& a, const Run& s) const {
+        a.movW(21, 0);
+        a.movW(22, 0);
         ldrHot(a, L_, 9, L_.srS, 1);
         a.movW(25, s.pc0 & ~0xFFu);
         a.orrW(25, 25, 9);
-        a.ldrLiteralX(26, icData_);
+    }
+    // The exit of post `idx` through its link, else past this code. The
+    // state after it stays in the registers and in `chain_` (pend).
+    void follow(Asm& a, const std::vector<PostRec>& posts, uint32_t idx) const {
+        const PostRec& p = posts[idx];
+        const int none = a.label();
+        a.ldrLiteralX(9, reinterpret_cast<uint64_t>(&p.link->target));
+        a.ldrX(9, 9, 0);
+        a.cbzX(9, none);
+        a.ldrLiteralX(12, reinterpret_cast<uint64_t>(&chain_));
+        a.ldrW(10, 12, offsetof(Chain, carry));
+        a.addImmW(10, 10, p.count);
+        if (p.loopLen) { a.movW(11, p.loopLen); a.mulW(11, 11, 21); a.addW(10, 10, 11); }
+        a.strW(10, 12, offsetof(Chain, carry));
+        a.strW(p.pen ? 22 : 31, 12, offsetof(Chain, pendPen));
+        a.ldrLiteralX(11, reinterpret_cast<uint64_t>(&p));
+        a.strX(11, 12, offsetof(Chain, pend));
+        a.movW(11, p.pc0Done);
+        strHot(a, L_, 11, L_.prevPc0, 4);
+        a.br(9);
+        a.bind(none);
     }
 
     // The `words` fetches of one instruction from `addr` on, as
@@ -56,26 +66,8 @@
     template <class Stale>
     bool fetches(Asm& a, const Run& s, Fetch& f, uint32_t addr, unsigned words, Stale stale,
                  bool prove = false) const {
-        // `line`: the first of them in its cache line, whose registers it shares
-        struct Need { uint32_t at; bool tagKnown; unsigned line; } need[3];
-        unsigned n = 0;
-        for (unsigned i = 0; i < words; i++) {
-            const uint32_t at = (addr + 2 * i) & ~3u, block = at & ~0xFFu;
-            if (at == f.latch) continue;
-            f.latch = at;
-            bool known = false;
-            for (const Long& l : longs_) known |= l.off == (at & 0xFFC);
-            if (!known) longs_.push_back({at & 0xFFC, longAt(s, at)});
-            auto& line = f.line[at >> 4 & 15];
-            const uint8_t bit = uint8_t(1u << (at >> 2 & 3));
-            if (line.block == block && (line.valid & bit)) continue;
-            // (three longwords at most, side by side: an instruction in
-            // scope has five words)
-            need[n] = {at, line.block == block, n && (need[n - 1].at & ~15u) == (at & ~15u) ? need[n - 1].line : n};
-            n++;
-            if (line.block != block) line = {block, 0};
-            line.valid |= bit;
-        }
+        Need need[3];
+        const unsigned n = plan(s, f, addr, words, need);
         if (!n) return false;
         const int staleL = stale();
         // Per longword: the line's valid bytes, its wanted tag, the
@@ -122,14 +114,23 @@
     }
 
     // ── Data reads ──────────────────────────────────────────────────────
-    static uint32_t readStep(const DirectInstr& d) { return (d.an == 7 && d.size == 1) ? 2u : uint32_t(d.size); }
-    // CMP and CMPA of an operand not at an absolute address cost one cycle less
-    // than the 68020's table (Moira::cmpEaAdjustment030())
-    static bool compareLess(const DirectInstr& d) {
-        return (d.op == Op::LdCmp || d.op == Op::CmpaM) && d.mode != 7 && d.mode != 8;
-    }
     void readAddress(Asm& a, const Run& s, const Item& it) const {
         if (it.d.op == Op::Unlk) ldA(a, 1, it.d.ry); else eaInto(a, s, it, readStep(it.d));
+    }
+    // The host byte of the `size` bytes at w1 into x17, from the page table at
+    // `table` (stores_ or the CPU's pomReads030, whose entries are laid out
+    // alike), else to `miss` (w3 to w7)
+    void pageLookup(Asm& a, unsigned size, uint64_t table, int miss) const {
+        using P = CpuSeam::PomPage030;
+        static_assert(sizeof(P) == 64 && kStores030 == 32 && CpuSeam::kPomPages030 == 32, "the emitted page lookup's layout");
+        if (size > 1) { a.addImmW(3, 1, size - 1); a.lsrW(3, 3, 12); } else a.lsrW(3, 1, 12);
+        a.ubfxW(4, 1, 12, 5);
+        a.ldrLiteralX(7, table); a.addXlsl(4, 7, 4, 6);
+        a.ldrW(5, 4, 0); a.cmpW(5, 3); a.bCond(Asm::NE, miss);   // over a page's end: another tag
+        a.ldrX(6, 4, offsetof(P, entry));
+        a.ldrX(5, 6, 0); a.ldrX(7, 4, offsetof(P, pages)); a.cmpX(5, 7); a.bCond(Asm::NE, miss);
+        a.ldrX(5, 6, 8); a.ldrX(7, 4, offsetof(P, state)); a.lslX(5, 5, 8); a.cmpX(5, 7); a.bCond(Asm::NE, miss);
+        a.ldrX(5, 4, offsetof(P, delta)); a.addXuxtw(17, 5, 1);
     }
     // The operand into w17 from the data cache (DCache::read()'s hit), or to
     // `miss` with nothing changed: another tag, a longword not valid, an
@@ -138,6 +139,11 @@
     void readHit(Asm& a, const Run& s, const Item& it, int miss) const {
         const int sz = it.d.size;
         readAddress(a, s, it);
+        if (s.uncached()) {
+            pageLookup(a, unsigned(sz), readPages_, miss);
+            loadBE(a, 17, 17, 0, sz);
+            return;
+        }
         if (sz > 1) {
             a.ubfxW(5, 1, 0, 2);
             if (sz == 4) a.cbnzW(5, miss); else { a.cmpImmW(5, 3); a.bCond(Asm::EQ, miss); }
@@ -174,21 +180,7 @@
         a.movRegW(17, 0);
         a.b(have);
     }
-    static uint64_t readHelper(CpuSeam* c, uint32_t ea, uint32_t size) {
-        return c->pomNative030Read(ea, size, self(c)->ports_.data());
-    }
-
     // ── Data writes ─────────────────────────────────────────────────────
-    // The 68030's own timings where direct040's table is the 68020's column:
-    // Moira::execBsr(), execJsr(), execRts()
-    static unsigned cycles030(const DirectInstr& d) {
-        switch (d.op) {
-            case Op::BsrB: case Op::BsrW: case Op::BsrL: return 6;
-            case Op::Rts: return 9;
-            case Op::Jsr: return (d.mode == 6 || d.mode == 10) ? 10 : (d.mode == 5 || d.mode == 9) ? 8 : 6;
-            default: return d.cycles;
-        }
-    }
     // Out of line, after the run: a page not in stores_, a cache update over
     // two longwords, and a read (readCold()) with what the code knew before it
     struct Cold030 {
@@ -203,36 +195,13 @@
     // The store of `size` bytes at w1: its host byte in x17, its address in
     // w8, else to `refuseL` with nothing changed
     void storeProof(Asm& a, unsigned size, int refuseL) const {
-        using P = CpuSeam::PomPage030;
         const int miss = a.label(), have = a.label();
         a.movRegW(8, 1);
-        if (size > 1) { a.addImmW(3, 1, size - 1); a.lsrW(3, 3, 12); } else a.lsrW(3, 1, 12);
-        a.ubfxW(4, 1, 12, 5);
-        a.ldrLiteralX(7, reinterpret_cast<uint64_t>(stores_.data())); a.addXlsl(4, 7, 4, 6);
-        a.ldrW(5, 4, 0); a.cmpW(5, 3); a.bCond(Asm::NE, miss);   // over a page's end: another tag
-        a.ldrX(6, 4, offsetof(P, entry));
-        a.ldrX(5, 6, 0); a.ldrX(7, 4, offsetof(P, pages)); a.cmpX(5, 7); a.bCond(Asm::NE, miss);
-        a.ldrX(5, 6, 8); a.ldrX(7, 4, offsetof(P, state)); a.lslX(5, 5, 8); a.cmpX(5, 7); a.bCond(Asm::NE, miss);
-        a.ldrX(5, 4, offsetof(P, delta)); a.addXuxtw(17, 5, 1);
+        pageLookup(a, size, reinterpret_cast<uint64_t>(stores_.data()), miss);
         Cold030 c{Cold030::Page, miss, have, refuseL};
         c.size = size;
         cold030_.push_back(c);
         a.bind(have);
-    }
-    static uint8_t* storePage(CpuSeam* c, uint32_t ea, uint32_t span) {
-        if ((ea ^ (ea + span - 1)) >> 12) return nullptr;
-        auto& e = self(c)->stores_[ea >> 12 & (kStores030 - 1)];
-        CpuSeam::PomPage030 n;
-        if (!c->pomNative030Store(ea, n)) return nullptr;
-        e = n;
-        return reinterpret_cast<uint8_t*>(e.delta + ea);
-    }
-    // The instruction's own fetches come after its store, and were proved
-    // before it: a store into their longwords is Moira's. Later instructions
-    // prove theirs after it.
-    static void fetchRange(const Item& it, uint32_t& lo, uint32_t& hi) {
-        lo = (it.pc0 + 4) & 0xFFCu;
-        hi = (((it.pc0 + 4) & 0xFFFu) + 2 * it.fetches - 1 | 3u) + 1;
     }
     static void ownFetches(Asm& a, const Item& it, unsigned size, int refuseL) {
         uint32_t lo, hi;
@@ -246,8 +215,9 @@
     // (DCache::write()), for the address in w8. The instruction's last act.
     void storeMake(Asm& a, const Run& s, unsigned size, unsigned v) const {
         using D = CpuSeam::PomICache030;
-        const int over = a.label(), done = a.label();
         storeBE(a, v, 17, 0, int(size));
+        if (s.uncached()) return;
+        const int over = a.label(), done = a.label();
         if (size > 1) {
             a.ubfxW(5, 8, 0, 2);
             if (size == 4) a.cbnzW(5, over); else { a.cmpImmW(5, 3); a.bCond(Asm::EQ, over); }
@@ -261,7 +231,7 @@
         a.ldrW(7, 6, D::kTags);
         a.movRegW(10, 8); a.bfiW(10, 25, 0, 8);
         a.ubfxW(12, 8, 2, 6);                            // its longword
-        if (size == 4 && s.allocate) {
+        if (size == 4 && s.allocate()) {
             // held or not, it is there after: another tag's longwords go
             a.ldrW(5, 6, D::kValid);
             a.cmpW(7, 10); a.cselW(5, 5, 31, Asm::EQ);
@@ -274,7 +244,7 @@
         const int absent = a.label();
         a.addXlsl(5, 4, 12, 0); a.ldrB(13, 5, D::kValid);
         a.cmpW(7, 10); a.cselW(13, 13, 31, Asm::EQ);
-        a.cbzW(13, s.allocate ? absent : done);
+        a.cbzW(13, s.allocate() ? absent : done);
         a.addXlsl(12, 4, 12, 2);
         if (size == 4) a.strW(v, 12, 0);
         else {
@@ -282,15 +252,13 @@
             a.ubfxW(7, 8, 0, 2); a.movW(10, 4 - size); a.subW(7, 10, 7); a.addXuxtw(12, 12, 7);
             if (size == 2) a.strH(v, 12, 0); else a.strB(v, 12, 0);
         }
-        if (s.allocate) {
+        if (s.allocate()) {
             a.b(done);
             a.bind(absent);
             a.strB(31, 5, D::kValid);                    // whatever its tag
         }
         a.bind(done);
     }
-    static void storeCache(CpuSeam* c, uint32_t ea, uint32_t size, uint32_t v) { c->pomNative030Cache(ea, size, v); }
-
     // The instructions that write data, UNLK, and MOVEM both ways. Every
     // proof, then the fetches, then the effects. `pen`: fetches()'s answer.
     template <class Stale>
@@ -433,52 +401,6 @@
                 return false;
         }
     }
-    // MOVEM, its list in one 4 KB page: pack = list | size << 16 | load << 20
-    // | mode << 24 | An << 28; [code, code + bytes) its own fetches
-    static uint64_t movemProof(CpuSeam* c, uint32_t ea, uint32_t pack, const uint8_t* code, uint32_t bytes) {
-        const uint32_t size = pack >> 16 & 15, n = uint32_t(std::popcount(pack & 0xFFFF));
-        const bool load = pack >> 20 & 1;
-        const uint32_t span = n * size + (load && size == 2 ? 2 : 0);   // .W reads a word too many
-        if (load) {
-            if ((ea ^ (ea + span - 1)) >> 12) return 0;
-            // (counted: a list may end the address space)
-            uint32_t at = ea & ~3u;
-            for (uint32_t k = ((ea & 3) + span + 3) >> 2; k; k--, at += 4)
-                if (!c->pomNative030Read(at, 4, self(c)->ports_.data(), false)) return 0;
-            return 1;
-        }
-        uint8_t* p = storePage(c, ea, span);
-        if (!p || (p < code + bytes && code < p + span)) return 0;
-        self(c)->span_ = p;
-        return 1;
-    }
-    static void movemMake(CpuSeam* c, uint32_t ea, uint32_t pack, const uint8_t*, uint32_t) {
-        const uint32_t size = pack >> 16 & 15, mode = pack >> 24 & 15, an = pack >> 28;
-        auto& r = c->pomReg().r;
-        if (pack >> 20 & 1) {
-            for (uint32_t i = 0; i < 16; i++) {
-                if (!(pack >> i & 1)) continue;
-                const uint32_t v = uint32_t(c->pomNative030Read(ea, size, self(c)->ports_.data()));
-                r[i] = size == 2 ? uint32_t(int32_t(int16_t(v))) : v;
-                ea += size;
-            }
-            if (mode == 3) r[8 + an] = ea;
-            if (size == 2) c->pomNative030Read(ea, 2, self(c)->ports_.data());
-            return;
-        }
-        uint8_t* p = self(c)->span_;
-        uint32_t at = ea;
-        for (uint32_t i = 0; i < 16; i++) {
-            if (!(pack >> (mode == 4 ? 15 - i : i) & 1)) continue;   // -(An)'s list is reversed
-            uint32_t v = r[i];
-            if (mode == 4 && i == 8 + an) v -= size;
-            for (uint32_t k = 0; k < size; k++) p[at - ea + k] = uint8_t(v >> 8 * (size - 1 - k));
-            c->pomNative030Cache(at, size, v);
-            at += size;
-        }
-        if (mode == 4) r[8 + an] = ea;
-    }
-
     // BSR, JSR, JMP and RTS end a run, at any target whose two fetches
     // pomNative030Target() proves: made there by the core's own cache
     // (nothing of them is compiled in), after the push, as Moira does.
@@ -503,6 +425,7 @@
                                   : uint32_t(word(s, it.firstExt)) << 16 | word(s, it.firstExt + 1)));
             ext = d.op == Op::BsrL;
         }
+        a.movW(2, ext ? it.pc0 + 4 : 1u);
         call(reinterpret_cast<uint64_t>(push ? &callProof : &jumpProof));
         a.cbzX(0, refuseL);
         const bool pen = ext && fetches(a, s, f, it.pc0 + 4, ext, stale);
@@ -510,39 +433,6 @@
         call(reinterpret_cast<uint64_t>(push ? &callMake : &jumpMake));
         if (pen) a.addW(22, 22, 0); else a.movRegW(22, 0);
     }
-    static bool target030(CpuSeam* c, uint32_t target) {
-        Flow& f = self(c)->flow_;
-        f.pc = target;
-        return c->pomNative030Target(target, self(c)->ports_.data(), f.cost);
-    }
-    static uint64_t jumpProof(CpuSeam* c, uint32_t target) { return target030(c, target); }
-    static int jumpMake(CpuSeam* c, uint32_t) {
-        Flow& f = self(c)->flow_;
-        return c->pomNative030Flow(f.pc, f.cost, f.words);
-    }
-    static uint64_t callProof(CpuSeam* c, uint32_t target) {
-        if (!target030(c, target)) return 0;
-        self(c)->span_ = storePage(c, c->pomReg().sp - 4, 4);
-        return self(c)->span_ != nullptr;
-    }
-    static int callMake(CpuSeam* c, uint32_t next) {
-        const uint32_t sp = c->pomReg().sp -= 4;
-        uint8_t* p = self(c)->span_;
-        for (int k = 0; k < 4; k++) p[k] = uint8_t(next >> (24 - 8 * k));
-        c->pomNative030Cache(sp, 4, next);
-        return jumpMake(c, 0);
-    }
-    // 1 + the penalty, 0 a refusal
-    static uint64_t returnFlow(CpuSeam* c) {
-        auto* b = self(c);
-        const uint32_t sp = c->pomReg().sp;
-        const uint64_t v = c->pomNative030Read(sp, 4, b->ports_.data(), false);
-        if (!v || !target030(c, uint32_t(v))) return 0;
-        c->pomNative030Read(sp, 4, b->ports_.data());
-        c->pomReg().sp = sp + 4;
-        return 1 + uint64_t(jumpMake(c, 0));
-    }
-
     void emitCold030(Asm& a, const Run& s) const {
         for (size_t i = 0; i < cold030_.size(); i++) {
             const Cold030 c = cold030_[i];
@@ -566,22 +456,4 @@
             a.b(c.back);
         }
         cold030_.clear();
-    }
-
-    // exitAt()'s state for the 68030 (w3 the penalty register)
-    template <bool due>
-    static int exit030(CpuSeam* c, uint32_t idx, uint32_t iters, uint32_t penalty, const PostRec* posts) {
-        const PostRec& p = posts[idx];
-        const uint32_t prev = p.prev == 0 ? p.prevPc0
-                            : (p.prev == 2 && iters) ? p.lastPc0 : c->pomReg().prev_pc0;
-        if (p.stale) self(c)->stale_ = true;
-        const int k = int(p.count + iters * p.loopLen);
-        if (p.words) {               // a target only the run knew (call030())
-            const Flow& f = self(c)->flow_;
-            const uint32_t latch = *c->pomICache.latchData;
-            c->pomNativeExit030(f.pc + 2, f.words[0], f.words[1], latch, p.pc0Done, prev, int(penalty), false, due);
-            return k;
-        }
-        c->pomNativeExit030(p.pc, p.ird, p.irc, p.latch, p.pc0Done, prev, p.pen ? int(penalty) : 0, p.fclData, due);
-        return k;
     }

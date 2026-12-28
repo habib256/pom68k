@@ -15,7 +15,7 @@ public:
     moira::i64 machineClock() const { return machineBase_+(clock-clockBase_)/boost_; }
     template<class Ar> void visit(Ar& ar) {
         visitCpuCommon(ar);ar(lastPeriphClock_,remainder_,machineBase_,clockBase_,boost_);
-        if constexpr(Ar::loading) jit_.flushAll();
+        if constexpr(Ar::loading) { setDeadline();jit_.flushAll(); }
     }
 private:
     friend pom68k::MoiraCpu<Pb030Cpu,Pb030Memory>;
@@ -25,6 +25,9 @@ private:
     int cacrFlushPolicy_=-1;
     bool floppyGate_=true;
     moira::i64 remainder_=0,machineBase_=0,clockBase_=0;
+    // Held for the engine, a function of the two others: not saved.
+    moira::i64 periphDeadline_=0;
+    void setDeadline() { periphDeadline_=lastPeriphClock_+8*boost_; }
     void catchUp();
     void didChangeCACR(moira::u32 value) override;
     void checkCoprocessorBus(moira::u32 a) const;

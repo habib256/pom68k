@@ -88,11 +88,11 @@ else()
         "jit_lockstep_board_duo280_native040_test\tunit,jit,m040,asset-required,host-native,scope-engine,tier-full\n"
         "jit_lockstep_board_q700_native040_test\tunit,jit,m040,asset-required,host-native,scope-engine,tier-full\n")
 endif()
-# Stage S6b: native030, the 68030's runs (JitBackendNative030.inl), AArch64
-# only. The directed gate: each situation a run must reproduce or refuse,
+# Stage S6b: native030, the 68030's runs (JitBackendNative030.inl), on
+# native040's hosts. The directed gate: each situation a run must reproduce or refuse,
 # slices and deadlines swept over every clock value (asset-free). It asks
 # for its backend itself.
-if(POM68K_JIT_NATIVE040 AND pom68k_target_arch MATCHES "^(aarch64|arm64|ARM64)$")
+if(POM68K_JIT_NATIVE040)
     add_executable(jit_run030_test tests/jit_run030_test.cpp)
     target_link_libraries(jit_run030_test PRIVATE pom68k_core)
     add_test(NAME jit_run030_test COMMAND jit_run030_test)
@@ -123,6 +123,14 @@ if(POM68K_JIT_NATIVE040 AND pom68k_target_arch MATCHES "^(aarch64|arm64|ARM64)$"
              WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
     set_tests_properties(jit_lockstep_030_native030_test PROPERTIES LABELS "jit;m030;unit" TIMEOUT 1800
                          ENVIRONMENT "POM68K_JIT_BACKEND=native030;POM68K_JIT_HOT=1;POM68K_JIT_LOCKSTEP_BUDGET=8192;POM68K_JIT_LOCKSTEP_FINE_AT=110000")
+    # Each other 68030 board's deadline and memory map under it
+    foreach(board IN ITEMS iici lc3 iivx pb170 pb180 duo230 se30 iifx)
+        add_test(NAME jit_lockstep_board_${board}_native030_test COMMAND jit_lockstep_board_test ${board} 2000000
+                 WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+        set_tests_properties(jit_lockstep_board_${board}_native030_test PROPERTIES
+                             ENVIRONMENT "POM68K_JIT_BACKEND=native030;POM68K_JIT_LOCKSTEP_JITTER=600"
+                             LABELS "jit;m030" TIMEOUT 1800)
+    endforeach()
 else()
     string(APPEND pom68k_absent_gates
         "jit_run030_test\tunit,jit,m030,asset-none,host-native,scope-engine,tier-daily\n"
@@ -132,5 +140,13 @@ else()
         "jit_program_fuzz_030_native030_debt_test\tunit,jit,m030,asset-none,host-native,scope-engine,tier-daily\n"
         "jit_program_fuzz_030_native030_mmu_test\tunit,jit,m030,asset-none,host-native,scope-engine,tier-daily\n"
         "jit_program_fuzz_030_native030_tinybuf_test\tunit,jit,m030,asset-none,host-native,scope-engine,tier-daily\n"
-        "jit_lockstep_030_native030_test\tunit,jit,m030,asset-required,host-native,scope-engine,tier-full\n")
+        "jit_lockstep_030_native030_test\tunit,jit,m030,asset-required,host-native,scope-engine,tier-full\n"
+        "jit_lockstep_board_iici_native030_test\tunit,jit,m030,asset-required,host-native,scope-engine,tier-full\n"
+        "jit_lockstep_board_lc3_native030_test\tunit,jit,m030,asset-required,host-native,scope-engine,tier-full\n"
+        "jit_lockstep_board_iivx_native030_test\tunit,jit,m030,asset-required,host-native,scope-engine,tier-full\n"
+        "jit_lockstep_board_pb170_native030_test\tunit,jit,m030,asset-required,host-native,scope-engine,tier-full\n"
+        "jit_lockstep_board_pb180_native030_test\tunit,jit,m030,asset-required,host-native,scope-engine,tier-full\n"
+        "jit_lockstep_board_duo230_native030_test\tunit,jit,m030,asset-required,host-native,scope-engine,tier-full\n"
+        "jit_lockstep_board_se30_native030_test\tunit,jit,m030,asset-required,host-native,scope-engine,tier-full\n"
+        "jit_lockstep_board_iifx_native030_test\tunit,jit,m030,asset-required,host-native,scope-engine,tier-full\n")
 endif()

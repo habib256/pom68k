@@ -37,6 +37,7 @@
 #include <vector>
 #include <array>
 #include <cstddef>
+#include <deque>
 #include <memory>
 #include <unordered_map>
 #include <cstring>
@@ -44,7 +45,7 @@
 #define POM68K_NATIVE040 0
 #endif
 // Stage S6b: the same runs for the 68030 (JitBackendNative030.inl)
-#if POM68K_NATIVE040 && defined(__aarch64__)
+#if POM68K_NATIVE040
 #define POM68K_NATIVE030 1
 #else
 #define POM68K_NATIVE030 0

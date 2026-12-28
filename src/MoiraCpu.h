@@ -192,6 +192,19 @@ protected:
     }
     void onSyncCharge(int) {}
 
+    // For a wrapper whose sync() no tap listens to, and whose catchUp() is
+    // flushTicks() once the clock reaches `deadline`: generated code tests
+    // the deadline itself, and a direct run charges its cycles between two
+    // of them (jit::Engine::setPeriphDeadline, setSyncTapsIdle). Called from
+    // a constructor: the callback downcasts later, once Derived exists.
+    // Gate: jit_lockstep_board_test, each board under native030.
+    void hookPeriphDeadline(const moira::i64& deadline) {
+        jit_.setPeriphDeadline(&deadline, [](moira::Moira* cpu) {
+            static_cast<Derived*>(cpu)->flushTicks();
+        });
+        jit_.setSyncTapsIdle([](void*) { return true; }, this);
+    }
+
     Derived&       self()       { return static_cast<Derived&>(*this); }
     const Derived& self() const { return static_cast<const Derived&>(*this); }
 

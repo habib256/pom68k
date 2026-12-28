@@ -71,6 +71,7 @@ public:
     Port port;
     i64 deadline = INT64_MAX, period = 0;
     int calls = 0;
+    std::function<void(Cpu&, int)> tick;   // what the handler does, in place of moving the pins
     std::vector<u64> log;            // one digest per handler call
     std::vector<u64> kinds;          // ... with what identifies it
     u16 word(u32 a) const { return u16(ram[a & (kRam - 1)] << 8 | ram[(a + 1) & (kRam - 1)]); }
@@ -79,10 +80,21 @@ public:
     void due() {
         log.push_back(pomChecksumKeepingWindow());
         kinds.push_back(u64(getClock()) << 24 | (getPC0() & 0xFFFFFF));
-        setIPL(calls++ & 1 ? 0 : 3);
+        deadline = INT64_MAX;
+        if (tick) tick(*this, calls++);
+        else setIPL(calls++ & 1 ? 0 : 3);
         deadline = period ? getClock() + period : INT64_MAX;
     }
     void sync(int cycles) override { clock += cycles; if (clock >= deadline) due(); }
+    // What a RTE leaves when its frame says a data cycle was completed and the
+    // resumed instruction did not take it: the next read asks for it
+    void completeRead(u32 pc, u32 addr, u32 value) {
+        dataCycle.pc = pc; dataCycle.addr = addr; dataCycle.data = value;
+        dataCycle.ssw = u16(moira::SSW030::RW | 5);                     // a long read, supervisor data
+        dataCycle.completed = true;
+    }
+    // Accesses in the space DFC names, as between the two halves of a MOVES
+    void redirectFC(u8 dfc) { setDFC(dfc); fcSource = 2; }
     void forgetHistory() { for (auto& e : mmu.mmu030.atc) e.history = false; }
 private:
     // A device's register is a clock: what it answers says when it was read
@@ -599,9 +611,43 @@ void dataCases() {
             Setup s; s.cacr = cacr; s.at = kCode + 0x80 + (cacr == 0x301 ? 2 : 0);
             Rig r(("reads at +" + std::to_string(at) + (cacr == 0x301 ? ", frozen" : cacr == 0x2101 ? ", WA" : "")).c_str(), s, reads(at));
             fill(r); r.sweep(moves(r, at)); r.finish(Native::Most); }
-    // Off, a read is the bus's, at the port's cost
-    {   Setup s; s.at = kCode + 0x80;
-        Rig r("data cache off", s, reads(0x42)); fill(r); r.sweep(); r.finish(Native::None); }
+    // Off, a read is the bus's, inhibited page or not
+    for (const u32 at : {0x40u, 0x41u, 0x42u, 0x43u, 0xFFEu})
+        for (const int mmu : {0, 12, 13})
+            for (const bool ci : {false, true}) {
+                if (ci && !mmu) continue;
+                Setup s; s.at = kCode + 0x80; s.mmu = mmu; if (ci) s.ciData = kData;
+                Rig r(("data cache off, reads at +" + std::to_string(at) + ", MMU " + std::to_string(mmu) + (ci ? ", CI" : "")).c_str(), s, reads(at));
+                fill(r); r.sweep(moves(r, at)); r.finish(at == 0xFFE ? Native::Some : Native::Most); }
+    for (int k = 0; k < 3; k++) {
+        Setup s; s.mmu = 12; s.at = kCode + 0x80;
+        if (k == 0) s.port.device = kData;
+        static const char* n[] = {"a device", "ATC flushed", "history cleared"};
+        Rig r((std::string("data cache off, ") + n[k]).c_str(), s, reads(0x42)); fill(r);
+        r.sweep([&](int d) {
+            r.both([&](Cpu& c) {
+                c.put(kData + 0x42 + 2 * (u32(d) % 9), u16(d * 0x1D3));
+                if (k == 1 && d % 4 == 0) c.mmu.mmu030.atcFlush();
+                if (k == 2 && d % 4 == 0) c.forgetHistory();
+            });
+        });
+        r.finish(Native::Some); }
+    // Over two pages that are not neighbours in memory, or of two natures
+    for (const bool device : {false, true}) {
+        Setup s; s.mmu = 12; s.at = kCode + 0x80;
+        if (device) s.port.device = kData + 0x1000; else s.moved = kData + 0x1000;
+        Rig r(device ? "data cache off, a device in the next page" : "data cache off, the next page elsewhere", s, reads(0xFFE)); fill(r);
+        r.both([](Cpu& c) { for (u32 i = 0; i < 0x1000; i += 2) c.put(kData + 0x4000 + i, u16(i * 0x35A7 + 0x2461)); });
+        r.sweep(moves(r, 0xFFE)); r.finish(Native::Some); }
+    // Turned on and off, frozen, its bursts allowed, its longwords kept
+    for (const bool wide : {false, true}) {
+        Setup s; s.at = kCode + 0x80; s.mmu = 12; if (wide) s.port = kBurst;
+        Rig r(wide ? "reads, data cache on and off, burst port" : "reads, data cache on and off", s, reads(0x42)); fill(r);
+        r.sweep([&](int d) {
+            static const u32 modes[] = {0x001, 0x101, 0x301, 0x001, 0x1101, 0x201, 0x2101, 0x1001};
+            r.both([&](Cpu& c) { c.put(kData + 0x42 + 2 * (u32(d) % 9), u16(d * 0x1D3)); c.setCACR(modes[d / 9 % 8]); });
+        });
+        r.finish(Native::Some); }
     // Both modes read the same longwords, under their own tags
     for (const int mmu : {0, 12}) {
         Setup s; s.cacr = 0x101; s.mmu = mmu; s.at = kCode + 0x80;
@@ -720,6 +766,19 @@ void writeCases() {
                 Rig r(("writes at +" + std::to_string(at) + (cacr == 0x101 ? "" : cacr == 0x2101 ? ", WA" : ", frozen") + (mmu ? ", MMU" : "")).c_str(),
                       s, writes(at, at & 2 ? 2 : 0));
                 fill(r); r.sweep(clears(r, at)); r.finish(cacr == 0x2301 ? Native::None : Native::Most); }
+    // The data cache off: the bus alone
+    for (const u32 at : {0x40u, 0x41u, 0x42u, 0x43u})
+        for (const int k : {0, 1, 2}) {
+            Setup s; s.mmu = k ? 12 : 0; s.slices = 420; s.at = kCode + 0x80 + (at & 2); if (k == 2) s.ciData = kData;
+            Rig r(("data cache off, writes at +" + std::to_string(at) + (k == 2 ? ", CI" : k ? ", MMU" : "")).c_str(), s, writes(at, at & 2 ? 2 : 0));
+            fill(r); r.sweep(clears(r, at)); r.finish(Native::Most); }
+    {   Setup s; s.slices = 420; s.at = kCode + 0x80;
+        Rig r("writes, data cache on and off", s, writes(0x42, 0)); fill(r);
+        r.sweep([&](int d) {
+            static const u32 modes[] = {0x001, 0x101, 0x2101, 0x001, 0x2301, 0x2101};
+            r.both([&](Cpu& c) { c.setCACR(modes[d / 11 % 6]); });
+        });
+        r.finish(Native::Some); }
     // CACR.WA turned over under the compiled runs, and the freeze bit
     {   Setup s; s.cacr = 0x101; s.slices = 420; s.at = kCode + 0x80;
         Rig r("writes, WA and FD change", s, writes(0x42, 0)); fill(r);
@@ -817,6 +876,25 @@ void movemCases() {
             r.both([](Cpu& c) { for (u32 i = 2; i < 0x40; i += 2) c.put(kRam - i, u16(i * 0x1357)); });
             r.sweep([&](int d) { if (d % 3 == 0) r.both([&](Cpu& c) { c.setCACR(s.cacr | 0x800); }); });
             r.finish(Native::Some); }
+}
+
+// The two states of Moira::pomNative030Ready() no guest program reaches at an
+// instruction boundary by itself, set by hand
+void pendingCases() {
+    // MOVEA.L #kData,A0; ADDQs; MOVE.L (A0),D0; ADD.L D0,D1
+    const Code c = looped({0x207C, u16(kData >> 16), u16(kData), 0x5282, 0x5283, 0x2010, 0xD280});
+    for (const bool match : {true, false}) {
+        Setup s; s.cacr = 0x101; s.at = kCode + 0x40;
+        Rig r(match ? "a completed read" : "a completed read, another PC", s, c);
+        r.both([](Cpu& m) { m.put32(kData, 0x01020304); });
+        r.sweep([&](int d) {
+            if (d % 2) r.both([&](Cpu& m) { m.completeRead(match ? s.at + 10 : 0x100, kData, 0x11110000u + u32(d)); });
+        });
+        r.finish(Native::Some); }
+    { Setup s; s.cacr = 0x101; s.at = kCode + 0x40;
+      Rig r("accesses redirected to DFC", s, c);
+      r.both([](Cpu& m) { m.redirectFC(1); });
+      r.sweep(); r.finish(Native::None); }
 }
 
 void callCases() {
@@ -920,6 +998,264 @@ void callCases() {
         Rig r("a push over the callee", s, c); r.sweep([&](int d) { if (d % 2) r.clearICache(); }); r.finish(Native::Some); }
 }
 
+// Slices of every length, the engine's count of instructions against what ran
+void counted(Rig& r) {
+    for (int d = 1; d < 400 && !r.failed; d++) {
+        const u64 before = r.engine->stats().instrs.load();
+        const i64 target = r.ref->getClock() + d;
+        u64 ran = 0;
+        for (; r.ref->getClock() < target; ran++) r.ref->execute();
+        r.engine->executeUntil(target);
+        if (!r.same("slice of " + std::to_string(d))) break;
+        if (const u64 told = r.engine->stats().instrs.load() - before; told != ran) {
+            std::printf("FAIL: [jit_run030] %s, slice of %d: %llu instructions ran, %llu counted\n", r.name.c_str(), d,
+                        (unsigned long long)ran, (unsigned long long)told);
+            failures++;
+            r.failed = true;
+        }
+    }
+}
+
+// Runs that lead to runs: links in the page, targets known at run time, the
+// deadline's handler between two instructions of one
+void chainCases() {
+    // The page's ATC entry gone under code the instruction cache serves
+    // whole, or but for one longword; one of its longwords being what stands
+    // in for the page (pomNative030NoPage())
+    for (int k = 0; k < 4; k++) {
+        Setup s; s.mmu = 12; s.at = kCode + 0x40;
+        Rig r(k == 0 ? "no ATC entry, cached" : k == 1 ? "no ATC entry, a longword cleared"
+              : k == 2 ? "no ATC entry, the blank's own word" : "history cleared, a longword cleared", s,
+              k == 2 ? looped({0x5280, 0x0681, 0x4AFC, 0x4AFC, 0x5282, 0x5283, 0x4840}) : looped(kMixed));
+        r.sweep([&](int d) {
+            if (k && d % 3 == 0) r.clearEntry(s.at + 4 * (u32(d / 3) % 5));
+            r.both([&](Cpu& c) { if (k == 3) c.forgetHistory(); else c.mmu.mmu030.atcFlush(); });
+        });
+        r.finish(Native::Some); }
+    // JSR, JMP and BSR.L to a line that their own second extension word takes
+    // from the cache between the target's proof and its fetch
+    for (int k = 0; k < 3; k++)
+        for (const u32 more : {0u, 4u, 8u, 0xEu}) {
+            Setup s; s.cacr = 0x2101; s.at = kCode + 0x40;
+            const u32 f = kCode + 0x150 + more, call = kCode + 0x4C;
+            Code c = {0x2E7C, 0x0001, 0x8000, 0x5280, 0x5283, 0x5284};
+            if (k == 2) c = c + Code{0x61FF, u16((f - call - 2) >> 16), u16(f - call - 2)};
+            else c = c + Code{u16(k ? 0x4EF9 : 0x4EB9), u16(f >> 16), u16(f)};
+            c = c + Code{0x5281, 0x60E8, 0x4E71};
+            c.resize((f - s.at) / 2, 0x4E71);
+            if (k == 1) c = c + Code{0x5282, 0x4EF9, u16(s.at >> 16), u16(s.at), 0x4E71, 0x4E71};
+            else c = c + Code{0x5282, 0x4E75, 0x4E71, 0x4E71};
+            Rig r((std::string(k == 0 ? "JSR" : k == 1 ? "JMP" : "BSR.L") + " evicts its target's line, +" + std::to_string(more)).c_str(), s, c);
+            r.sweep([&](int d) { if (d % 5 == 4) r.clearEntry(f); }); r.finish(Native::Most); }
+    // Branches from run to run, forth and back, over a loop of its own, a
+    // call and an operand that is a device's now and then; words of the later
+    // runs changed, the caches cleared, the modes that drop runs
+    const u32 dev = kData + 0x3000;
+    const Code net = {
+        0x5280,                         // 00 ADDQ.L #1,D0
+        0x0800, 0x0000,                 // 02 BTST #0,D0
+        0x6602,                         // 06 BNE.S 0A
+        0x5281,                         // 08 ADDQ.L #1,D1
+        0x0810, 0x0001,                 // 0A BTST #1,(A0)
+        0x6702,                         // 0E BEQ.S 12
+        0x5282,                         // 10 ADDQ.L #1,D2
+        0x2018,                         // 12 MOVE.L (A0)+,D0
+        0x5988,                         // 14 SUBQ.L #4,A0
+        0x7602,                         // 16 MOVEQ #2,D3
+        0x5284, 0x51CB, 0xFFFC,         // 18 ADDQ.L #1,D4; DBRA D3,18
+        0x6106,                         // 1E BSR.S 26
+        0x4A45, 0x6702,                 // 20 TST.W D5; BEQ.S 26
+        0x5285,                         // 24 ADDQ.L #1,D5
+        0x5286, 0x0806, 0x0000, 0x6702, // 26 ADDQ.L #1,D6; BTST #0,D6; BEQ.S 30
+        0x4E75,                         // 2E RTS
+        0x2E7C, 0x0001, 0x8000,         // 30 MOVEA.L #kStack,A7
+        0x4847,                         // 36 SWAP D7
+    };
+    for (const u32 cacr : {0x1u, 0x2101u})
+        for (const int mmu : {0, 12})
+            for (int k = 0; k < 5; k++) {
+                Setup s; s.cacr = cacr; s.mmu = mmu; s.at = kCode + 0x40; s.port.device = dev;
+                static const char* n[] = {"", ", a device", ", words change", ", clears", ", modes"};
+                Rig r((std::string("runs in a chain") + (cacr == 1 ? ", cache off" : "") + (mmu ? ", MMU" : "") + n[k]).c_str(), s, looped(net));
+                r.both([](Cpu& c) { c.setA(0, kData); c.setA(7, kStack - 64); });
+                r.sweep([&](int d) {
+                    r.both([&](Cpu& c) {
+                        c.put32(kData, 0x02000000u ^ u32(d) * 0x01010101u);
+                        if (k == 1) c.setA(0, d % 7 < 4 ? kData : dev);
+                        if (k == 3 && d % 3 == 0) c.setCACR(cacr | (d % 2 ? 8 : 0x808));
+                        if (k == 3 && d % 11 == 0) c.mmu.mmu030.atcFlush();
+                        if (k == 4) c.setCACR(d / 7 % 3 == 0 ? cacr : d / 7 % 3 == 1 ? 0x101 : 1);
+                    });
+                    if (k == 2) {
+                        static const u32 at[] = {0x08, 0x10, 0x18, 0x24, 0x26, 0x36};
+                        r.patch(s.at + at[d % 6], u16(0x5280 | (d >> 2 & 7) << 9 | (d % 6)));
+                        if (d % 2) r.clearICache();
+                    }
+                });
+                r.finish(k == 1 ? Native::Some : Native::Most); }
+    // Refused on a device by a run whose predecessor's last fetch missed
+    for (const u32 cacr : {0x1u, 0x2101u}) {
+        Setup s; s.cacr = cacr; s.at = kCode + 0x40; s.port.device = dev; s.slices = 420;
+        Rig r(cacr == 1 ? "a chain ends on a device after a miss, cache off" : "a chain ends on a device after a miss", s, looped(net));
+        r.both([](Cpu& c) { c.setA(0, kData); c.setA(7, kStack - 64); });
+        r.sweep([&](int d) {
+            r.both([&](Cpu& c) { c.put32(kData, u32(d) * 0x01010101u); c.setA(0, d % 2 ? dev : kData); });
+            r.clearEntry(s.at + 4 * (u32(d / 2) % 14));
+        });
+        r.finish(Native::Some); }
+    // What the engine counts is what ran
+    for (int prog = 0; prog < 3; prog++) {
+        Setup s; s.cacr = 0x2101; s.at = kCode + 0x40;
+        static const char* n[] = {"count: runs in a chain", "count: a loop", "count: writes"};
+        Rig r(n[prog], s, prog == 0 ? looped(net) : prog == 1 ? looped({0x7005, 0x5281, 0x5380, 0x66FA, 0x5282, 0x6002, 0x4E71, 0x5283}) : writes(0x42, 0));
+        r.both([](Cpu& c) { c.setA(0, kData); c.setA(7, kStack - 64); });
+        r.run(3000, "warm-up");
+        counted(r);
+        r.finish(Native::Most); }
+    // The handler leaves the pins alone and the run goes on; or it moves them
+    // now and then, drops the caches' enable, moves the map, asks for a flush
+    // of the code, takes time of its own, or writes the program and its data
+    for (int prog = 0; prog < 3; prog++)
+        for (int k = 0; k < 8; k++) {
+            // (7: /CDIS again, no data cache whose state would tell)
+            Setup s; s.cacr = k == 7 ? 1 : 0x2101; s.mmu = k & 1 ? 12 : 0; s.at = kCode + 0x40; s.slices = 160;
+            static const char* n[] = {"nothing", "pins", "/CDIS", "the map", "a flush", "time", "stores", "/CDIS, no data cache"};
+            static const char* p[] = {"runs in a chain", "reads", "writes"};
+            Rig r((std::string("a deadline in ") + p[prog] + ": " + n[k]).c_str(), s, prog == 0 ? looped(net) : prog == 1 ? reads(0x42) : writes(0x42, 0));
+            r.both([](Cpu& c) { for (u32 i = 0; i < 0x2000; i += 2) c.put(kData + i, u16(i * 0x6D2B + 0x1357)); c.setA(0, kData); c.setA(7, kStack - 64); });
+            jit::Engine* engine = r.engine.get();
+            Cpu* nat = r.nat.get();
+            r.both([&](Cpu& c) {
+                c.tick = [=](Cpu& m, int call) {
+                    if (k == 1 && call % 3 == 0) m.setIPL(call % 2 ? 0 : 3);
+                    if ((k == 2 || k == 7) && call % 4 < 2) m.setCDIS(call % 4 == 0);
+                    if (k == 3 && call % 3 == 0) m.pomJitMapMoved();
+                    if (k == 4 && call % 25 == 0 && &m == nat) engine->flushAll();
+                    if (k == 5) m.sync(1 + call % 9);
+                    if (k == 6) {
+                        m.put32(kData + 4 * (u32(call) % 24), u32(call) * 0x01234567u);
+                        if (prog == 0 && call % 4 == 0) m.put(s.at + 0x36, u16(0x5280 | (call >> 2 & 7) << 9 | 7));
+                    }
+                };
+            });
+            for (int p2 = 3; p2 < 60 && !r.failed; p2++) {
+                r.both([&](Cpu& c) { c.deadline = c.getClock() + p2; c.period = p2; });
+                r.run(900 + p2, "deadlines every " + std::to_string(p2));
+            }
+            r.sweep();
+            r.finish(Native::Some); }
+}
+
+// native040's links (AArch64): the same, over the words in memory alone
+void links040() {
+    const u32 dev = kData + 0x3000, at = kCode + 0x40;
+    // Two callers of one subroutine that starts with an operand of (A0), by
+    // BSR, JSR (A2) and JSR abs.L; branches between runs, a loop
+    const Code net = {
+        0x5280,                         // 00 ADDQ.L #1,D0
+        0x0800, 0x0000,                 // 02 BTST #0,D0
+        0x6602,                         // 06 BNE.S 0A
+        0x5281,                         // 08 ADDQ.L #1,D1
+        0x6124,                         // 0A BSR.S 30
+        0x5282,                         // 0C ADDQ.L #1,D2
+        0x7602,                         // 0E MOVEQ #2,D3
+        0x5284, 0x5383, 0x66FA,         // 10 ADDQ.L #1,D4; SUBQ.L #1,D3; BNE.S 10
+        0x45F9, u16((at + 0x30) >> 16), u16(at + 0x30),   // 16 LEA 30.L,A2
+        0x4E92,                         // 1C JSR (A2)
+        0x4845, 0x5285,                 // 1E SWAP D5; ADDQ.L #1,D5
+        0x4EB9, u16((at + 0x30) >> 16), u16(at + 0x30),   // 22 JSR 30.L
+        0x5286,                         // 28 ADDQ.L #1,D6
+        0x6014,                         // 2A BRA.S 40
+        0x4E71, 0x4E71,
+        0x2E10,                         // 30 MOVE.L (A0),D7
+        0x0807, 0x0001, 0x6702,         // 32 BTST #1,D7; BEQ.S 3A
+        0x5289,                         // 38 ADDQ.L #1,A1
+        0x5287,                         // 3A ADDQ.L #1,D7
+        0x4E75, 0x4E71,                 // 3C RTS
+        0x4847,                         // 40 SWAP D7
+    };
+    for (int k = 0; k < 4; k++) {
+        Setup s; s.m040 = true; s.at = at; s.port.device = dev;
+        static const char* n[] = {"", ", a device", ", words change", ", a data word changes"};
+        Rig r((std::string("68040, runs in a chain") + n[k]).c_str(), s, looped(net));
+        r.both([](Cpu& c) { c.setA(0, kData); c.setA(7, kStack - 64); });
+        r.sweep([&](int d) {
+            r.both([&](Cpu& c) {
+                if (k != 2) c.put32(kData, u32(d) * 0x01010101u);
+                if (k == 1) c.setA(0, d % 7 < 4 ? kData : dev);
+            });
+            if (k == 2) {
+                static const u32 w[] = {0x08, 0x0C, 0x10, 0x20, 0x28, 0x3A, 0x40};
+                r.patch(at + w[d % 7], u16(0x5280 | (d >> 3 & 7) << 9 | (d % 7)));
+            }
+        });
+        r.finish(k == 2 ? Native::Some : Native::Most); }
+    // A run stores into the one it leads to, each lap another word
+    {   Setup s; s.m040 = true; s.at = at;
+        Rig r("68040, a run changes the next", s, looped({0x5280, 0x0240, 0x0E00, 0x0040, 0x5281, 0x33C0, u16((at + 0x40) >> 16), u16(at + 0x40),
+              0x0640, 0x0200, 0x6006, 0x4E71, 0x4E71, 0x4E71, 0x5282, 0x5283, 0x6004, 0x4E71, 0x4E71, 0x5284, 0x6008, 0x4E71,
+              0x4E71, 0x4E71, 0x4E71, 0x4E71, 0x4E71, 0x4E71, 0x4E71, 0x4E71, 0x4E71, 0x4E71, 0x5281, 0x5285}));
+        r.sweep(); r.finish(Native::Some); }
+    // The words compared: runs of 1 to 9 ADDQs reached by a link, each word
+    // of the program changed in turn
+    for (u32 len = 1; len < 10; len++) {
+        Setup s; s.m040 = true; s.at = at;
+        Code c = {0x5280, 0x0240, 0x0E00, 0x7E01, 0x6604, 0x44FC, 0x0000};   // ... MOVEQ #1,D7; BNE.S, always taken; the first run ends there
+        for (u32 i = 0; i < len; i++) c.push_back(u16(0x5281 + (i & 3)));
+        Rig r(("68040, a linked run of " + std::to_string(len) + " changes").c_str(), s, looped(c));
+        r.sweep([&](int d) {
+            if (d % 2) return;                     // (a slice to link again)
+            const u32 i = u32(d / 2) % len;
+            r.patch(at + 14 + 2 * i, u16(0x5281 + (i & 3) + ((u32(d) * 5 & 7) << 9)));
+        });
+        r.finish(Native::Some); }
+    // ... and the words after it, the queue's at its exit: MOVE #n,CCR is no run's
+    for (u32 len = 1; len < 5; len++) {
+        Setup s; s.m040 = true; s.at = at;
+        Code c = {0x5280, 0x0240, 0x0E00, 0x7E01, 0x6604, 0x44FC, 0x0000};   // ... MOVEQ #1,D7; BNE.S, always taken; the first run ends there
+        for (u32 i = 0; i < len; i++) c.push_back(u16(0x5281 + (i & 3)));
+        Rig r(("68040, the word after a linked run of " + std::to_string(len) + " changes").c_str(), s, looped(c + Code{0x44FC, 0x0000, 0x40C6}));
+        r.sweep([&](int d) { if (d % 2 == 0) r.patch(at + 16 + 2 * len, u16(d / 2 & 31)); });
+        r.finish(Native::Some); }
+    // Two loops, one behind the other
+    {   Setup s; s.m040 = true; s.at = at;
+        Rig r("68040, a loop leads to a loop", s, looped({0x7603, 0x6002, 0x4E71, 0x5284, 0x5383, 0x66FA, 0x5282, 0x5380, 0x0800, 0x0001, 0x66F6, 0x5285}));
+        r.run(3000, "warm-up"); counted(r); r.sweep(); r.finish(Native::Most); }
+    // A linked run stores into its own words, ahead: every eighth lap, others
+    {   Setup s; s.m040 = true; s.at = at;
+        Code c = {0x0646, 0x0040, 0x3006, 0x0240, 0x0E00, 0x0040, 0x5281, 0x7E01, 0x6604, 0x44FC, 0x0000,
+                  0x5282, 0x33C0, u16((at + 0x24) >> 16), u16(at + 0x24), 0x5283, 0x5282, 0x5284, 0x5281, 0x5285, 0x7E01};
+        c = c + Code{u16(0x6600 | (-int(2 * c.size() + 2) & 0xFF)), 0x4E71, 0x4E71};   // (BNE: a BRA would be followed)
+        Rig r("68040, a linked run changes itself", s, c);
+        r.sweep(); r.finish(Native::Some); }
+    for (int k = 0; k < 5; k++) {
+        Setup s; s.m040 = true; s.at = at; s.slices = 160;
+        static const char* n[] = {"nothing", "pins", "a flush", "time", "stores"};
+        Rig r((std::string("68040, a deadline in runs in a chain: ") + n[k]).c_str(), s, looped(net));
+        r.both([](Cpu& c) { c.setA(0, kData); c.setA(7, kStack - 64); });
+        jit::Engine* engine = r.engine.get();
+        Cpu* nat = r.nat.get();
+        r.both([&](Cpu& c) {
+            c.tick = [=](Cpu& m, int call) {
+                if (k == 1 && call % 3 == 0) m.setIPL(call % 2 ? 0 : 3);
+                if (k == 2 && call % 25 == 0 && &m == nat) engine->flushAll();
+                if (k == 3) m.sync(1 + call % 9);
+                if (k == 4) { m.put32(kData, u32(call) * 0x01234567u); if (call % 4 == 0) m.put(at + 0x40, u16(0x5280 | (call >> 2 & 7) << 9 | 7)); }
+            };
+        });
+        for (int p = 3; p < 60 && !r.failed; p++) {
+            r.both([&](Cpu& c) { c.deadline = c.getClock() + p; c.period = p; });
+            r.run(900 + p, "deadlines every " + std::to_string(p));
+        }
+        r.sweep();
+        r.finish(Native::Some); }
+    {   Setup s; s.m040 = true; s.at = at;
+        Rig r("68040, count", s, looped(net));
+        r.both([](Cpu& c) { c.setA(0, kData); c.setA(7, kStack - 64); });
+        r.run(3000, "warm-up");
+        counted(r); r.finish(Native::Most); }
+}
+
 // A run that ends `tail` words before the end of the address space, on a JMP
 // no run holds: with two, the address after the words it leaves in the queue
 // is 0 (CHANGELOG 2026-12-26)
@@ -950,7 +1286,10 @@ int main() {
     dataCases();
     writeCases();
     movemCases();
+    pendingCases();
     callCases();
+    chainCases();
+    links040();
     topCases();
     if (failures) {
         std::printf("FAIL: [jit_run030] %d case(s) failed\n", failures);

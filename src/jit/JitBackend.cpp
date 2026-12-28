@@ -57,8 +57,8 @@ const Entry kEntries[] = {
     { "native040", native040Backend, true },
 #endif
 #if defined(POM68K_HAS_NATIVE030)
-    // Stage S6b, for the 68030 only and on request only (its caps():
-    // autoFamilies is 0, so `auto` never returns it).
+    // Stage S6b, for the 68030 only: `auto`'s choice there on AArch64, on
+    // request on x86-64 (its caps(): autoFamilies, CHANGELOG 2026-12-28).
     { "native030", native030Backend, true },
 #endif
     // Stages S4a/S4b: the 68040's instructions without execute() where it

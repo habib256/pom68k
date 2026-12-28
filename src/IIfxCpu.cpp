@@ -14,12 +14,13 @@ IIfxCpu::IIfxCpu(IIfxMemory& mem, const jit::ResolvedConfig& jitConfig,
     // Fixed batch, like the Mac II family: the IIfx is one of the four
     // platforms still on kPeriphBatch rather than a device-derived
     // deadline (TODO.md § Fidélité matérielle et LLE).
-    jit_.setPeriphPacing(&lastPeriphClock_, kPeriphBatch);
+    hookPeriphDeadline(periphDeadline_);
 }
 
 void IIfxCpu::hardReset() {
     mem_.reset();
     lastPeriphClock_ = getClock();
+    periphDeadline_ = lastPeriphClock_ + kPeriphBatch;
     jit_.flushAll();
     reset();
     setA(7, 0x2000);
@@ -65,7 +66,7 @@ moira::u16 IIfxCpu::read16OnReset(moira::u32 addr) const {
 }
 
 void IIfxCpu::catchUp() {
-    if (clock - lastPeriphClock_ < kPeriphBatch) return;
+    if (clock < periphDeadline_) return;
     flushTicks();
 }
 
@@ -73,5 +74,6 @@ void IIfxCpu::flushTicks() {
     moira::i64 d = clock - lastPeriphClock_;
     if (d <= 0) return;
     lastPeriphClock_ = clock;
+    periphDeadline_ = clock + kPeriphBatch;
     mem_.tick(int(d));
 }

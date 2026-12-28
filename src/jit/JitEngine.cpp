@@ -205,11 +205,15 @@ Engine::Engine(CpuSeam& cpu, const MemoryHooks& mem, uint32_t guestFamily,
     // The engine runs a family by default only where a backend has earned
     // it: a same-process measurement faster than the interpreter and the
     // family's tier green under it (owner's ruling 2026-12-10, which also
-    // ends ruling Q1 for any family that shows a gain). Today that is the
-    // 68040 on direct040 (CHANGELOG 2026-12-10 (fifth), (sixth)); the 68030
-    // joins when a backend measures faster than its interpreter. An explicit
+    // ends ruling Q1 for any family that shows a gain). That is the 68040 on
+    // every host (direct040 at least), and the 68030 where the backend in use
+    // declares it (native030 on AArch64, CHANGELOG 2026-12-28): elsewhere
+    // that family has `threaded` alone, slower than its interpreter, which
+    // is the one backend without a direct step. An explicit
     // POM68K_CPU_ENGINE still overrides this policy in either direction.
-    const bool jitByDefault = guestFamily == kGuest68040;
+    const bool jitByDefault = guestFamily == kGuest68040 ||
+        (guestFamily == kGuest68030 && backend_->directStep() &&
+         (backend_->caps().autoFamilies & kGuest68030));
     setEnabled(config_.engineForGuest(jitByDefault) == EngineKind::Jit);
 }
 

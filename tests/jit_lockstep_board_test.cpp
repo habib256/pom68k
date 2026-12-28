@@ -31,11 +31,18 @@
 // POM68K_JIT_LOCKSTEP_CORE_DIFF=1 names, at a core-checksum divergence, the
 // items of Moira::serialize() that differ (their index in his stream).
 //
+// POM68K_BENCH_COMPARE=N turns the same rig into a stopwatch (no gate): N
+// repeats of the interpreter and of the engine, ABBA, fresh machines, a fixed
+// cycle budget of POM68K_BENCH_FRAMES x 260 480 machine cycles, the
+// fingerprints compared (BenchHarness.h; docs/MEASURING.md). The boards that
+// have no bench of their own are measured this way.
+//
 // The boot disk is attached in memory
 // (writeBack = false) so both machines see identical media. Soft-skips
 // (exit 0) without the board's ROM or a boot disk.
 
 #include "AssetFingerprint.h"
+#include "BenchHarness.h"
 #include "Cpu020.h"
 #include "IIfxCpu.h"
 #include "IIfxMemory.h"
@@ -155,6 +162,25 @@ int run(const char* name, std::function<std::unique_ptr<Mem>()> makeMem,
         if (!(w && *w == '1')) c.fetchWindow = false;
         return c;
     }();
+    if (bench::compareRepeats() > 0) {
+        bool loaded = true;
+        const int rc = bench::compare(name, "interp", jitConfig.backend.c_str(), [&](int arm) {
+            auto mem = makeMem();
+            loaded = loaded && mem->loadRom(rom) && (!prepare || prepare(*mem)) && mem->attachScsi(diskPath);
+            auto cpu = makeCpu(*mem, jitConfig);
+            mem->setCpu(cpu.get());
+            cpu->setEngine(arm);
+            cpu->hardReset();
+            // (the Duo's constructor takes the host's time of day)
+            if constexpr (requires(Mem& m) { m.setRtcSeconds(0u); }) mem->setRtcSeconds(3000000000u);
+            if constexpr (requires(Mem& m) { m.cpuHeld(); })
+                for (long g = 0; mem->cpuHeld() && g < 400000; g++) mem->tick(1000);
+            const bench::Result r = bench::run(*cpu, bench::frames(3000), 640 * 407);
+            return bench::Sample{ r.secs, r.fp };
+        });
+        if (!loaded) std::printf("FAIL: [jit_lockstep_board] %s: could not load ROM/disk\n", name);
+        return loaded ? rc : 1;
+    }
     auto memRef = makeMem();
     auto memJit = makeMem();
     if (!memRef->loadRom(rom) || !memJit->loadRom(rom) ||
