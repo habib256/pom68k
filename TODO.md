@@ -75,8 +75,8 @@ instructions du banc en code natif. Le 2026-12-28 (`CHANGELOG.md` 2026-12-27
 absente de l'ATC, enchaînement des suites sur AArch64 ; `native030` est le
 choix d'`auto` sur AArch64 (−15 à −47 % sur neuf cartes), et `native040` y
 enchaîne ses suites (−4 %). Suite : (1) **sur l'hôte x86-64**, `native030` :
-`jit_run030_test`, les jeux de fuzz et les huit locksteps de carte (l'émetteur
-a changé le 2026-12-28 sans pouvoir être exécuté), puis le banc des neuf
+les neuf locksteps (les cas dirigés et les jeux de fuzz sont verts dans la CI
+Linux sur `48f31474` ; l'émetteur a changé le 2026-12-28), puis le banc des neuf
 cartes (`POM68K_BENCH_COMPARE` sur `jit_lockstep_board_test`) avant tout
 `auto` ; (2) l'enchaînement dans l'émetteur x86-64, pour les deux familles ;
 (3) sur les PowerBook, la moitié des sorties sont des échéances (8 cycles

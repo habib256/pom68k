@@ -1644,7 +1644,9 @@ and the resume address after an entry in debt.
 
 **Not proved.** The x86-64 emitter took the first two changes. It compiles,
 but was not run: from 01:46 on, Rosetta on the M4 started no new x86-64
-program, an empty one included. Linux CI and the x86-64 host have to judge it.
+program, an empty one included. Later that morning Linux CI ran its directed
+cases and its six fuzz sets on `48f31474`: green. The board locksteps and the
+speed there are still owed by the x86-64 host.
 
 ---
 
