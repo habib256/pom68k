@@ -96,7 +96,8 @@ if(POM68K_JIT_NATIVE040)
     add_executable(jit_run030_test tests/jit_run030_test.cpp)
     target_link_libraries(jit_run030_test PRIVATE pom68k_core)
     add_test(NAME jit_run030_test COMMAND jit_run030_test)
-    set_tests_properties(jit_run030_test PROPERTIES LABELS "jit;m030;unit" TIMEOUT 300)
+    # (past 300 s under the nightly's sanitizers, run 52280475389)
+    set_tests_properties(jit_run030_test PROPERTIES LABELS "jit;m030;unit" TIMEOUT 1800)
     # Random programs with the instruction cache on (--icache), FUZZ_CACR_FLUSH=0
     # as on the V8 boards, whose CACR writes flush nothing
     add_test(NAME jit_program_fuzz_030_native030_test COMMAND jit_program_fuzz --model 30 --batch --icache
