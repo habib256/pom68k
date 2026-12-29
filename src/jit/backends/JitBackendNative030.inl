@@ -16,8 +16,8 @@
 // and immediates in memory, CMPM, PC-relative and full-format operands, the
 // A-line trap), and the branches: a Bcc not taken goes on, a BRA is followed, a taken
 // Bcc or DBcc ends it or loops it; BSR, JSR, JMP and RTS end it, at any
-// target. Not BFxxx Dn, nor DBcc's two exits, which charge before their last
-// fetch. Every word compiled lies in the 4 KB logical page of its first
+// target. Not BFxxx Dn, which charges before its last fetch; DBcc's two exits
+// do too, and a run takes them only when no deadline falls there. Every word compiled lies in the 4 KB logical page of its first
 // instruction (the two at a call's target are fetched, not compiled).
 //
 // The interpreter's instruction cache is state (data, tags, valid bits and

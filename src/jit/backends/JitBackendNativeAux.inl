@@ -34,7 +34,7 @@
         bool wide = false;           // Load: ADDA, SUBA (no flags)
         bool wb = false;             // Rmw: the core's writeOp() (writeBuffer)
         bool push = false;           // Jump: JSR
-        bool trap = false;           // Jump: an A-line opcode, to its handler (68030)
+        bool trap = false;           // Jump: an A-line opcode, to its handler
         uint32_t imm = 0;
         EaForm src, dst;
         uint32_t pc0 = 0, next = 0;
@@ -56,7 +56,6 @@
         const bool mem = eaMem(sc), read = mem || sc == 9 || sc == 10;
         const uint8_t slow = uint8_t(eaSlow(sc));
         if (op >> 12 == 0xA) {
-            if constexpr (!G::kICache) return false;
             x.kind = K::Jump; x.size = 4; x.trap = true; x.cycles = 20;
             return true;
         }
@@ -271,6 +270,20 @@
         return false;
     }
 
+    // 68040: an A-line trap in supervisor mode [B] MC68040UM 8.4.1: a
+    // four-word frame, then the vector, read after it: apart from it
+    static uint64_t trapProof040(CpuSeam* c) {
+        AuxState& t = self(c)->aux_;
+        const auto& r = c->pomReg();
+        const uint32_t sp = r.sp - 8, vector = (r.vbr & ~1u) + 4 * 10;
+        if (!r.sr.s || (sp & 1) || (vector & 3) || !c->pomNoTrapWatch()) return 0;
+        const uint8_t* v = spanProbe(c, vector, 4, 0);
+        if (!v) return 0;
+        const uint32_t handler = load(v, 4);
+        t.d = spanProbe(c, sp, 8, 1);
+        return t.d && (t.d >= v + 4 || v >= t.d + 8) ? uint64_t(1) << 32 | handler : 0;
+    }
+
     // 0: refused, nothing changed. A jump: 1 << 32 | its target
     static uint64_t auxProof(CpuSeam* c, const Aux* xp, const uint8_t* code) {
         using K = typename Aux::Kind;
@@ -290,7 +303,10 @@
             case K::Load: case K::Lea:
                 return 1;
             case K::Jump:
-                if constexpr (G::kICache) if (x.trap) return trapProof(c, x.pc0);
+                if (x.trap) {
+                    if constexpr (G::kICache) return trapProof(c, x.pc0);
+                    else return trapProof040(c);
+                }
                 if (t.ea & 1) return 0;
                 if constexpr (G::kICache)
                     if (!(x.push ? callProof(c, t.ea, x.between) : jumpProof(c, t.ea, x.between))) return 0;
@@ -338,7 +354,16 @@
         auto sext = [&](uint32_t v) { return size == 2 ? uint32_t(int32_t(int16_t(v))) : v; };
         switch (x.kind) {
             case K::Lea: r.a[x.rx] = t.ea; return;
-            case K::Jump: return;
+            case K::Jump:
+                if constexpr (!G::kICache) if (x.trap) {
+                    // (writeStackFrame0000(): the order matters to a fault alone)
+                    const uint32_t sr = c->getSR();
+                    r.sp -= 8;
+                    for (const auto& [at, v] : {std::pair{0u, sr}, {2u, x.pc0 >> 16}, {4u, x.pc0}, {6u, 4u * 10}}) {
+                        t.d[at] = uint8_t(v >> 8); t.d[at + 1] = uint8_t(v);
+                    }
+                }
+                return;
             case K::Load: {
                 const uint32_t v = auxTake(c, t.ea, x.size, t.p);
                 stepped(x.src);
@@ -420,6 +445,7 @@
             it.d.op = Op::Jmp; it.d.mode = 8; it.d.words = 1; it.d.cycles = x.cycles;
             it.fetches = 1;
             it.stores = true;
+            it.dcyc = 5;             // four words written, the vector read
             auxes_.push_back(x);
             it.aux = &auxes_.back();
             return true;

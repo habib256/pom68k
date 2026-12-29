@@ -498,7 +498,7 @@ void branchCases() {
         if (k & 2) s.port = kSterm;
         Rig r(("loop over 256 bytes, " + std::to_string(k)).c_str(), s, longLoop());
         r.sweep([&](int d) { if (d % 3 == 0) r.clearEntry(s.at + u32(d) * 4); }); r.finish(Native::Some); }
-    // DBcc: MOVE.W #5,D1; ADDQ.L #1,D0; DBRA D1; its expiry is Moira's
+    // DBcc: MOVE.W #5,D1; ADDQ.L #1,D0; DBRA D1; expired it goes on
     for (const u32 off : {0u, 2u}) {
         Setup s; s.at = kCode + off;
         Rig r(off ? "DBRA, +2" : "DBRA", s, looped({0x323C, 0x0005, 0x5280, 0x5282, 0x51C9, 0xFFFA, 0x5283}));
@@ -1271,11 +1271,73 @@ void links040() {
         }
         r.sweep();
         r.finish(Native::Some); }
+    // ... whose device writes the words two runs further: JMP (A2) to f, BRA.W to g
+    {   Setup s; s.m040 = true; s.at = at; s.slices = 160;
+        Rig r("68040, a deadline in runs in a chain: the target's words", s, Code{0x45F9, u16((at + 0x300) >> 16), u16(at + 0x300), 0x5280, 0x4ED2});
+        r.both([&](Cpu& c) {
+            u32 a = at + 0x300; for (const u16 w : Code{0x5281, 0x5282, 0x6000, 0x01FA}) { c.put(a, w); a += 2; }   // f
+            a = at + 0x500; for (const u16 w : Code{0x5283, 0x5284, 0x6000, u16(-0x506)}) { c.put(a, w); a += 2; }   // g
+            c.tick = [=](Cpu& m, int call) { m.put(at + (call & 1 ? 0x300 : 0x500) + (call & 2), u16(0x5280 | (call >> 2 & 7) << 9 | (call >> 2 & 3))); };
+        });
+        for (int p = 3; p < 60 && !r.failed; p++) {
+            r.both([&](Cpu& c) { c.deadline = c.getClock() + p; c.period = p; });
+            r.run(900 + p, "deadlines every " + std::to_string(p));
+        }
+        r.finish(Native::Some); }
     {   Setup s; s.m040 = true; s.at = at;
         Rig r("68040, count", s, looped(net));
         r.both([](Cpu& c) { c.setA(0, kData); c.setA(7, kStack - 64); });
         r.run(3000, "warm-up");
         counted(r); r.finish(Native::Most); }
+}
+
+// DBcc's two ways on, which charge before they fetch: the counter at zero,
+// the condition met, a DBT, a DBRA to itself; the words after changed or
+// gone from the cache, another mode's
+void dbccCases() {
+    for (const bool m040 : {false, true})
+        for (const u32 off : {0u, 2u})
+            for (int k = 0; k < 4; k++) {
+                if (m040 && k == 2) continue;
+                Setup s; s.m040 = m040; s.at = kCode + 0x40 + off;
+                if (m040) s.cacr = 0;
+                if (k == 3) s.port = kWide;
+                static const char* n[] = {"", ", words change", ", entries cleared, mode flips", ", 32-bit port"};
+                const Code c = looped({0x7201, 0x5280, 0x51C9, 0xFFFC, 0x5282,               // MOVEQ #1,D1; ADDQ; DBRA D1; ADDQ
+                                       0x7205, 0x5283, 0x0803, 0x0001, 0x56C9, 0xFFF8, 0x5284,   // ... BTST #1,D3; DBNE D1
+                                       0x50C9, 0x0004, 0x5285, 0x5286,                        // DBT D1
+                                       0x7A03, 0x51CD, 0xFFFE, 0x5287, 0x4840});               // DBRA D5 to itself
+                Rig r(((m040 ? "68040, DBcc" : "DBcc") + std::string(off ? ", +2" : "") + n[k]).c_str(), s, c);
+                r.sweep([&](int d) {
+                    static const u32 after[] = {8, 22, 28, 38};
+                    if (k == 1) {
+                        r.patch(s.at + after[d % 4], u16(0x5282 | (d & 16 ? 0x200 : 0)));
+                        if (!m040) { if (d % 3) r.clearEntry(s.at + after[d % 4]); else r.clearICache(); }
+                    }
+                    if (k == 2) { r.clearEntry(s.at + 4 * (u32(d) % 12)); if (d % 5 == 0) r.flipSuper(); }
+                });
+                r.finish(m040 || k ? Native::Some : Native::Most); }
+}
+
+// RTD with a displacement of each sign, and MOVE16, whose lines overlap, meet
+// a page's end or are the run's own code's; the 68030 has no MOVE16
+void rtdMove16Cases() {
+    for (const u32 off : {0u, 2u}) {
+        Setup s; s.m040 = true; s.cacr = 0; s.at = kCode + 0x40 + off;
+        // MOVEA.L #kStack,A7; MOVE.L D0,-(A7); BSR f; ADDQ.L #1,D1; BSR g; ADDQ.L #4,A7; BRA the start; f: RTD #4; g: ADDQ.L; RTD #-4
+        Rig r(off ? "68040, RTD, +2" : "68040, RTD", s,
+              Code{0x2E7C, u16(kStack >> 16), u16(kStack), 0x2F00, 0x6100, 0x000E, 0x5281, 0x6100, 0x000C, 0x588F, 0x60EA, 0x4E71,
+                   0x4E74, 0x0004, 0x5282, 0x4E74, 0xFFFC, 0x4E71, 0x4E71});
+        r.sweep(); r.finish(Native::Most); }
+    for (const u32 from : {0x40u, 0x48u, 0xFF0u, 0xFE0u}) {
+        Setup s; s.m040 = true; s.cacr = 0; s.at = kCode + 0x40;
+        const u32 a = kData + from;
+        Rig r(("68040, MOVE16 from +" + std::to_string(from)).c_str(), s,
+              looped({0x41F9, u16(a >> 16), u16(a), 0x43F9, u16(a >> 16), u16(a + 0x11), 0x5280,
+                      0xF620, 0x9000, 0xF621, 0x8000, 0xF620, 0x8000, 0x5281, 0x2010}));
+        r.both([](Cpu& c) { for (u32 i = 0; i < 0x1100; i += 2) c.put(kData + i, u16(i * 0x6D2B + 0x1357)); });
+        r.sweep([&](int d) { r.both([&](Cpu& c) { c.put(a + 2 * (u32(d) % 24), u16(d * 0x1D3)); }); });
+        r.finish(Native::Some); }
 }
 
 // A run that ends `tail` words before the end of the address space, on a JMP
@@ -1433,10 +1495,10 @@ void trapCases() {
     constexpr u32 kVectors = kData + 0x800;
     struct Shape { const char* name; u32 handler; };                       // its offset from the program's start
     for (const Shape h : {Shape{"", 0x200}, Shape{", handler +2", 0x202}, Shape{", over a page", 0xEFE}, Shape{", next word", 0x0A}})
-        for (const u32 cacr : {0x001u, 0x101u, 0x2101u})
+        for (const u32 cacr : {0x001u, 0x101u, 0x2101u, 0u})               // (0: a 68040)
             for (const int mmu : {0, 12}) {
-                if (h.handler == 0x0A && cacr == 0x101) continue;
-                Setup s; s.cacr = cacr; s.mmu = mmu;
+                if ((h.handler == 0x0A && cacr == 0x101) || (!cacr && mmu)) continue;
+                Setup s; s.cacr = cacr; s.mmu = mmu; s.m040 = !cacr;
                 // (the next word: in the longword the latch holds; over a page: the next one's port is wide)
                 s.at = (h.handler == 0xEFE && !mmu ? kFast - 0x1000 : kCode) + 0x100 + (h.handler == 0x0A ? 2 : 0);
                 // four instructions, the trap, and right behind it (popping the frame) the rest
@@ -1454,7 +1516,7 @@ void trapCases() {
                     if (k == 2 && (!mmu || h.handler != 0x200 || cacr != 0x2101)) continue;
                     Setup t = s;
                     if (k == 2) t.ciData = kVectors & ~0xFFFu;
-                    Rig r(("A-line" + std::string(h.name) + (cacr == 1 ? ", no data cache" : cacr == 0x101 ? "" : ", WA") +
+                    Rig r((std::string(cacr ? "A-line" : "68040, A-line") + h.name + (!cacr ? "" : cacr == 1 ? ", no data cache" : cacr == 0x101 ? "" : ", WA") +
                            (mmu ? ", MMU" : "") + n[k]).c_str(), t, c);
                     r.both([&](Cpu& m) {
                         for (u32 i = 0; i < 0x200; i += 4) m.put32(kVectors + i, s.at + h.handler);
@@ -1466,6 +1528,11 @@ void trapCases() {
                             // changed behind it; entries dropped
                             const u32 j = u32(d) / 8, at = kVectors + 4 * (j & 1 ? 36 + j / 2 % 9 : j * 5 % 64);
                             m.setVBR(at + (d % 7 == 0));
+                            if (s.m040) {
+                                // the frame over the vector, which is then the trap's own address
+                                for (u32 i = 0; i < 0x200; i += 4) m.put32(kVectors + i, s.at + h.handler);
+                                if (d % 6 == 5) m.setA(7, at + 40 - 2 + 8);
+                            }
                             if (d % 3 == 0) m.setA(7, (d % 9 ? kStack - 0x40 : (kStack - 0x40) & ~0xFFFu) + 2 * (u32(d) % 11));
                             if (d % 4 == 1) m.put32(at + 40, s.at + (d & 16 ? other : h.handler));
                             if (d % 5 == 2) m.setCACR(s.cacr | 0x800);
@@ -1498,6 +1565,8 @@ int main() {
     callCases();
     chainCases();
     links040();
+    dbccCases();
+    rtdMove16Cases();
     topCases();
     if (failures) {
         std::printf("FAIL: [jit_run030] %d case(s) failed\n", failures);

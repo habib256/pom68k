@@ -29,7 +29,7 @@
 //   jit_program_fuzz [--model 0|20|30|40] [--seeds N] [--first S] [--extra S,S..]
 //                    [--len N] [--raw PERMILLE] [--slices N] [--budget CYCLES]
 //                    [-v] [--trace] [--shrink] [--bisect] [--watch-jit]
-//                    [--patch ADDR=WORD] [--progress] [--smc] [--irq] [--irq-timed] [--fpu] [--ext] [--ext2] [--lc040] [--sys] [--fpexc] [--savestate] [--dcache] [--mmu] [--mmuprot] [--mmutt] [--mmupage] [--tcflip] [--vmrte] [--devport] [--splitpage] [--overlay] [--overlaynow] [--pagecross] [--atcset] [--debt] [--fullext] [--icache]
+//                    [--patch ADDR=WORD] [--progress] [--smc] [--irq] [--irq-timed] [--fpu] [--ext] [--ext2] [--lc040] [--sys] [--fpexc] [--savestate] [--dcache] [--mmu] [--mmuprot] [--mmutt] [--mmupage] [--tcflip] [--vmrte] [--devport] [--splitpage] [--overlay] [--overlaynow] [--pagecross] [--atcset] [--debt] [--fullext] [--aline] [--ticks] [--icache]
 //
 // A failure prints the seed; `--first S --seeds 1 -v` replays it alone.
 // `--shrink` turns body instructions into NOPs while a divergence remains,
@@ -430,20 +430,26 @@ public:
     // Cpu030/Cpu040 wrappers publish theirs.
     moira::i64 assertAt = INT64_MAX, dropAt = INT64_MAX, deadline = INT64_MAX;
     moira::u8 evLevel = 0;
+    // --ticks: ... and one that asks for time again and again and changes
+    // nothing, as most of a board's deadlines: a run goes on after it
+    static inline bool ticks = false;
+    moira::i64 tickAt = INT64_MAX;
     void arm(moira::i64 at, moira::i64 drop, moira::u8 level) {
-        assertAt = at; dropAt = drop; evLevel = level; deadline = at;
+        assertAt = at; dropAt = drop; evLevel = level;
+        if (ticks) tickAt = clock + 40;
+        deadline = std::min(at, tickAt);
     }
     void serviceEvents() {
         if (clock >= assertAt) {
             setIPL(evLevel);
             assertAt = INT64_MAX;
-            deadline = dropAt;
         }
         if (clock >= dropAt) {
             setIPL(0);
             dropAt = INT64_MAX;
-            deadline = INT64_MAX;
         }
+        if (clock >= tickAt) tickAt = clock + 20 + clock % 97;
+        deadline = std::min({assertAt, dropAt, tickAt});
     }
     void setDebt(int accumulated, int stalled) {
         budget.accumulated = accumulated;
@@ -705,6 +711,7 @@ bool gDebt = false;
 // cache enters almost none.
 bool gIcache = false;
 uint64_t gIcacheOn = 0;   // programs started with the cache on and not frozen
+bool gALine = false;    // --aline: an A-line opcode where --ext has TRAP #n (the same programs else)
 // --fullext: indexed operands also in the 68020's full format (base and
 // index suppressed or not, base displacement null, word or long, memory
 // indirect), the PC-relative form in LEA/PEA, full-format JSR in --ext's
@@ -1227,7 +1234,7 @@ public:
             case 0: emit(uint16_t(0x50FC | r_.below(16) << 8)); break;
             case 1: emit(uint16_t(0x50FA | r_.below(16) << 8), {r_.w()}); break;
             case 2: emit(0x4E76); break;
-            default: emit(uint16_t(0x4E40 | r_.below(16))); break;
+            default: { const uint16_t n = uint16_t(r_.below(16)); emit(gALine ? uint16_t(0xA000 | n * 0x111) : uint16_t(0x4E40 | n)); break; }
             }
             break;
         }
@@ -2066,6 +2073,8 @@ int main(int argc, char** argv) {
         else if (a == "--tcflip") gMmu = gTcFlip = true;
         else if (a == "--debt") gDebt = true;
         else if (a == "--fullext") gFullExt = true;
+        else if (a == "--aline") gALine = true;
+        else if (a == "--ticks") FuzzCpu::ticks = true;
         else if (a == "--icache") gIcache = true;
         else if (a == "--vmrte") gMmu = gMmuProt = gVmRte = true;
         else if (a == "--tracebit") gTraceBit = true;
@@ -2304,6 +2313,7 @@ int main(int argc, char** argv) {
                 }
                 fresh->assertAt = nat->assertAt;
                 fresh->dropAt = nat->dropAt;
+                fresh->tickAt = nat->tickAt;
                 fresh->deadline = nat->deadline;
                 fresh->evLevel = nat->evLevel;
                 fresh->interrupts = nat->interrupts;

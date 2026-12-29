@@ -635,6 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-29 (third) — A `native040` run goes on after a device's deadline: Quadra 605 bench −22 %; RTD, MOVE16, A-line traps and DBcc's exits join the runs](#2026-12-29-deadline-resume)
 - [2026-12-29 (second) — `native030` and `native040` keep what still left their runs: LC II bench −38 %, Quadra 605 bench −17 % in a day; x86-64 goes from run to run, and the Universal macOS package has both](#2026-12-29-jit-leftovers)
 - [2026-12-29 — The file browsers list past a dangling link, so `/Volumes` shows on macOS; the guest agent is written into a user's disk only on request, and quits where POM68K is not running](#2026-12-29-issues-1-2)
 - [2026-12-28 (second) — `native040` jumps from run to run on AArch64: 4 % off the Quadra 605 bench](#2026-12-28-native040-links)
@@ -1539,6 +1540,59 @@ Newest first.
 - **2026-07-14** — [M4.5: SingleStepTests/680x0 — 1 000 058 / 1 000 060](#2026-07-14--m45-singlesteptests680x0--1-000-058--1-000-060)
 - **2026-07-14** — [M4 complete: cycle-accurate boot hardware](#2026-07-14--m4-complete-cycle-accurate-boot-hardware)
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
+
+---
+
+<a id="2026-12-29-deadline-resume"></a>
+## 2026-12-29 (third) — a `native040` run goes on after a device's deadline: Quadra 605 bench −22 %; RTD, MOVE16, A-line traps and DBcc's exits join the runs
+
+Counted at 8 000 frames of the Quadra 605 bench, half of the 28 million
+exits from its runs were deadlines: a device takes its tick and nothing else
+changes. The run returned all the same, and the next one had to start in the
+middle of the code just left, often at an address never compiled.
+
+**What changed.**
+
+- **`exitDue()`** (68040): after the handler the run goes on at the next
+  instruction when nothing it was entered under has moved: no interrupt or
+  flag to serve, the slice not over, no flush asked for, the fetch window and
+  every word the same (a device may write memory). The exit has stepped the
+  two ATC counters; what the next exit adds is lowered by as much. The
+  68030's `leaveDue()` did this since 2026-12-28.
+- **RTD and MOVE16 (An)+,(Am)+** were written on 2026-12-18 and held back
+  because the shared IR did not describe them. It does now, RTD apart from
+  RTS (`SemanticOp::ReturnDeallocate`), so that no backend can return
+  without its displacement; both are claimed by `direct040` too.
+- **A-line traps on the 68040**, in supervisor mode, as on the 68030.
+- **DBcc's two exits**, both families: the condition met, the counter at
+  zero. They charge before fetching the next two words, so one whose charge
+  reaches the limit is left to Moira.
+- **`spanProbe()`** looks in the runs' data TLB first: 21 million of its 35
+  million calls, from the instructions made through C++, were for a page the
+  table held.
+
+**Speed**, M4, LTO and native tuning, against `908bbc22` in turn, three runs
+each, medians; fingerprints equal to the interpreter's:
+
+| Bench | Before | Now | |
+|---|---:|---:|---:|
+| Quadra 605, 3 000 frames | 1.01 s | 0.94 s | −7.1 % |
+| Quadra 605, 8 000 | 6.41 s | 5.00 s | −22.0 % |
+| LC II, 3 000 | 2.75 s | 2.69 s | −2.1 % |
+| LC II, 9 000 | 6.61 s | 6.51 s | −1.5 % |
+
+A machine tier ran beside them. **Tried and dropped**: links to runs of more
+than 64 words (+2.6 %, noise), a data TLB of 128 or 256 entries (+1.0 %,
++5.3 %: it is cleared 1.5 million times, whenever the guest's MMU moves).
+
+**Proof.** The fuzzer never went on after a deadline: without the counters'
+correction it passed. `--ticks` adds a device that rings every 20 to 116
+cycles and changes nothing, `--aline` puts A-line opcodes where `--ext` has
+TRAP #n; both are in the two `modes` gates. `jit_run030_test` has the new
+instructions, and a device that writes the words a run is about to jump to.
+Eight mutations of `exitDue()`: seven found, three of them by these
+additions; the eighth, the data TLB's key read again, guards against a device
+that moves the map, which already closes the fetch window.
 
 ---
 

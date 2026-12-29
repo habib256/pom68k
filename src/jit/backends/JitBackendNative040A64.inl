@@ -375,7 +375,7 @@
         } else {
             a.lsrW(3, 1, 12);
         }
-        a.ubfxW(4, 1, 12, 6); a.addXlsl(4, 26, 4, 4);   // its page's entry
+        a.ubfxW(4, 1, 12, unsigned(std::countr_zero(kTlb))); a.addXlsl(4, 26, 4, 4);   // its page's entry
         a.ldrW(5, 4, at); a.cmpW(5, 3); a.bCond(Asm::NE, miss);
         a.ldrX(5, 4, at + uint32_t(offsetof(TlbEntry, delta))); a.addXuxtw(0, 5, 1);
         // The out-of-line probe: after the run's stubs (emitCold()), off
@@ -1062,6 +1062,11 @@
                         nearReg(12);
                         a.strW(12, 31, kTarget);
                         p.dynamic = true;
+                        if (it.aux && it.aux->trap) {
+                            // (the handler's first word is a data path's read: counted, not charged)
+                            p.f = 1;
+                            auxCall(a, it, reinterpret_cast<uint64_t>(&auxMake));
+                        }
                     } else {
                         const uint16_t e0 = word(s, it.firstExt);
                         target = d.mode == 7 ? uint32_t(int32_t(int16_t(e0)))
@@ -1186,16 +1191,37 @@
             if (back) loopF = taken.cumF;
             if (d.op == Op::Dbcc) {
                 if (target & 1) return false;
-                // the condition true or the counter at zero: Moira's
-                cond(a, d.imm, refuseL);
+                const int metL = a.label(), zeroL = a.label();
+                cond(a, d.imm, metL);
                 ldD(a, 9, d.ry);
-                a.movW(10, 0xFFFF); a.andW(10, 9, 10); a.cbzW(10, refuseL);
+                a.movW(10, 0xFFFF); a.andW(10, 9, 10); a.cbzW(10, zeroL);
                 nearCheck();
                 if constexpr (G::kICache) takenFetch(fetch);
                 ldD(a, 9, d.ry);
                 // Dn.w -= 1
                 a.subImmW(10, 9, 1); a.bfiW(9, 10, 0, 16); stR(a, 9, d.ry);
                 takenEnd(6);
+                // Its two ways on: the condition met (6 cycles), the counter
+                // at zero (10, and a word read and dropped, which the 68040
+                // alone charges). Both charge before they fetch the next two
+                // words, the latch flushed: a deadline between is Moira's.
+                for (const bool zero : {false, true}) {
+                    a.bind(zero ? zeroL : metL);
+                    a.addImmX(11, 28, zero ? 10 : 6);
+                    if (!G::kICache && zero) a.addX(11, 11, 22);
+                    a.cmpX(11, 24); a.bCond(Asm::GE, refuseL);
+                    if constexpr (G::kICache) {
+                        Fetch f = fetch;
+                        f.latch = ~0u;
+                        pens[size_t(i)] = fetches(a, s, f, it.next, 2, [&] { return refuse(i, true); });
+                        a.addImmX(28, 28, zero ? 10 : 6);
+                    } else a.movRegX(28, 11);
+                    if (zero) { ldD(a, 9, d.ry); a.subImmW(10, 9, 1); a.bfiW(9, 10, 0, 16); stR(a, 9, d.ry); }
+                    Post p = linearPost(i);
+                    p.f = zero && !G::kICache ? 3 : 2;
+                    p.cumF = cumBefore + p.f;
+                    Stub st{a.label(), StubKind::Exit, p}; a.b(st.label); stubs.push_back(st);
+                }
                 continue;
             }
             // Bcc/BRA
@@ -1272,6 +1298,7 @@
                     }
                     follow040(a, posts, idx);
                 }
+                if (st.kind == StubKind::Limit) a.adr(5, st.resume);
             } else if constexpr (kChain) {
                 if (st.kind == StubKind::Limit) a.adr(5, st.resume);
                 else if (posts[idx].words) {
@@ -1318,7 +1345,7 @@
             if constexpr (G::kICache) { a.ldrX(tmp, 31, kSumIn); return tmp; } else return 25u;
         };
         const int goOn = a.label(), pendL = a.label();
-        auto callExit = [&](uint64_t fn, int stored) {
+        auto callExit = [&](uint64_t fn, int stored, bool resumes = G::kICache) {
             const int none = a.label();
             budgetOf();
             strHot(a, L_, 9, L_.accumulated, 4);
@@ -1333,7 +1360,7 @@
             a.ldrLiteralX(4, reinterpret_cast<uint64_t>(posts.data()));
             a.ldrLiteralX(9, fn);
             a.blr(9);
-            if constexpr (kChain && G::kICache) a.b(goOn); else epilogue(0);
+            if (kChain && resumes) a.b(goOn); else epilogue(0);
         };
         const int dueTail = a.label(), debtTail = a.label(), exitStored = a.label(), dueStored = a.label();
         // The limit reached after a charge (w1 its post): an entry in debt
@@ -1347,7 +1374,7 @@
         a.bind(exitTail);
         callExit(exitFn(false), exitStored);
         a.bind(dueTail);
-        callExit(exitFn(true), dueStored);
+        callExit(exitFn(true), dueStored, true);
         // In debt, the run's first charge: the CPU's clock and budget are
         // still the entry's, and pomDirectCharge() (chargeDebt()) charges
         // the cycles since; the run ends after this instruction whatever
@@ -1359,24 +1386,27 @@
         a.ldrLiteralX(9, reinterpret_cast<uint64_t>(&chargeDebt));
         a.blr(9);
         a.ldrW(1, 31, kDebtIdx);
-        if constexpr (kChain && G::kICache) a.movX(5, 0);   // (it ends here)
+        if constexpr (kChain) a.movX(5, 0);   // (it ends here)
         a.cmpImmW(0, 2); a.bCond(Asm::EQ, dueStored);
         a.b(exitStored);
 
-        if constexpr (kChain && G::kICache) {
+        if constexpr (kChain) {
             // Where the exit's function says: a run of the page it gives, or
-            // this one again; the deadline, the clock and the budget read anew
+            // this one again (the only way on of the 68040's); the deadline, the clock and the budget read anew
             const int home = a.label();
             a.bind(goOn);
             a.movRegX(16, 0);
             a.ldrLiteralX(11, reinterpret_cast<uint64_t>(&chain_));
             a.cbzX(16, home);
             a.ldrX(27, 11, offsetof(Chain, page));
+            if constexpr (!G::kICache) { ldrFar(a, 22, L_.fwNarrow, 1); a.lslW(22, 22, 2); }
             budgetIn();
             a.br(16);
             a.bind(home);
             a.ldrW(0, 11, offsetof(Chain, total));
             epilogue(0);
+        }
+        if constexpr (kChain && G::kICache) {
             // Refused at the first instruction: what a run before it left
             a.bind(ret0);
             const int alone = a.label();

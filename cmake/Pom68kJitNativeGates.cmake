@@ -19,9 +19,10 @@ if(POM68K_JIT_NATIVE040)
     # (no run is entered under T0/T1) and save states
     add_test(NAME jit_program_fuzz_040_native040_smc_test COMMAND jit_program_fuzz --model 40 --batch --smc --tracebit --savestate --seeds 1000)
     # timed interrupts (the deadline handler inside a run, the IPL sampled
-    # after a BFxxx Dn's charge), the MMU, --ext
+    # after a BFxxx Dn's charge), the MMU, --ext, A-line traps; --ticks: a
+    # device that rings in the middle of runs, which go on after it
     add_test(NAME jit_program_fuzz_040_native040_modes_test COMMAND jit_program_fuzz --model 40 --batch
-             --irq-timed --mmu --ext --slices 200 --seeds 600)
+             --irq-timed --ticks --mmu --ext --aline --slices 200 --seeds 600)
     set_tests_properties(jit_program_fuzz_040_native040_test jit_program_fuzz_040_native040_smc_test
                          jit_program_fuzz_040_native040_modes_test PROPERTIES
                          LABELS "jit;unit" TIMEOUT 300 ENVIRONMENT "POM68K_JIT_BACKEND=native040;POM68K_JIT_HOT=1")
@@ -106,7 +107,7 @@ if(POM68K_JIT_NATIVE040)
     add_test(NAME jit_program_fuzz_030_native030_smc_test COMMAND jit_program_fuzz --model 30 --batch --icache
              --smc --tracebit --savestate --seeds 1000)
     add_test(NAME jit_program_fuzz_030_native030_modes_test COMMAND jit_program_fuzz --model 30 --batch --icache
-             --irq-timed --mmu --ext --seeds 1000)
+             --irq-timed --ticks --mmu --ext --aline --seeds 1000)
     add_test(NAME jit_program_fuzz_030_native030_debt_test COMMAND jit_program_fuzz --model 30 --batch --icache
              --debt --irq-timed --seeds 500)
     add_test(NAME jit_program_fuzz_030_native030_mmu_test COMMAND jit_program_fuzz --model 30 --batch --icache

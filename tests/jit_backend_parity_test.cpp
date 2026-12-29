@@ -66,6 +66,8 @@ const char* opName(SemanticOp op) {
         case SemanticOp::JumpSubroutine:   return "JumpSubroutine";
         case SemanticOp::Jump:             return "Jump";
         case SemanticOp::ReturnSubroutine: return "ReturnSubroutine";
+        case SemanticOp::ReturnDeallocate: return "ReturnDeallocate";
+        case SemanticOp::MoveLine:         return "MoveLine";
         case SemanticOp::ShiftRegister:    return "ShiftRegister";
         case SemanticOp::Bitfield:         return "Bitfield";
         case SemanticOp::MultiplyWord:     return "MultiplyWord";

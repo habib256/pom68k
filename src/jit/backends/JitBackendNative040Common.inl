@@ -66,11 +66,37 @@
     static NativeBackend* self40(CpuSeam* c) {
         return static_cast<NativeBackend*>(static_cast<Backend*>(c->pomDirectBackend));
     }
-    static int exitDue(CpuSeam* c, uint32_t idx, uint32_t iters, uint32_t dyn, const PostRec* posts) {
-        return exitAt(c, idx, iters, dyn, posts, true);
+    // The deadline: after the handler (a device's tick) the run goes on at
+    // `resume` when nothing it was entered under has moved: no interrupt or
+    // other flag to serve, the slice not over, no flush asked for, the fetch
+    // window and the words the same (a device may write memory), and the
+    // queue's, when its next instruction is not in the run, those of there.
+    // Null: it returns chain_.total. The counters the exit has stepped are
+    // taken off what the next exit adds (they count modulo 4).
+    static const void* exitDue(CpuSeam* c, uint32_t idx, uint32_t iters, uint32_t dyn, const PostRec* posts,
+                               const void* resume) {
+        auto* b = self40(c);
+        Chain& h = b->chain_;
+        const PostRec& p = posts[idx];
+        h.total = exitAt(c, idx, iters, dyn, posts, true);
+        if (!resume || b->dropPending_ || !c->pomJitIdle() || c->getClock() >= c->pomDirectTarget) return nullptr;
+        if (p.words) {   // (an exit's: only its link or its jump follows)
+            const uint32_t t = p.words == 2 ? dyn : p.target;
+            if (c->pomReg().pc != t + 2 || !c->pomDirectCoversSpan(t, 2) || c->getIRD() != c->pomDirectPeek(t) ||
+                c->getIRC() != c->pomDirectPeek(t + 2)) return nullptr;
+        } else {
+            const Snap& s = p.rec->snap;
+            if (c->pomReg().pc != p.pc || !c->pomDirectCoversSpan(s.base, s.words)) return nullptr;
+            h.page = c->pomDirectHostAt(s.base);
+            if (std::memcmp(h.page, s.bytes, 2u * s.words) != 0) return nullptr;
+        }
+        b->tlbSync(*c);
+        h.cumF = (0u - p.cumF - iters * p.loopF) & 3;
+        h.cumD = (0u - p.cumD - iters * p.loopD) & 3;
+        return resume;
     }
 
-    static uint64_t exitFn(bool due) {
+    static uint64_t exitFn(bool due) {   // (the 68040's exitDue() says where to go on, its exitPlain() what it retired)
         if constexpr (G::kICache) return reinterpret_cast<uint64_t>(due ? &leaveDue : &leave);
-        else return reinterpret_cast<uint64_t>(due ? &exitDue : &exitPlain);
+        else return due ? reinterpret_cast<uint64_t>(&exitDue) : reinterpret_cast<uint64_t>(&exitPlain);
     }

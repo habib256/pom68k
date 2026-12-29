@@ -83,8 +83,7 @@ x86-64**, `native030` : le banc des neuf cartes (`POM68K_BENCH_COMPARE` sur
 `jit_lockstep_board_test`) avant tout `auto` (une ligne, `kAutoFamilies`
 dans `JitBackendNative030.inl`) ; les locksteps sont verts sous Rosetta,
 où le banc LC II prend 38 % de moins que l'interpréteur, ce qui ne vaut pas
-mesure ; (2) les sorties de DBcc (condition vraie, compteur à zéro), encore
-à Moira ; (3) sur les PowerBook, la moitié des sorties sont des échéances (8 cycles
+mesure ; (2) sur les PowerBook, la moitié des sorties sont des échéances (8 cycles
 machine) : la suite y reprend, le gain restant est là. Aucun gate ne tient
 les conditions `dataCycle.completed` et `fcSource` de `pomNative030Ready()`.
 Le 2026-12-24 (`CHANGELOG.md` 2026-12-24) : la jambe AArch64 due est faite
@@ -303,8 +302,7 @@ son palier complet et se compare au précédent par `run_tier.py diff`
      `direct040` sur 3 000 trames (−74,7 % contre l'interpréteur), −36,5 %
      sur 8 000 (−51,7 %). Paliers `m040` de release 114/114 sous `native040`
      et sous le défaut. Pas encore le choix d'`auto` (`autoFamilies` vide) :
-     décision du propriétaire. Reste : RTD et MOVE16 (gestionnaires prêts,
-     non revendiqués tant que l'IR partagée ne les décrit pas) ; JSR/JMP
+     décision du propriétaire. Reste : JSR/JMP
      indexés, MOVE.L (d16,PC),-(SP), ORI/MOVE vers SR, MOVE SR,-(SP), CMPM,
      BCLR #n mémoire (gabarits du fuzzer à la clé) ; le coût d'entrée d'une
      suite. Recensement du 2026-12-19 et mesures du 2026-12-20

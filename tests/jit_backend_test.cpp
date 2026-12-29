@@ -1300,8 +1300,11 @@ int main() {
             check(b->canEmit(0xE3A9), "direct040: LSL.L D1,D1");
             check(b->canEmit(0x9EFC), "direct040: SUBA.W #imm,A7");
             check(b->canEmit(0x61FF), "direct040: BSR.L");
-            check(!b->canEmit(0x4E74), "direct040: RTD stays with Moira (the shared IR has no RTD)");
-            check(!b->canEmit(0xF620), "direct040: MOVE16 stays with Moira (the shared IR has no MOVE16)");
+            check(b->canEmit(0x4E74), "direct040: RTD #d16");
+            check(b->canEmit(0xF620), "direct040: MOVE16 (A0)+,(Ay)+");
+            check(!b->canEmit(0xF600), "direct040: MOVE16 with an absolute address stays with Moira");
+            check(jit::describeInstruction(0x4E74).operation == jit::SemanticOp::ReturnDeallocate,
+                  "RTD is not RTS in the shared IR");
             check(b->canEmit(0xE9C5), "direct040: BFEXTU D5{...},Dn");
             check(b->canEmit(0x203A), "direct040: MOVE.L d16(PC),D0, read in program space");
             check(b->canEmit(0x4EB0), "direct040: JSR (d8,A0,Xn), brief format (the --ext templates)");

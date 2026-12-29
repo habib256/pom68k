@@ -1,6 +1,6 @@
 # CHANGELOG — index by subsystem
 
-**Generated** by `tools/changelog_index.py` from the 974 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
+**Generated** by `tools/changelog_index.py` from the 975 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
 
 `CHANGELOG.md` carries two indexes of its own — [by date](CHANGELOG.md#index-by-date), newest first, and [by topic](CHANGELOG.md#index-by-topic), phrased as the question a reader arrives with. This third one answers a different question: *everything that ever happened to one subsystem*.
 
@@ -16,7 +16,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 | [Sound](#sound) | 15 |
 | [Serial, LocalTalk and AppleTalk](#serial-localtalk-and-appletalk) | 27 |
 | [Save states](#save-states) | 11 |
-| [Machine bring-ups](#machine-bring-ups) | 114 |
+| [Machine bring-ups](#machine-bring-ups) | 115 |
 | [Build, packaging and release](#build-packaging-and-release) | 30 |
 | [Tests, gates and measurement](#tests-gates-and-measurement) | 49 |
 | [Documentation, audits and reviews](#documentation-audits-and-reviews) | 10 |
@@ -739,6 +739,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 - **2026-12-17 (night)** — [Stage S5 begins: `native040` compiles `direct040`'s runs to AArch64, each instruction at `direct040`'s boundary contract; −28.4 % against `direct040` on the Quadra 605 bench (provisional: host busy), not yet `auto`'s choice](CHANGELOG.md#2026-12-17-native040)
 - **2026-12-27** — [`native030` writes memory and calls: stores, MOVEM, PEA, LINK, UNLK, BSR, JSR, JMP and RTS join its runs, 30.4 % faster than the interpreter on the LC II bench at 3 000 frames and 36.9 % at 9 000](CHANGELOG.md#2026-12-27-native030-stores)
 - **2026-12-28 (second)** — [`native040` jumps from run to run on AArch64: 4 % off the Quadra 605 bench](CHANGELOG.md#2026-12-28-native040-links)
+- **2026-12-29 (third)** — [a `native040` run goes on after a device's deadline: Quadra 605 bench −22 %; RTD, MOVE16, A-line traps and DBcc's exits join the runs](CHANGELOG.md#2026-12-29-deadline-resume)
 
 ## Build, packaging and release
 

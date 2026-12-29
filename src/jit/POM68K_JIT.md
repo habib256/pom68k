@@ -205,6 +205,13 @@
 > tree of the same morning, M4, release configuration: LC II bench −29.5 %
 > at 3 000 frames and −37.8 % at 9 000, Quadra 605 bench −3.9 % at 3 000 and
 > −17.4 % at 8 000 (`CHANGELOG.md` 2026-12-29 (second)).
+>
+> **The 68040 catches up (2026-12-29 (third)).** After a device's deadline a
+> run of the 68040 goes on where it was, as the 68030's did, once `exitDue()`
+> has found the flags, the fetch window and the words unchanged. RTD, MOVE16
+> (An)+,(Am)+ and A-line traps are in its runs, DBcc's two exits in both
+> families'; the shared IR has RTD and MOVE16. Quadra 605 bench −7.1 % at
+> 3 000 frames, −22.0 % at 8 000 (`CHANGELOG.md` 2026-12-29 (third)).
 
 A **second execution engine**, living beside the Moira interpreter and never
 in front of it. It is the default on the fully proved 68040 family **and,

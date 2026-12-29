@@ -22,7 +22,8 @@
 // brief format, abs.W and abs.L (MOVE to and from a register and between
 // two of them, MOVEM, TST, CMP, CMPA, CMPI, BTST, ADD/SUB/AND/OR, and the
 // read-modify-write ADD/SUB/AND/OR/EOR and CLR), Bcc, which goes on when
-// not taken, and BSR and RTS, which end it. It ends at the first other
+// not taken, and the calls, jumps, returns (RTS, RTD) and A-line traps, which
+// end it; MOVE16 (Ax)+,(Ay)+. It ends at the first other
 // instruction, at BRA or DBcc, or at a branch back to its own start, which
 // makes it a loop run again in place.
 // Each instruction keeps the boundary contract direct040 gives it
@@ -50,12 +51,14 @@
 //   * the window (host, base, limit, epoch, supervisor bit, ATC, port
 //     width) and the CPU flags: only a device changes them, and a device
 //     runs only from the deadline handler (a data access the probe accepts
-//     is plain memory), after which the run returns.
+//     is plain memory), after which the run goes on only if exitDue() finds
+//     them, the words and the data TLB's key as they were.
 //   * the batched charge (CpuSeam::pomBatchDeadline set) and no trace (T0,
 //     T1 clear): checked at entry.
 //   * the data TLB's key (CpuSeam::pomNativeDataKey(): the data
 //     translation epoch, the supervisor bit, the map generation, the dtlb
-//     flush epoch, the probe's preconditions): synchronised at entry; only
+//     flush epoch, the probe's preconditions): synchronised at entry and
+//     after a device; only
 //     an instruction a run does not compile, or a device from the deadline
 //     handler, moves it (a store to a page table changes no ATC entry).
 //   * the instruction cache latch, which Moira's fetchFirstAt() flushes on
@@ -257,6 +260,7 @@ private:
     // What an exit stub hands the common exit: the state after the
     // instruction just completed, as compiled (emit's Post)
     struct Link;
+    struct RunRec;
     struct PostRec {
         uint32_t pc = 0, target = 0, pc0Done = 0, prevPc0 = 0, lastPc0 = 0;
         uint32_t f = 0, cumF = 0, count = 0, loopLen = 0, loopF = 0;
@@ -273,6 +277,7 @@ private:
         bool stale = false;          // left on a word that is not the snapshot's
         uint32_t latch = 0;          // the longword at pc, the last fetched
         uint32_t run = 0;            // the run's address (kChain)
+        const RunRec* rec = nullptr; // 68040: the run (exitDue())
         Link* link = nullptr;        // where it goes on (kChain)
     };
     // ── From run to run (kChain) ──
@@ -282,7 +287,6 @@ private:
     // cost of a miss and the same data cache mode, and nothing in a run
     // changes what enterPage() asked, so the entry's proof holds for both.
     // Emptied when that run is dropped; they live as long as the buffer.
-    struct RunRec;
     struct Link {
         const void* target = nullptr;
         uint32_t pc = 0, queue = 0, latch = 0, cost = 0;
@@ -759,7 +763,16 @@ private:
     // list), its data cycles left to the run's exit (the guard noted per
     // word: a note for a store then refused asks the guard about a store
     // direct040 or Moira makes next, and under native040 no block is cached)
+    // (The auxiliary instructions ask without the emitted lookup, so it is
+    // made here again: the same test on the same entries.)
     static uint8_t* spanProbe(CpuSeam* c, uint32_t ea, uint32_t span, uint32_t write) {
+        const Tlb& t = self(c)->tlb_;
+        const TlbEntry& e = (write ? t.w : t.r)[ea >> 12 & (kTlb - 1)];
+        if (e.page == ea >> 12 && (ea + span - 1) >> 12 == e.page && (span == 1 || !(ea & 1))) [[likely]]
+            return reinterpret_cast<uint8_t*>(e.delta + ea);
+        return spanProbeAny(c, ea, span, write);
+    }
+    [[gnu::noinline]] static uint8_t* spanProbeAny(CpuSeam* c, uint32_t ea, uint32_t span, uint32_t write) {
         uint32_t phys;
         uint8_t* p = c->pomDirectProbe(ea, span, write, phys);
         if (p) {
@@ -987,6 +1000,7 @@ private:
         if (code.size() > cc_.largest) cc_.largest = code.size();
         bufHasRuns_ = true;
         if (!buf_.makeExecutable()) return false;
+        for (PostRec& p : rec.posts) p.rec = &rec;
         rec.code = reinterpret_cast<int (*)(CpuSeam*)>(at);
         if constexpr (kChain) rec.entry = entryAt_ != kNoEntry ? at + entryAt_ : nullptr;
         return true;

@@ -90,7 +90,7 @@ enum class SemanticOp : uint8_t {
     CompareMemory,
     Lea,
     Pea,
-    Movem,
+    Movem, MoveLine,                    // MOVE16 (Ax)+,(Ay)+: Ay in the extension word
     Link,
     Unlink,
     SetCondition,
@@ -99,7 +99,7 @@ enum class SemanticOp : uint8_t {
     DecrementBranch,
     JumpSubroutine,
     Jump,
-    ReturnSubroutine,
+    ReturnSubroutine, ReturnDeallocate, // RTS; RTD, whose extension word is added to A7
     ShiftRegister,
     Bitfield,
     MultiplyWord,
@@ -600,7 +600,7 @@ inline InstructionSemantics describeInstruction(uint16_t op) {
         if ((op & 0xFFC0) == 0x4C00) set(SemanticOp::MultiplyLong, 2);
         else if ((op & 0xFFC0) == 0x4C40) set(SemanticOp::DivideLong, 2);
         else if (op == 0x4E71) set(SemanticOp::Nop);
-        else if (op == 0x4E75) set(SemanticOp::ReturnSubroutine);
+        else if (op == 0x4E74 || op == 0x4E75) set(op & 1 ? SemanticOp::ReturnSubroutine : SemanticOp::ReturnDeallocate);
         else if ((op & 0xFFF8) == 0x4E50) set(SemanticOp::Link, 2);
         else if ((op & 0xFFF8) == 0x4E58) set(SemanticOp::Unlink, 2);
         else if ((op & 0xFFC0) == 0x4E80) set(SemanticOp::JumpSubroutine, 2);
@@ -766,10 +766,10 @@ inline InstructionSemantics describeInstruction(uint16_t op) {
         if (size <= 2) {
             set(SemanticOp::ShiftRegister, size);
             s.action = uint8_t((op >> 3) & 3);
-            s.dynamic = (op & 0x0020) != 0;
-            s.left = (op & 0x0100) != 0;
+            s.dynamic = (op & 0x0020) != 0; s.left = (op & 0x0100) != 0;
         }
     }
+    if ((op & 0xFFF8) == 0xF620) { set(SemanticOp::MoveLine); s.eaMode = 3; }   // (Ax)+, not spelt by the opcode
     return s;
 }
 
@@ -1951,7 +1951,7 @@ inline void describeControlFlow(Instr& in) {
             c.valid = true;
             break;
         }
-        case SemanticOp::ReturnSubroutine:
+        case SemanticOp::ReturnSubroutine: case SemanticOp::ReturnDeallocate:
             c.kind = ControlFlowKind::Return;
             c.valid = true;
             break;

@@ -770,7 +770,7 @@
     }
 
     // A stub: the label a branch takes, what it does there, and its post
-    // (`resume`: 68030, where the run goes on after the deadline handler)
+    // (`resume`: where the run goes on after the deadline handler)
     struct XStub { Label* label; StubKind kind; Post post; Label* resume = nullptr; };
 
     // The charge of `cycles` plus the narrow-port penalty of `f` words.
@@ -795,7 +795,7 @@
         XStub limitS{a.fresh(), StubKind::Limit, post};
         a.aluRR(AOp::CMP, Sz::Q, kSum, kLimit);
         a.jcc(Cc::GE, *limitS.label);
-        if constexpr (G::kICache) a.bind(*(limitS.resume = a.fresh()));
+        if constexpr (kChain) a.bind(*(limitS.resume = a.fresh()));
         stubs.push_back(limitS);
     }
 
@@ -965,7 +965,7 @@
             a.bind(none);
         };
         Label& goOnL = *a.fresh();
-        auto callExit = [&](uint64_t fn, Label& stored) {
+        auto callExit = [&](uint64_t fn, Label& stored, bool resumes = G::kICache) {
             storeBudget();
             a.bind(stored);
             cpuArg(a);
@@ -973,7 +973,7 @@
             if constexpr (G::kICache) a.movRR(Sz::L, XReg::RCX, kPen);
             else a.movRM(Sz::L, XReg::RCX, x64::mem(XReg::RSP, kXTarget));
             callAbs(a, fn);
-            if constexpr (G::kICache) a.jmp(goOnL); else epilogue();
+            if (kChain && resumes) a.jmp(goOnL); else epilogue();
         };
         // The limit reached after a charge (esi its post): an entry in debt
         // (the sum at entry below the clock) first; else the deadline, as
@@ -989,7 +989,7 @@
         a.bind(exitL);
         callExit(exitFn(false), exitStored);
         a.bind(dueL);
-        callExit(exitFn(true), dueStored);
+        callExit(exitFn(true), dueStored, true);
         // In debt, the run's first charge: the CPU's clock and budget are
         // still the entry's, and pomDirectCharge() (chargeDebt()) charges
         // the cycles since; the run ends after this instruction whatever
@@ -1003,18 +1003,19 @@
         callAbs(a, reinterpret_cast<uint64_t>(&chargeDebt));
         a.movRM(Sz::L, XReg::RSI, x64::mem(XReg::RSP, kXIdx));
         a.movRM(Sz::Q, XReg::R8, x64::mem(XReg::RSP, kXPosts));
-        if constexpr (G::kICache) movImm(a, XReg::R9, 0);   // (it ends here)
+        if constexpr (kChain) movImm(a, XReg::R9, 0);   // (it ends here)
         a.aluRI(AOp::CMP, Sz::L, XReg::RAX, 2); a.jcc(Cc::E, dueStored);
         a.jmp(exitStored);
-        if constexpr (G::kICache) {
+        if constexpr (kChain) {
             // Where the exit's function says: a run of the page it gives, or
-            // the same one again; the deadline, the clock and the budget read anew
+            // the same one again (the only way on of the 68040's); the deadline, the clock and the budget read anew
             Label& home = *a.fresh();
             a.bind(goOnL);
             a.movRI64(XReg::RCX, reinterpret_cast<uint64_t>(&chain_));
             a.testRR(Sz::Q, XReg::RAX, XReg::RAX); a.jcc(Cc::E, home);
             a.movRR(Sz::Q, XReg::RSI, XReg::RAX);
             a.movRM(Sz::Q, kHost, x64::mem(XReg::RCX, offsetof(Chain, page)));
+            if constexpr (!G::kICache) { a.movzx(Sz::B, kPen, cpuAt(L_.fwNarrow)); a.shiftRI(Sz::L, kPen, 4, 2); }
             a.jmp(budgetL);
             a.bind(home);
             a.movRM(Sz::L, XReg::RAX, x64::mem(XReg::RCX, offsetof(Chain, total)));
@@ -1266,6 +1267,11 @@
                         nearReg(T12);
                         a.movMR(Sz::L, x64::mem(XReg::RSP, kXTarget), T12);
                         p.dynamic = true;
+                        if (it.aux && it.aux->trap) {
+                            // (the handler's first word is a data path's read: counted, not charged)
+                            p.f = 1;
+                            auxCall(a, it, reinterpret_cast<uint64_t>(&auxMake));
+                        }
                     } else {
                         const uint16_t e0 = word(s, it.firstExt);
                         target = d.mode == 7 ? uint32_t(int32_t(int16_t(e0)))
@@ -1386,14 +1392,33 @@
             if (back) loopF = taken.cumF;
             if (d.op == Op::Dbcc) {
                 if (target & 1) return false;
-                // the condition true or the counter at zero: Moira's
-                cond(a, d.imm, refuseL);
-                a.testMI(Sz::W, regAt(d.ry), 0xFFFF); a.jcc(Cc::E, refuseL);
+                Label &metL = *a.fresh(), &zeroL = *a.fresh();
+                cond(a, d.imm, metL);
+                a.testMI(Sz::W, regAt(d.ry), 0xFFFF); a.jcc(Cc::E, zeroL);
                 nearCheck();
                 if constexpr (G::kICache) takenFetch(fetch);
                 // Dn.w -= 1
                 a.aluMI(AOp::SUB, Sz::W, regAt(d.ry), 1);
                 takenEnd(6);
+                // its two ways on (the AArch64 emitter's comment)
+                for (const bool zero : {false, true}) {
+                    a.bind(zero ? zeroL : metL);
+                    const int32_t cycles = zero ? 10 : 6;
+                    if (!G::kICache && zero) a.leaIdx(XReg::RAX, kSum, kPen, 1, cycles);
+                    else a.leaRM(XReg::RAX, x64::mem(kSum, cycles));
+                    a.aluRR(AOp::CMP, Sz::Q, XReg::RAX, kLimit); a.jcc(Cc::GE, refuseL);
+                    if constexpr (G::kICache) {
+                        Fetch f = fetch;
+                        f.latch = ~0u;
+                        pens[size_t(i)] = fetches(a, s, f, it.next, 2, [&]() -> Label& { return refuse(i, true); });
+                        a.aluRI(AOp::ADD, Sz::Q, kSum, cycles);
+                    } else a.movRR(Sz::Q, kSum, XReg::RAX);
+                    if (zero) a.aluMI(AOp::SUB, Sz::W, regAt(d.ry), 1);
+                    Post p = linearPost(i);
+                    p.f = zero && !G::kICache ? 3 : 2;
+                    p.cumF = cumBefore + p.f;
+                    exitStub(p);
+                }
                 continue;
             }
             // Bcc/BRA
@@ -1458,7 +1483,7 @@
             }
             const uint32_t idx = record(st.post);
             if (st.kind == StubKind::Limit) {
-                if constexpr (G::kICache) a.leaL(XReg::R9, *st.resume);
+                if constexpr (kChain) a.leaL(XReg::R9, *st.resume);
             } else if (kChain && st.post.links) {
                 PostRec& p = posts[idx];
                 if constexpr (G::kICache) {

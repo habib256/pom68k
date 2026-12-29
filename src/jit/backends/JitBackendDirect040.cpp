@@ -323,15 +323,11 @@ DirectInstr decode(uint16_t op) {
     if ((op & 0xF8F8) == 0xE8C0) { d.op = Op::BitFieldD; d.words = 2; return d; }
     // MOVE16 (Ax)+,(Ay)+ — execMove16PiPi: readExt, the line read then
     // written (four longs each), Ax and Ay += 16 (once when the same),
-    // prefetch<POLL>; CYCLES_68020 18. Not claimed: the shared IR has no
-    // MOVE16 (as RTD below); runMove16 and native040's stay ready for it.
-    if (false && (op & 0xFFF8) == 0xF620) { d.op = Op::Move16; d.ry = uint8_t(op & 7); d.words = 2; d.cycles = 18; return d; }
+    // prefetch<POLL>; CYCLES_68020 18
+    if ((op & 0xFFF8) == 0xF620) { d.op = Op::Move16; d.ry = uint8_t(op & 7); d.words = 2; d.cycles = 18; return d; }
     // RTD #d — execRtd: readM<IP, Long>(sp), sp += 4 + d (irc, no read),
-    // fullPrefetch<POLL> at the address read; CYCLES_IP .l 20: 10. Not
-    // claimed: the shared IR (describeInstruction) has no RTD, and a
-    // claimed opcode must have its semantics there (jit_backend_test); the
-    // handler below and native040's stay ready for it.
-    if (false && op == 0x4E74) { d.op = Op::Rtd; d.words = 2; d.cycles = 10; return d; }
+    // fullPrefetch<POLL> at the address read; CYCLES_IP .l 20: 10
+    if (op == 0x4E74) { d.op = Op::Rtd; d.words = 2; d.cycles = 10; return d; }
     // LINK.W An,#d — execLink, CYCLES_IP .w 20: 5; UNLK An — execUnlk, 6
     if ((op & 0xFFF8) == 0x4E50) { d.op = Op::LinkW; d.ry = uint8_t(op & 7); d.words = 2; d.cycles = 5; return d; }
     if ((op & 0xFFF8) == 0x4E58) { d.op = Op::Unlk; d.ry = uint8_t(op & 7); d.cycles = 6; return d; }
