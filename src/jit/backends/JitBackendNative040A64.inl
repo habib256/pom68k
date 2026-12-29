@@ -396,6 +396,34 @@
         a.cbzX(0, c.refuse);
         a.b(c.hit);
     }
+    // Both words at the target in w`w` come from the fetch window (its words
+    // then the memory's), or the window goes to its page, out of line
+    // (windowTo()); else to `refuse` with nothing changed but the window.
+    // w14, w16 and w17; x0 and w`w` are kept
+    struct ColdNear { int miss, hit, refuse; unsigned w; };
+    mutable std::vector<ColdNear> coldNear_;
+    void nearTo(Asm& a, unsigned w, int refuse) const {
+        const int miss = a.label(), hit = a.label();
+        ldrFar(a, 14, L_.fwBase, 4); ldrFar(a, 16, L_.fwLimit, 4);
+        a.subW(17, w, 14); a.cmpW(17, 16); a.bCond(Asm::CS, miss);
+        a.addImmW(17, 17, 2); a.cmpW(17, 16); a.bCond(Asm::CS, miss);
+        a.bind(hit);
+        coldNear_.push_back({miss, hit, refuse, w});
+    }
+    void emitNear(Asm& a) const {
+        for (const ColdNear& c : coldNear_) {
+            a.bind(c.miss);
+            a.strX(0, 31, kDebtIdx); a.strW(c.w, 31, kTarget);
+            a.movRegW(1, c.w); a.movRegX(0, 19);
+            a.ldrLiteralX(9, reinterpret_cast<uint64_t>(&windowTo));
+            a.blr(9);
+            a.movRegW(14, 0);
+            a.ldrX(0, 31, kDebtIdx); a.ldrW(c.w, 31, kTarget);
+            a.cbnzW(14, c.hit);
+            a.b(c.refuse);
+        }
+        coldNear_.clear();
+    }
     // `n` data cycles (pomDirectDataCycle()): each steps the data ATC's
     // replacement counter when the MMU is on, and nothing reads the
     // counter inside a run, so they are counted here and the exit adds
@@ -725,68 +753,13 @@
         stubs.push_back(limitS);
     }
 
-    // A run entered in debt, at its first charge (x0 the CpuSeam, w1 the
-    // cycles): pomDirectCharge() on the CPU's own clock and budget, which
-    // the run has not touched, less the handler's call. 2: the deadline.
-    static int chargeDebt(CpuSeam* cpu, int cycles) { return cpu->pomNativeChargeDebt(cycles); }
-    static int shiftHelper(CpuSeam* cpu, uint32_t op) { return shiftD(cpu->pomReg(), uint16_t(op)); }
-    static int bitfieldHelper(CpuSeam* cpu, uint32_t opExt) {
-        return bitfieldD(cpu->pomReg(), uint16_t(opExt >> 16), uint16_t(opExt));
-    }
-
-    // The common exit (x0 the CpuSeam, w1 the post's index, w2 the loop's
-    // completed iterations, w3 the RTS/JSR target kept in the frame, x4 the
-    // run's posts): the state after the instruction, then pomDirectEnd()'s
-    // program counters or the deadline handler between them. The clock and
-    // budget.accumulated are stored. Returns the instructions retired.
-    static int exitAt(CpuSeam* c, uint32_t idx, uint32_t iters, uint32_t dyn, const PostRec* posts, bool due) {
-        const PostRec& p = posts[idx];
-        uint32_t pc = p.pc;
-        uint16_t ird = p.ird, irc = p.irc;
-        if (p.words) {
-            const uint32_t t = p.words == 2 ? dyn : p.target;
-            pc = t + 2; ird = c->pomDirectPeek(t); irc = c->pomDirectPeek(t + 2);
-        }
-        const uint32_t prev = p.prev == 0 ? p.prevPc0
-                            : (p.prev == 2 && iters) ? p.lastPc0 : c->pomReg().prev_pc0;
-        const Chain& h = self40(c)->chain_;   // (the runs before this one)
-        c->pomNativeExit(pc, ird, irc, p.pc0Done, prev, p.f, h.cumF + p.cumF + iters * p.loopF, p.fclData, due,
-                         p.iplAfterCharge, h.cumD + p.cumD + iters * p.loopD);
-        return int(h.carry + p.count + iters * p.loopLen);
-    }
-    static int exitPlain(CpuSeam* c, uint32_t idx, uint32_t iters, uint32_t dyn, const PostRec* posts) {
-        Link* l = posts[idx].link;
-        // An RTS or a computed jump: its link is for the last target, which
-        // may change so many times
-        if (l && posts[idx].words == 2 && l->pc != dyn) {
-            if (l->moved == kLinkMoves) l = nullptr;
-            else { l->moved++; l->pc = dyn; l->target = nullptr; }
-        }
-        self40(c)->want_ = l;
-        return exitAt(c, idx, iters, dyn, posts, false);
-    }
-    // A run of a chain refused at its first instruction: the exit of the one
-    // before, whose counts `chain_` already holds
-    static int exitNone(CpuSeam* c, uint32_t, uint32_t, uint32_t, const PostRec*) {
-        auto* b = self40(c);
-        PostRec p = *b->chain_.pend;
-        Link* const l = p.link;
-        retiredNothing(*l->to);
-        l->target = nullptr;               // (its RunRec::in still names it: harmless)
-        p.count = 0; p.cumF = p.cumD = 0;
-        return exitAt(c, 0, 0, l->pc, &p, false);
-    }
-    static NativeBackend* self40(CpuSeam* c) {
-        return static_cast<NativeBackend*>(static_cast<Backend*>(c->pomDirectBackend));
-    }
     // ── 68040: from run to run (kChain) ──
-    // Entered by `blr` from the exit of another run, whose state is still in
-    // the registers. What enterable() asks that a run can change: the words,
-    // compared in the window (which no run moves). x17: where to go on, x13
-    // the host byte of this run's first word; or x17 null and nothing done.
-    static constexpr unsigned kLinkWords = 64, kLinkMoves = 32;
-    void linkIn040(Asm& a, const Run& s, int body) const {
-        const int no = a.label(), go = a.label(), in = a.label();
+    // Entered from the exit of another run, whose state is still in the
+    // registers and in `chain_` (pend). What enterable() asks that a run can
+    // change: the words, compared in the window (which no run moves). Else
+    // to `no`, the exit of a run that retired nothing (exitNone()).
+    void linkIn040(Asm& a, const Run& s, int body, int no) const {
+        const int in = a.label();
         a.bind(in);
         entryAt_ = a.offsetOf(in);
         ldrFar(a, 9, L_.fwHost, 8); ldrFar(a, 10, L_.fwBase, 4); ldrFar(a, 12, L_.fwLimit, 4);
@@ -800,12 +773,6 @@
         for (; o + 8 <= size; o += 8) { a.ldrX(10, 13, o); a.ldrLiteralX(11, host(8)); a.cmpX(10, 11); a.bCond(Asm::NE, no); }
         if (o + 4 <= size) { a.ldrW(10, 13, o); a.movW(11, uint32_t(host(4))); a.cmpW(10, 11); a.bCond(Asm::NE, no); o += 4; }
         if (o + 2 <= size) { a.ldrH(10, 13, o); a.movW(11, uint32_t(host(2))); a.cmpW(10, 11); a.bCond(Asm::NE, no); }
-        a.adr(17, go);
-        a.ret();
-        a.bind(no);
-        a.movX(17, 0);
-        a.ret();
-        a.bind(go);
         a.movRegX(27, 13);
         a.movW(21, 0);
         a.b(body);
@@ -814,17 +781,20 @@
     void follow040(Asm& a, const std::vector<PostRec>& posts, uint32_t idx) const {
         const PostRec& p = posts[idx];
         const int none = a.label();
-        a.ldrLiteralX(10, reinterpret_cast<uint64_t>(p.link));
-        a.ldrX(9, 10, offsetof(Link, target));
-        a.cbzX(9, none);
         if (p.words == 2) {
-            a.ldrW(10, 10, offsetof(Link, pc)); a.ldrW(11, 31, kTarget);
-            a.cmpW(10, 11); a.bCond(Asm::NE, none);
+            a.ldrW(11, 31, kTarget);
+            a.ldrLiteralX(10, reinterpret_cast<uint64_t>(jumps_.data()));
+            a.ubfxW(9, 11, 1, unsigned(std::countr_zero(kJumps))); a.addXlsl(10, 10, 9, 5);
+            a.ldrW(9, 10, offsetof(Jump, pc)); a.cmpW(9, 11); a.bCond(Asm::NE, none);
+            a.ldrX(9, 10, offsetof(Jump, target));   // (null: `pc` is odd)
+        } else {
+            a.ldrLiteralX(10, reinterpret_cast<uint64_t>(p.link));
+            a.ldrX(9, 10, offsetof(Link, target));
+            a.cbzX(9, none);
         }
-        a.blr(9);
-        a.cbzX(17, none);
         static_assert(offsetof(Chain, cumF) == offsetof(Chain, carry) + 4);
         a.ldrLiteralX(12, reinterpret_cast<uint64_t>(&chain_));
+        if (p.words == 2) a.strX(10, 12, offsetof(Chain, jump));
         a.ldrX(10, 12, offsetof(Chain, carry));
         a.movX(11, uint64_t(p.cumF) << 32 | p.count);
         a.addX(10, 10, 11);
@@ -840,23 +810,23 @@
         a.strX(11, 12, offsetof(Chain, pend));
         a.movW(11, p.pc0Done);
         strHot(a, L_, 11, L_.prevPc0, 4);
-        a.br(17);
+        a.br(9);
         a.bind(none);
     }
-    static int exitDue(CpuSeam* c, uint32_t idx, uint32_t iters, uint32_t dyn, const PostRec* posts) {
-        return exitAt(c, idx, iters, dyn, posts, true);
+    // An auxiliary instruction (JitBackendNativeAux.inl): the result in x0
+    void auxCall(Asm& a, const Item& it, uint64_t fn) const {
+        a.movRegX(0, 19);
+        a.ldrLiteralX(1, reinterpret_cast<uint64_t>(it.aux));
+        a.movRegX(2, 27);
+        a.ldrLiteralX(9, fn);
+        a.blr(9);
     }
-
-    static uint64_t exitFn(bool due) {
-        if constexpr (G::kICache) return reinterpret_cast<uint64_t>(due ? &leaveDue : &leave);
-        else return reinterpret_cast<uint64_t>(due ? &exitDue : &exitPlain);
-    }
-
     bool emit(Asm& a, const Run& s, const std::vector<Item>& items, bool loop, std::vector<PostRec>& posts) const {
         const int n = int(items.size());
         unsigned loopF = 0;
         std::vector<Stub> stubs;
         cold_.clear();
+        coldNear_.clear();
         if constexpr (G::kICache) cold030_.clear();
         dcyc_ = 0;
         // 68030: the instruction cache as the code knows it, and per item
@@ -934,6 +904,7 @@
             p.pc0Done = it.pc0; p.prevIdx = i - 1; p.f = it.fetches; p.cumF = it.cumF; p.count = unsigned(i) + 1;
             p.fclData = it.fclData;
             p.iplAfterCharge = it.d.op == Op::BitFieldD;
+            p.srSet = it.srSet; p.extra = it.extra;
             p.cumD = dcyc_;
             return p;
         };
@@ -962,6 +933,31 @@
             // field's come from their helpers: 6 and more)
             if (d.op != Op::ShiftD && d.op != Op::BitFieldD && !terminator(d.op) && cyclesOf(s, it) < 2) return false;
             a.bind(bodyL[size_t(i)]);
+            if (d.op == Op::Aux) {
+                const int refuseL = refuse(i);
+                auxCall(a, it, reinterpret_cast<uint64_t>(&auxProof));
+                a.cbzX(0, refuseL);
+                if constexpr (G::kICache) {
+                    // MOVE to SR fetches again from the next instruction, the latch flushed
+                    const bool refill = it.srSet && !it.aux->sub;
+                    if (refill) fetch.latch = ~0u;
+                    bool pen = fetches(a, s, fetch, refill ? it.next : it.pc0 + 4, refill ? 2 : it.fetches,
+                                       [&] { return refuse(i, true); });
+                    if (it.extra) {
+                        if (!pen) a.movX(22, uint64_t(int64_t(it.extra)));
+                        else if (it.extra > 0) a.addImmX(22, 22, unsigned(it.extra));
+                        else a.subImmX(22, 22, unsigned(-it.extra));
+                        pen = true;
+                    }
+                    pens[size_t(i)] = pen;
+                }
+                dataCycles(a, it.dcyc);
+                auxCall(a, it, reinterpret_cast<uint64_t>(&auxMake));
+                Post p = linearPost(i);
+                charge(a, stubs, d.cycles + (G::kICache ? 0u : unsigned(it.extra)), it.fetches, p);
+                if (i == n - 1) { Stub st{a.label(), StubKind::Exit, p}; a.b(st.label); stubs.push_back(st); }
+                continue;
+            }
             // 68030: every fetch of an instruction is proved, then made,
             // before its first effect. A branch's come once it is decided.
             if constexpr (G::kICache) {
@@ -971,7 +967,7 @@
                     p.pc0Done = it.pc0; p.prevIdx = i - 1; p.count = unsigned(i) + 1;
                     p.pen = p.dynamic = true;
                     call030(a, s, it, fetch, refuse(i), staleL);
-                    charge(a, stubs, cycles030(d), 2, p);
+                    charge(a, stubs, it.aux ? d.cycles : cycles030(d), 2, p);
                     Stub st{a.label(), StubKind::Exit, p}; a.b(st.label); stubs.push_back(st);
                     continue;
                 }
@@ -1039,18 +1035,15 @@
                 Post p;
                 p.pc0Done = it.pc0; p.prevIdx = i - 1; p.f = 2; p.cumF = it.cumF - it.fetches + 2;
                 p.count = unsigned(i) + 1;
-                auto nearReg = [&](unsigned w) {
-                    ldrFar(a, 14, L_.fwBase, 4); ldrFar(a, 16, L_.fwLimit, 4);
-                    a.subW(17, w, 14); a.cmpW(17, 16); a.bCond(Asm::CS, refuseL);
-                    a.addImmW(17, 17, 2); a.cmpW(17, 16); a.bCond(Asm::CS, refuseL);
-                };
+                auto nearReg = [&](unsigned w) { nearTo(a, w, refuseL); };
                 if (d.op == Op::Jsr || d.op == Op::Jmp) {
                     // execJsr / execJmp: computeEA<SKIP_LAST_RD> (abs.L reads
                     // one word), JSR's push of the next instruction's
                     // address, fullPrefetch at the target
                     p.f = d.mode == 8 ? 3u : 2u;
                     p.cumF = it.cumF - it.fetches + p.f;
-                    const bool dyn = d.mode == 2 || d.mode == 5 || d.mode == 6 || d.mode == 10;
+                    if (it.aux) { p.f = 2u + it.aux->src.words; p.cumF = it.cumF - it.fetches + p.f; p.extra = it.extra; }
+                    const bool dyn = it.aux || d.mode == 2 || d.mode == 5 || d.mode == 6 || d.mode == 10;
                     uint32_t target = 0;
                     bool inSnap = false;
                     if (d.op == Op::Jsr) {
@@ -1060,7 +1053,11 @@
                         a.strX(0, 31, kScratch);
                     }
                     if (dyn) {
-                        formEa(a, s, d.mode, d.an, it.firstExt, 4, 12);
+                        if (it.aux) {
+                            auxCall(a, it, reinterpret_cast<uint64_t>(&auxProof));
+                            a.cbzX(0, refuseL);
+                            a.movRegW(12, 0);
+                        } else formEa(a, s, d.mode, d.an, it.firstExt, 4, 12);
                         a.ubfxW(3, 12, 0, 1); a.cbnzW(3, refuseL);
                         nearReg(12);
                         a.strW(12, 31, kTarget);
@@ -1075,6 +1072,7 @@
                         p.pc = target + 2; p.target = target; p.runtime = !inSnap;
                         if (inSnap) { const unsigned k = (target - s.base) / 2; p.ird = word(s, k); p.irc = word(s, k + 1); }
                     }
+                    dataCycles(a, it.dcyc);   // its pointer's
                     if (d.op == Op::Jsr) {
                         dataCycles(a, 1);
                         ldA(a, 10, 7); a.subImmW(10, 10, 4); stA(a, 10, 7);
@@ -1118,7 +1116,7 @@
                 }
                 p.cumD = dcyc_;
                 p.links = true;
-                charge(a, stubs, d.cycles, p.f, p);
+                charge(a, stubs, d.cycles + unsigned(it.extra), p.f, p);
                 Stub st{a.label(), StubKind::Exit, p}; a.b(st.label); stubs.push_back(st);
                 continue;
             }
@@ -1165,12 +1163,8 @@
             taken.cumD = dcyc_;
             const int refuseL = refuse(i);
             auto nearCheck = [&] {
-                // near(): the window covers both words at the target
-                if (inSnap) return;
-                // (w14, w16, w17: DBcc holds Dn in w9)
-                ldrFar(a, 14, L_.fwBase, 4); ldrFar(a, 16, L_.fwLimit, 4);
-                a.movW(17, target); a.subW(17, 17, 14); a.cmpW(17, 16); a.bCond(Asm::CS, refuseL);
-                a.addImmW(17, 17, 2); a.cmpW(17, 16); a.bCond(Asm::CS, refuseL);
+                // (it takes w9, where DBcc holds Dn)
+                if (!inSnap) { a.movW(9, target); nearTo(a, 9, refuseL); }
             };
             // 68030: a taken branch flushes the latch and fetches both words
             // at its target; what the cache holds is what it held before
@@ -1197,7 +1191,8 @@
                 ldD(a, 9, d.ry);
                 a.movW(10, 0xFFFF); a.andW(10, 9, 10); a.cbzW(10, refuseL);
                 nearCheck();
-                if constexpr (G::kICache) { takenFetch(fetch); ldD(a, 9, d.ry); }
+                if constexpr (G::kICache) takenFetch(fetch);
+                ldD(a, 9, d.ry);
                 // Dn.w -= 1
                 a.subImmW(10, 9, 1); a.bfiW(9, 10, 0, 16); stR(a, 9, d.ry);
                 takenEnd(6);
@@ -1241,6 +1236,7 @@
             r.f = p.f; r.cumF = p.cumF; r.count = p.count; r.fclData = p.fclData;
             r.cumD = p.cumD; if (loop) r.loopD = dcyc_;
             r.iplAfterCharge = p.iplAfterCharge;
+            r.srSet = p.srSet; if constexpr (!G::kICache) r.extra = int8_t(p.extra);
             if constexpr (G::kICache) { r.pen = p.pen; r.stale = p.stale; r.latch = longAt(s, p.pc); r.run = s.pc0; }
             if (loop) { r.loopLen = loopLen; r.loopF = loopF; }
             posts.push_back(r);
@@ -1270,15 +1266,31 @@
             if constexpr (kChain && !G::kICache) {
                 if (st.kind == StubKind::Exit && st.post.links) {
                     PostRec& p = posts[idx];
-                    links_.push_back({nullptr, p.words == 2 ? ~0u : p.pc - 2, uint32_t(p.ird) << 16 | p.irc, 0, 0, uint8_t(p.words != 0), 0, nullptr});
-                    p.link = &links_.back();
+                    if (p.words != 2) {
+                        links_.push_back({nullptr, p.pc - 2, uint32_t(p.ird) << 16 | p.irc, 0, 0, p.words, nullptr});
+                        p.link = &links_.back();
+                    }
                     follow040(a, posts, idx);
                 }
             } else if constexpr (kChain) {
                 if (st.kind == StubKind::Limit) a.adr(5, st.resume);
+                else if (posts[idx].words) {
+                    const int none = a.label();
+                    a.movRegX(0, 19);
+                    a.movRegW(1, 21);
+                    a.movRegW(2, 22);
+                    a.ldrLiteralX(3, reinterpret_cast<uint64_t>(&posts[idx]));
+                    a.ldrLiteralX(9, reinterpret_cast<uint64_t>(&hop));
+                    a.blr(9);
+                    a.cbzX(0, none);
+                    a.ldrLiteralX(9, reinterpret_cast<uint64_t>(&chain_));
+                    a.ldrX(27, 9, offsetof(Chain, page));
+                    a.br(0);
+                    a.bind(none);
+                }
                 else if (st.post.links) {
                     PostRec& p = posts[idx];
-                    links_.push_back({nullptr, p.pc - 2, uint32_t(p.ird) << 16 | p.irc, p.latch, s.cost, s.mode, 0, nullptr});
+                    links_.push_back({nullptr, p.pc - 2, uint32_t(p.ird) << 16 | p.irc, p.latch, s.cost, s.mode, nullptr});
                     p.link = &links_.back();
                     follow(a, posts, idx);
                 }
@@ -1288,6 +1300,7 @@
         }
         for (const ColdProbe& c : cold_) emitCold(a, c);
         cold_.clear();
+        emitNear(a);
 
         auto epilogue = [&](unsigned countReg) {
             a.movRegW(0, countReg);
@@ -1385,7 +1398,7 @@
             a.bind(alone);
         }
         epilogue(31);
-        entryAt_ = 0;
-        if (kChain && unsigned(s.words) <= kLinkWords) linkIn040(a, s, bodyL[0]);
+        entryAt_ = kNoEntry;
+        if (kChain && unsigned(s.words) <= kLinkWords) linkIn040(a, s, bodyL[0], ret0);
         return true;
     }

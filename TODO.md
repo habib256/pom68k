@@ -74,12 +74,17 @@ instructions du banc en code natif. Le 2026-12-28 (`CHANGELOG.md` 2026-12-27
 (second), 2026-12-28) : toutes les cartes 68030, cache de données coupé, page
 absente de l'ATC, enchaînement des suites sur AArch64 ; `native030` est le
 choix d'`auto` sur AArch64 (−15 à −47 % sur neuf cartes), et `native040` y
-enchaîne ses suites (−4 %). Suite : (1) **sur l'hôte x86-64**, `native030` :
-les neuf locksteps (les cas dirigés et les jeux de fuzz sont verts dans la CI
-Linux sur `48f31474` ; l'émetteur a changé le 2026-12-28), puis le banc des neuf
-cartes (`POM68K_BENCH_COMPARE` sur `jit_lockstep_board_test`) avant tout
-`auto` ; (2) l'enchaînement dans l'émetteur x86-64, pour les deux familles ;
-(3) sur les PowerBook, la moitié des sorties sont des échéances (8 cycles
+enchaîne ses suites (−4 %). Le 2026-12-29 (`CHANGELOG.md` 2026-12-29
+(second)) : l'enchaînement est dans l'émetteur x86-64, les écritures de SR,
+les opérations sur bits et immédiats en mémoire et les traps A-line sont dans
+les suites (LC II −38 %, Quadra 605 −17 % depuis le matin), et le paquet
+macOS Universal a les backends natifs. Suite : (1) **sur un vrai hôte
+x86-64**, `native030` : le banc des neuf cartes (`POM68K_BENCH_COMPARE` sur
+`jit_lockstep_board_test`) avant tout `auto` (une ligne, `kAutoFamilies`
+dans `JitBackendNative030.inl`) ; les locksteps sont verts sous Rosetta,
+où le banc LC II prend 38 % de moins que l'interpréteur, ce qui ne vaut pas
+mesure ; (2) les sorties de DBcc (condition vraie, compteur à zéro), encore
+à Moira ; (3) sur les PowerBook, la moitié des sorties sont des échéances (8 cycles
 machine) : la suite y reprend, le gain restant est là. Aucun gate ne tient
 les conditions `dataCycle.completed` et `fcSource` de `pomNative030Ready()`.
 Le 2026-12-24 (`CHANGELOG.md` 2026-12-24) : la jambe AArch64 due est faite

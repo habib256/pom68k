@@ -1,6 +1,6 @@
 # CHANGELOG — index by subsystem
 
-**Generated** by `tools/changelog_index.py` from the 973 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
+**Generated** by `tools/changelog_index.py` from the 974 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
 
 `CHANGELOG.md` carries two indexes of its own — [by date](CHANGELOG.md#index-by-date), newest first, and [by topic](CHANGELOG.md#index-by-topic), phrased as the question a reader arrives with. This third one answers a different question: *everything that ever happened to one subsystem*.
 
@@ -8,7 +8,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 
 | Subsystem | Entries |
 |---|---:|
-| [JIT — the second execution engine](#jit--the-second-execution-engine) | 141 |
+| [JIT — the second execution engine](#jit--the-second-execution-engine) | 142 |
 | [CPU cores, MMU, FPU and the WinUAE oracle](#cpu-cores-mmu-fpu-and-the-winuae-oracle) | 203 |
 | [MCU firmware LLE — Egret, Cuda, PIC, PG&E](#mcu-firmware-lle--egret-cuda-pic-pge) | 38 |
 | [Storage — SCSI, IWM, SWIM, media](#storage--scsi-iwm-swim-media) | 107 |
@@ -167,6 +167,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 - **2026-12-24** — [`native040`'s AArch64 emitter passes its locksteps and the `m040` tier on the M4; `jit_program_fuzz` records written pages on macOS too (52 sets, 738 s → 89 s), after the full-buffer gate timed out there](CHANGELOG.md#2026-12-24-m4-legs)
 - **2026-12-24 (second)** — [`native040`'s AArch64 emitter takes the x86-64 one's compact charge, counted data cycles and out-of-line probe: runs 35 % smaller, −15.6 % at 3 000 frames and −10.0 % at 8 000 on the M4](CHANGELOG.md#2026-12-24-a64-density)
 - **2026-12-27 (second)** — [every 68030 board gives `native030` its deadline and its idle test, and x86-64 has its emitter](CHANGELOG.md#2026-12-27-native030-boards)
+- **2026-12-29 (second)** — [`native030` and `native040` keep what still left their runs: LC II bench −38 %, Quadra 605 bench −17 % in a day; x86-64 goes from run to run, and the Universal macOS package has both](CHANGELOG.md#2026-12-29-jit-leftovers)
 
 ## CPU cores, MMU, FPU and the WinUAE oracle
 

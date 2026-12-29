@@ -80,6 +80,28 @@ public:
     bool pomJitIdle() const {
         return (flags & ~(moira::State::MMU | moira::State::SAVE_REGS)) == 0;
     }
+    // The boundary after an SR write, whose check finds no interrupt: Moira's
+    // execute() would only clear the request (checkForIrq()) and run the
+    // instruction. True when that is done here and an instruction must follow
+    // at once: every other flag, a level pending or not yet sampled, a level 7
+    // taken, a late write fault and a data cycle to resume are execute()'s.
+    bool pomSettleIrqCheck() {
+        if ((flags & ~(moira::State::MMU | moira::State::SAVE_REGS)) != moira::State::CHECK_IRQ) return false;
+        if (reg.ipl != ipl || reg.ipl > reg.sr.ipl || reg.ipl == 7 || nmiTaken || writeBacks.count ||
+            dataCycle.completed) return false;
+        flags &= ~moira::State::CHECK_IRQ;
+        return true;
+    }
+    // An SR value a run may set and go on from: no trace, the same stacks
+    // (S, M), and no interrupt for the check that follows it to find
+    bool pomSrSettles(u16 sr) const {
+        const int level = sr >> 8 & 7;
+        return (sr & 0xE000) == 0x2000 && bool(sr & 0x1000) == bool(reg.sr.m) && ipl <= level && ipl != 7 &&
+               !nmiTaken && !writeBacks.count;
+    }
+    // ... setSR() of it, less the check, which the exit asks for (pomArmIrqCheck())
+    void pomSetSrSettled(u16 sr) { reg.sr.ipl = sr >> 8 & 7; setCCR(u8(sr)); }
+    void pomArmIrqCheck() { flags |= moira::State::CHECK_IRQ; }
     bool pomJitSuper() const { return bool(reg.sr.s); }
 
     // One instruction, or one exception, exactly as his executeUntil()
@@ -166,6 +188,50 @@ public:
         return u16(p[0] << 8 | p[1]);
     }
     void pomDirectSetReadBuffer() { readBuffer = queue.irc; }
+    // Moves the fetch window to the page of `pc`, as Moira's next fetch there
+    // would open it (openFetchWindow()), when that fetch changes nothing but
+    // what the window repeats: a resident ATC entry, a TT match or no MMU, and
+    // host memory. False with nothing changed: a table search, a fault, a
+    // device, the page's last words, or a window whose fetches count or cost
+    // otherwise than this one's (a run's exit makes them all alike). The last
+    // pages are kept, each for as long as Moira's own window would serve it
+    // (epoch, supervisor bit) and the board's map stands (pomJitMmuGen, which
+    // moves wherever a 68040 board calls closeFetchWindow()).
+    static constexpr u32 kPomWindows = 64;
+    struct PomWindow { moira::FetchWindow w{}; u32 gen = 0; };
+    PomWindow pomWindows[kPomWindows];
+    bool pomDirectWindowTo(u32 pc) {
+        if (!fetchWindow.host || fcSource != 0 || dataCycle.completed || (pc & 1)) return false;
+        const auto& m = mmu.mmu040;
+        const bool super = reg.sr.s;
+        PomWindow& k = pomWindows[pc >> 12 & (kPomWindows - 1)];
+        if (!k.w.host || pc - k.w.base >= k.w.limit || k.w.epoch != m.epoch || k.w.super != super ||
+            k.gen != pomJitMmuGen) {
+            const u32 mask = m.pageMask();
+            const u8 fc = super ? 6 : 2;
+            const bool atc = mmu.isEnabled() && !m.testTT(pc, fc, false);
+            u32 phys = pc;
+            if (atc) {
+                const auto* e = m.atcFind(pc, fc);
+                if (!e || !(e->status & moira::MMUSR040_RESIDENT) ||
+                    (!super && (e->status & moira::MMUSR040_SUPERVISOR_ONLY))) return false;
+                phys = e->physical | (pc & mask);
+            }
+            u32 len = 0;
+            const u8* host = fetchSpan(phys & ~mask, len);
+            if (!host || len <= mask) return false;
+            k = {{host, pc & ~mask, mask, m.epoch, super, atc, moira::portSize(dsack(phys)) != 4}, pomJitMmuGen};
+        }
+        if (pc + 2 - k.w.base >= k.w.limit || k.w.atc != fetchWindow.atc || k.w.narrow != fetchWindow.narrow) return false;
+        fetchWindow = k.w;
+        return true;
+    }
+    // The host bytes of an operand in program space (relative to the PC) in
+    // the window's page, whose translation it shares; else null
+    const u8* pomDirectProgHost(u32 addr, u32 size) const {
+        const u32 off = addr - fetchWindow.base;
+        return off <= fetchWindow.limit && off + size - 1 <= fetchWindow.limit ? fetchWindow.host + off : nullptr;
+    }
     // A word of the window, no side effect (the caller has established pomDirectCovers)
     u16 pomDirectPeek(u32 addr) const {
         const u8* p = fetchWindow.host + (addr - fetchWindow.base);
@@ -323,13 +389,13 @@ public:
     // pomDirectEnd()'s program counters, or, at the deadline, the handler
     // between them as pomDirectCharge() runs it.
     void pomNativeExit(u32 pc, u16 ird, u16 irc, u32 pc0Done, u32 prevPc0, u32 f, u32 cumF,
-                       bool fclData, bool due, bool iplAfterCharge = false, u32 cumD = 0) {
+                       bool fclData, bool due, bool iplAfterCharge = false, u32 cumD = 0, int extra = 0) {
         if constexpr (MOIRA_EMULATE_FC) fcl = fclData ? moira::FC::USER_DATA : moira::FC::USER_PROG;
         reg.pc = pc;
         queue.ird = ird;
         queue.irc = irc;
         readBuffer = irc;
-        budget.penalty = (fetchWindow.narrow ? 4 : 0) * int(f);
+        budget.penalty = (fetchWindow.narrow ? 4 : 0) * int(f) + extra;
         mmu.mmu040.icounter = u8((mmu.mmu040.icounter + (fetchWindow.atc ? cumF : 0)) & 3);
         if (cumD && mmu.isEnabled()) mmu.mmu040.dcounter = u8((mmu.mmu040.dcounter + cumD) & 3);
         reg.ipl = ipl;
@@ -529,16 +595,13 @@ public:
     // longword not held is then inserted, as DCache::read() does. 1 << 32 | the operand, else 0 with nothing
     // changed.
     // (`act` false: the value alone, nothing read.)
+    // The usual one here: inside a page, each longword in the cache or its
+    // page proved before.
+    __attribute__((always_inline)) inline
     uint64_t pomNative030Read(u32 addr, u32 size, PomPort030* ports, bool act = true) {
-        const bool super = reg.sr.s;
-        const u8 fc = super ? 5 : 1;
-        const u32 base = addr & ~3u, off = addr & 3;
-        const bool spans = off + size > 4;
-        const auto& m = mmu.mmu030;
-        if (!dCache.active) return pomNative030ReadBus(addr, size);
-        // The usual one first: inside a page, each longword in the cache or
-        // its page proved before
-        if (const u32 last = addr + size - 1; !((addr ^ last) >> 12) && act && !dCache.frozen) [[likely]] {
+        if (const u32 last = addr + size - 1; dCache.active && !((addr ^ last) >> 12) && !(act && dCache.frozen)) [[likely]] {
+            const bool super = reg.sr.s;
+            const u32 base = addr & ~3u, off = addr & 3;
             u32* const data = pomDCache.data;
             u8* const valid = reinterpret_cast<u8*>(data) + PomICache030::kValid;
             const u32 tag = (addr & ~0xFFu) | u32(super), tag2 = (last & ~0xFFu) | u32(super);
@@ -552,6 +615,7 @@ public:
                     u32 v;
                     std::memcpy(&v, reinterpret_cast<const u8*>(known.delta + a), 4);
                     v = __builtin_bswap32(v);
+                    if (!act) return v;
                     u32& tagAt = data[PomICache030::kTags / 4 + (slot >> 2)];
                     if (tagAt != t) { std::memset(valid + (slot & ~3u), 0, 4); tagAt = t; }
                     data[slot] = v;
@@ -567,6 +631,15 @@ public:
                 return uint64_t(1) << 32 | (u32(both >> (64 - 8 * off - 8 * size)) & mask);
             }
         }
+        return pomNative030ReadAny(addr, size, ports, act);
+    }
+    [[gnu::noinline]] uint64_t pomNative030ReadAny(u32 addr, u32 size, PomPort030* ports, bool act) {
+        const bool super = reg.sr.s;
+        const u8 fc = super ? 5 : 1;
+        const u32 base = addr & ~3u, off = addr & 3;
+        const bool spans = off + size > 4;
+        const auto& m = mmu.mmu030;
+        if (!dCache.active) return pomNative030ReadBus(addr, size);
         auto provable = [&](u32 a, u32& value) {
             const u32 slot = a >> 2 & 63;
             const u32 tag = pomDCache.data[PomICache030::kTags / 4 + (slot >> 2)];
@@ -614,6 +687,12 @@ public:
         const uint64_t window = uint64_t(v1) << 32 | v2;
         const u32 mask = size == 4 ? 0xFFFFFFFFu : size == 2 ? 0xFFFFu : 0xFFu;
         return uint64_t(1) << 32 | (u32(window >> (64 - 8 * off - 8 * size)) & mask);
+    }
+    // Whether every longword of the page of `addr` can be read so, as far as
+    // the pages proved before tell
+    bool pomNative030ReadsPage(u32 addr) const {
+        const PomPage030& known = pomReads030[addr >> 12 & (kPomPages030 - 1)];
+        return known.page == addr >> 12 && pomHolds030(known);
     }
     // ... with the data cache off: Moira::readBus() from host memory, in one
     // 4 KB page whose ATC entry changes nothing (inhibited or not)
@@ -678,8 +757,23 @@ public:
         const u32 off = addr & 3;
         const uint64_t mask = (size == 4 ? 0xFFFFFFFFull : size == 2 ? 0xFFFFull : 0xFFull) << (64 - 8 * off - 8 * size);
         const uint64_t data = (uint64_t(value) << (64 - 8 * off - 8 * size)) & mask;
-        dCache.write(addr & ~3u, reg.sr.s, u32(mask >> 32), u32(data >> 32), false);
-        if (u32(mask)) dCache.write((addr & ~3u) + 4, reg.sr.s, u32(mask), u32(data), false);
+        pomNative030CacheLong(addr, u32(mask >> 32), u32(data >> 32));
+        if (u32(mask)) pomNative030CacheLong(addr + 4, u32(mask), u32(data));
+    }
+    // DCache::write() of a page that is not inhibited: a hit takes the bytes; a
+    // miss, with CACR.WA, allocates a whole longword and drops a partial one's
+    // valid bit
+    void pomNative030CacheLong(u32 addr, u32 mask, u32 value) {
+        u32* const cached = pomDCache.data;
+        u8* const valid = reinterpret_cast<u8*>(cached) + PomICache030::kValid;
+        const u32 slot = addr >> 2 & 63, tag = (addr & ~0xFFu) | u32(bool(reg.sr.s));
+        u32& held = cached[PomICache030::kTags / 4 + (slot >> 2)];
+        if (valid[slot] && held == tag) { cached[slot] = (cached[slot] & ~mask) | (value & mask); return; }
+        if (!(reg.cacr & moira::CACR::WA) || dCache.frozen) return;
+        if (mask != 0xFFFFFFFFu) { valid[slot] = 0; return; }
+        if (held != tag) { std::memset(valid + (slot & ~3u), 0, 4); held = tag; }
+        cached[slot] = value;
+        valid[slot] = 1;
     }
     // ── A change of flow ──
     // Both fetches at `target` served by the cache, or as pomNative030Page()
@@ -687,32 +781,75 @@ public:
     // holds: it is of the same line and tag, or of another line. A word the
     // instruction fetches itself between this proof and the change of flow,
     // at `between`, may take a line away: nothing is held in that line.)
-    bool pomNative030Target(u32 target, PomPort030* ports, u32 cost[2], u32 between) {
+    // `page(address, cost)`: pomNative030Page()'s answer; `host`: the pages of
+    // the words the cache does not hold.
+    struct PomFlow030 { u32 pc = 0, cost[2] = {}; u16 words[2] = {}; const u8* host[2] = {}; };
+    template <class Page>
+    bool pomNative030Target(u32 target, PomFlow030& f, u32 between, Page page) {
+        f.pc = target;
         if (target & 1) return false;
         auto holds = [&](u32 a) {
             const u32 d = a ^ between;
             return ((between & 1) || (d & 0xF0) || !(d & ~0xFFu)) && pomICacheHolds(a & ~3u);
         };
         const bool first = holds(target);
-        cost[0] = cost[1] = 0;
-        if (!first && !pomNative030Page(target, ports, cost[0])) return false;
+        f.host[0] = f.host[1] = nullptr;
+        if (!first && !(f.host[0] = page(target, f.cost[0]))) return false;
         const u32 second = target + 2;
         if (holds(second)) return true;
-        if (!first && (second & 0xFFF)) { cost[1] = cost[0]; return true; }
-        return pomNative030Page(second, ports, cost[1]) != nullptr;
+        if (!first && (second & 0xFFF)) { f.cost[1] = f.cost[0]; f.host[1] = f.host[0]; return true; }
+        return (f.host[1] = page(second, f.cost[1])) != nullptr;
     }
-    // ... made, as fullPrefetch() does: the words, and what their misses cost
-    int pomNative030Flow(u32 target, const u32 cost[2], u16 words[2]) {
-        if constexpr (MOIRA_EMULATE_FC) fcl = moira::FC::USER_PROG;   // a miss is translated under it
-        iCache.flushLatch();
+    // ... to an exception's handler, as jumpToVector() goes there: the first
+    // word is a bus read past the cache, the second a fetch, the latch as it
+    // was (`latched`: its address)
+    template <class Page>
+    bool pomNative030Handler(u32 target, PomFlow030& f, u32 latched, Page page) {
+        const u32 second = target + 2;
+        if ((target & 1) || (second & ~3u) == latched) return false;
+        f.pc = target;
+        f.cost[0] = f.cost[1] = 0;
+        f.host[1] = nullptr;
+        if (!(f.host[0] = page(target, f.cost[0]))) return false;
+        if (second & 0xFFF) { f.cost[1] = f.cost[0]; f.host[1] = f.host[0]; return true; }
+        return (f.host[1] = page(second, f.cost[1])) != nullptr;
+    }
+    // No software trap nor catchpoint is set (the debugger's, tested by the
+    // exceptions alone)
+    bool pomNoTrapWatch() const { return debugger.swTraps.traps.empty() && !debugger.catchpoints.elements(); }
+    // ... made, as fullPrefetch() does: the words, the latch, and what the
+    // misses cost (ICache::fill(), its longword from the page proved).
+    // `handler`: pomNative030Handler()'s
+    int pomNative030Flow(PomFlow030& f, bool handler = false) {
+        u32* const cached = pomICache.data;
+        u8* const valid = reinterpret_cast<u8*>(cached) + PomICache030::kValid;
+        const u32 super = u32(bool(reg.sr.s));
         int penalty = 0;
-        for (u32 i = 0; i < 2; i++) {
-            if (iCache.served(target + 2 * i, reg.sr.s, words[i])) continue;
-            bool bus = false;
-            u32 phys = 0;
-            words[i] = iCache.fetch(target + 2 * i, bus, phys);
-            if (bus) penalty += int(cost[i]);
+        u32 at = 1, v = 0;
+        if (handler) {
+            const u8* p = f.host[0] + (f.pc & 0xFFF);
+            f.words[0] = u16(p[0] << 8 | p[1]);
         }
+        for (u32 i = handler; i < 2; i++) {
+            const u32 a = f.pc + 2 * i;
+            if (at != (a & ~3u)) {
+                at = a & ~3u;
+                const u32 slot = a >> 2 & 63, tag = (a & ~0xFFu) | super;
+                u32& held = cached[PomICache030::kTags / 4 + (slot >> 2)];
+                if (valid[slot] && held == tag) v = cached[slot];
+                else {
+                    std::memcpy(&v, f.host[i] + (at & 0xFFF), 4);
+                    v = __builtin_bswap32(v);
+                    if (held != tag) { std::memset(valid + (slot & ~3u), 0, 4); held = tag; }
+                    cached[slot] = v;
+                    valid[slot] = 1;
+                    penalty += int(f.cost[i]);
+                }
+            }
+            f.words[i] = u16(a & 2 ? v : v >> 16);
+        }
+        *pomICache.latchAddr = at;
+        *pomICache.latchData = v;
         return penalty;
     }
     // pomNativeExit() for the 68030: `latch` is the longword at pc, the last

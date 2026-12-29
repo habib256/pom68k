@@ -655,16 +655,18 @@ other instruction to Moira. `native040` compiles the runs of instructions
 `direct040` executes to host code. On the Quadra 605 bench, in the release
 configuration, `native040` takes 68 % less time than `direct040` over 3 000
 frames and 40 % less over 8 000 on the x86-64 host (22 December 2026), and
-took 66 % and 36 % less on the M4 (24 December 2026); it is `auto`'s
-choice since 25 December 2026. It is not compiled into the Windows package or the Universal
-macOS package, and an explicit request for it there prints a warning and
-falls back to `auto`. `threaded` is the portable floor, always compiled in.
+took 66 % and 36 % less on the M4 (24 December 2026; 17 % less again over
+8 000 frames since 29 December); it is `auto`'s
+choice since 25 December 2026. It is not compiled into the Windows package,
+where an explicit request for it prints a warning and falls back to
+`auto`; the Universal macOS package has it since 29 December 2026. `threaded` is the portable floor, always compiled in.
 
 `native030` does the same for the 68030, its instruction and data caches
-included. On an M4 it takes 15 to 47 % less time than the interpreter,
+included. On an M4 it took 15 to 47 % less time than the interpreter,
 depending on the Macintosh and the length of the run (nine boards, 28 December
-2026). It is on request on x86-64, where no host has measured it yet, and
-absent from the packages that lack `native040`.
+2026), and on the LC II bench takes 60 to 67 % less since 29 December. It is
+on request on x86-64, where no real host has measured it yet, and absent from
+the Windows package.
 
 POM68K 0.3.5 ran 68030 and 68040 guests through native `a64` (AArch64) and
 `x64` (x86-64) code generators written for the previous CPU core, and

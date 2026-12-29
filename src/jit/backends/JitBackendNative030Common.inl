@@ -72,6 +72,7 @@
     static uint8_t* storePage(CpuSeam* c, uint32_t ea, uint32_t span) {
         if ((ea ^ (ea + span - 1)) >> 12) return nullptr;
         auto& e = self(c)->stores_[ea >> 12 & (kStores030 - 1)];
+        if (e.page == ea >> 12 && c->pomHolds030(e)) [[likely]] return reinterpret_cast<uint8_t*>(e.delta + ea);
         CpuSeam::PomPage030 n;
         if (!c->pomNative030Store(ea, n)) return nullptr;
         e = n;
@@ -97,6 +98,7 @@
         if (load) {
             if ((ea ^ (ea + span - 1)) >> 12) return 0;
             // (counted: a list may end the address space)
+            if (c->pomNative030DataReady() && c->pomNative030ReadsPage(ea)) return 1;
             uint32_t at = ea & ~3u;
             for (uint32_t k = ((ea & 3) + span + 3) >> 2; k; k--, at += 4)
                 if (!c->pomNative030Read(at, 4, self(c)->ports_.data(), false)) return 0;
@@ -136,14 +138,26 @@
 
     // (`between`: pomNative030Target()'s; odd, there is none)
     static bool target030(CpuSeam* c, uint32_t target, uint32_t between = 1) {
-        Flow& f = self(c)->flow_;
-        f.pc = target;
-        return c->pomNative030Target(target, self(c)->ports_.data(), f.cost, between);
+        auto* b = self(c);
+        return c->pomNative030Target(target, b->flow_, between,
+                                     [=](uint32_t at, uint32_t& cost) { return b->codePage(*c, at, cost); });
+    }
+    // A code page as it was last proved, its ATC entry unchanged; else asked
+    // for (CpuSeam::pomNative030Page())
+    const uint8_t* codePage(CpuSeam& cpu, uint32_t at, uint32_t& cost) {
+        CpuSeam::PomPage030& code = codes_[at >> 12 & (kCodes030 - 1)];
+        if (code.page == at >> 12 && cpu.pomHolds030(code)) [[likely]] {
+            cost = code.unused;
+            return reinterpret_cast<const uint8_t*>(code.delta + (at & ~0xFFFu));
+        }
+        const moira::AtcEntry* entry;
+        const uint8_t* page = cpu.pomNative030Page(at, ports_.data(), cost, &entry);
+        if (page) { cpu.pomKeep030(code, at & ~0xFFFu, page, entry); code.unused = cost; }
+        return page;
     }
     static uint64_t jumpProof(CpuSeam* c, uint32_t target, uint32_t between) { return target030(c, target, between); }
     static int jumpMake(CpuSeam* c, uint32_t) {
-        Flow& f = self(c)->flow_;
-        return c->pomNative030Flow(f.pc, f.cost, f.words);
+        return c->pomNative030Flow(self(c)->flow_);
     }
     static uint64_t callProof(CpuSeam* c, uint32_t target, uint32_t between) {
         if (!target030(c, target, between)) return 0;
@@ -156,6 +170,32 @@
         for (int k = 0; k < 4; k++) p[k] = uint8_t(next >> (24 - 8 * k));
         c->pomNative030Cache(sp, 4, next);
         return jumpMake(c, 0);
+    }
+    // An A-line trap taken in supervisor mode, as execException() takes it
+    // [B] MC68030UM 8.1: a four-word frame, the vector, the handler. The
+    // vector's longword shares no cache entry with the frame, whose writes
+    // could change or drop it.
+    static uint64_t trapProof(CpuSeam* c, uint32_t pc0) {
+        auto* b = self(c);
+        const auto& r = c->pomReg();
+        const uint32_t sp = r.sp - 8, vector = (r.vbr & ~1u) + 4 * 10;
+        if (!r.sr.s || ((sp | vector) & 1) || (((vector >> 2) - (sp >> 2)) & 63) < 3 || (vector & 3) || !c->pomNoTrapWatch()) return 0;
+        const uint64_t v = c->pomNative030Read(vector, 4, b->ports_.data(), false);
+        if (!v || !c->pomNative030Handler(uint32_t(v), b->flow_, (pc0 + 2) & ~3u,
+                                           [=](uint32_t at, uint32_t& cost) { return b->codePage(*c, at, cost); })) return 0;
+        return (b->span_ = storePage(c, sp, 8)) != nullptr;
+    }
+    static int trapMake(CpuSeam* c, uint32_t pc0) {
+        auto* b = self(c);
+        auto& r = c->pomReg();
+        const uint32_t sr = c->getSR(), sp = r.sp -= 8;
+        auto put = [&](uint32_t at, uint32_t v) {
+            b->span_[at] = uint8_t(v >> 8); b->span_[at + 1] = uint8_t(v);
+            c->pomNative030Cache(sp + at, 2, v & 0xFFFF);
+        };
+        put(6, 4 * 10); put(2, pc0 >> 16); put(4, pc0); put(0, sr);
+        c->pomNative030Read((r.vbr & ~1u) + 4 * 10, 4, b->ports_.data());
+        return c->pomNative030Flow(b->flow_, true);
     }
     // 1 + the penalty, 0 a refusal
     static uint64_t returnFlow(CpuSeam* c) {
@@ -175,6 +215,7 @@
         const uint32_t prev = p.prev == 0 ? p.prevPc0
                             : (p.prev == 2 && iters) ? p.lastPc0 : c->pomReg().prev_pc0;
         if (p.stale) self(c)->stale_ = true;
+        if (p.srSet) c->pomArmIrqCheck();
         const int k = int(p.count + iters * p.loopLen);
         if (p.words) {               // a target only the run knew (call030())
             const Flow& f = self(c)->flow_;
@@ -224,12 +265,37 @@
         b->cur_ = s.rec;
         return s.rec->entry;
     }
+    // An exit to a target only the run knew, when a run starts there that
+    // enterPage() would enter with the page as it was last proved: gone on to
+    // as by a link, the state left in the registers and in `chain_`. Null:
+    // leave() is asked.
+    static const void* hop(CpuSeam* c, uint32_t iters, uint32_t penalty, const PostRec* p) {
+        auto* b = self(c);
+        const Flow& f = b->flow_;
+        const Slot& s = b->slots_[(f.pc >> 1) & (kSlots - 1)];
+        RunRec* const r = s.rec;
+        if (s.pc0 != f.pc || !r || !r->code || r->skip) return nullptr;
+        const CpuSeam::PomPage030& code = b->codes_[f.pc >> 12 & (kCodes030 - 1)];
+        if (code.page != f.pc >> 12 || !c->pomHolds030(code) || code.unused != r->cost || r->mode != b->cur_->mode ||
+            (uint32_t(f.words[0]) << 16 | f.words[1]) != r->queue || *c->pomICache.latchData != r->latch) return nullptr;
+        Chain& h = b->chain_;
+        h.carry += p->count + iters * p->loopLen;
+        h.pend = p;
+        h.pendPen = penalty;
+        h.pc = f.pc; h.words[0] = f.words[0]; h.words[1] = f.words[1];
+        h.page = reinterpret_cast<const uint8_t*>(code.delta + (f.pc & ~0xFFFu));
+        c->pomReg().prev_pc0 = p->pc0Done;
+        b->cur_ = r;
+        return r->entry;
+    }
     // A run of a chain refused at its first instruction: the exit of the one before
     static const void* leaveNone(CpuSeam* c, uint32_t, uint32_t, uint32_t, const PostRec*, const void*) {
         auto* b = self(c);
         Chain& h = b->chain_;
         RunRec* to = b->cur_;
         if (h.pend) {
+            // (the refused instruction may have asked for a target of its own)
+            if (h.pend->words) { b->flow_.pc = h.pc; b->flow_.words[0] = h.words[0]; b->flow_.words[1] = h.words[1]; }
             exit030<false>(c, 0, 0, h.pendPen, h.pend);
             if (Link* l = h.pend->link) {
                 to = l->to;

@@ -42,8 +42,9 @@ if(POM68K_JIT_NATIVE040)
              --irq-timed --slices 200 --seeds 100)
     set_tests_properties(jit_program_fuzz_040_native040_debt_test PROPERTIES LABELS "jit;unit" TIMEOUT 1800
                          ENVIRONMENT "POM68K_JIT_BACKEND=native040;POM68K_JIT_HOT=1")
-    # --fullext: a run ends in front of a full-format operand (extOk), and
-    # direct040 steps it; the set fails unless it formed some
+    # --fullext: full-format operands, made by the runs
+    # (JitBackendNativeAux.inl) or stepped by direct040; the set fails
+    # unless direct040 formed some
     add_test(NAME jit_program_fuzz_040_native040_fullext_test COMMAND jit_program_fuzz --model 40 --batch --fullext
              --ext --mmu --slices 200 --seeds 200)
     set_tests_properties(jit_program_fuzz_040_native040_fullext_test PROPERTIES LABELS "jit;unit" TIMEOUT 1800

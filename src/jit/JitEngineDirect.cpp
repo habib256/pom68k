@@ -49,7 +49,7 @@ void Engine::runDirectWindow(int64_t clockTarget) {
     uint32_t n = 0, direct = 0;
     cpu_.pomDirectTarget = clockTarget;
     while (cpu_.getClock() < clockTarget) {
-        if (!cpu_.pomJitIdle()) { stats_.bump(Exit::CpuFlags); break; }
+        if (!cpu_.pomJitIdle() && !cpu_.pomSettleIrqCheck()) { stats_.bump(Exit::CpuFlags); break; }
         if (!histo_.empty()) [[unlikely]] histo_[cpu_.getIRD()]++;
         if (const int k = directStep_(cpu_)) { direct += uint32_t(k); continue; }
         cpu_.pomDirectExecute();

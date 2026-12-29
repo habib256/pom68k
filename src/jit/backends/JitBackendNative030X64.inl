@@ -39,6 +39,33 @@
         a.aluRR(AOp::OR, Sz::L, XReg::RAX, XReg::RCX);
     }
 
+    // What is the run's own: the engine and a link enter here
+    static void entry030(Asm& a) {
+        a.aluRR(AOp::XOR, Sz::L, kIters, kIters);
+        a.aluRR(AOp::XOR, Sz::L, kPen, kPen);
+    }
+    // The exit of post `p` through its link, else past this code (the
+    // AArch64 emitter's comment)
+    void follow(Asm& a, const PostRec& p) const {
+        Label& none = *a.fresh();
+        a.movRI64(XReg::RCX, reinterpret_cast<uint64_t>(&p.link->target));
+        a.movRM(Sz::Q, XReg::RCX, x64::mem(XReg::RCX, 0));
+        a.testRR(Sz::Q, XReg::RCX, XReg::RCX); a.jcc(Cc::E, none);
+        a.movRI64(T9, reinterpret_cast<uint64_t>(&chain_));
+        if (p.loopLen) {
+            a.movRI(XReg::RAX, p.loopLen); a.imulRR(XReg::RAX, kIters);
+            a.aluMR(AOp::ADD, Sz::L, x64::mem(T9, offsetof(Chain, carry)), XReg::RAX);
+        }
+        a.aluMI(AOp::ADD, Sz::L, x64::mem(T9, offsetof(Chain, carry)), int32_t(p.count));
+        if (p.pen) a.movMR(Sz::L, x64::mem(T9, offsetof(Chain, pendPen)), kPen);
+        else a.movMI(Sz::L, x64::mem(T9, offsetof(Chain, pendPen)), 0);
+        a.movRI64(XReg::RAX, reinterpret_cast<uint64_t>(&p));
+        a.movMR(Sz::Q, x64::mem(T9, offsetof(Chain, pend)), XReg::RAX);
+        stFI(a, L_.prevPc0, 4, int32_t(p.pc0Done));
+        a.jmpR(XReg::RCX);
+        a.bind(none);
+    }
+
     // The fetches of one instruction (the AArch64 emitter's comment): all of
     // them proved, else to `stale` with nothing changed, then made; true:
     // their penalty is in r13. eax, ecx, edx, edi.
@@ -414,6 +441,26 @@
             callAbs(a, reinterpret_cast<uint64_t>(&returnFlow));
             refused();
             a.leaRM(kPen, x64::mem(XReg::RAX, -1));
+            return;
+        }
+        if (it.aux) {
+            const Aux& x = *it.aux;
+            auxCall(a, it, reinterpret_cast<uint64_t>(&auxProof));
+            refused();
+            if (x.trap) {
+                a.movRI(kAddr, x.pc0);
+                cpuArg(a);
+                callAbs(a, reinterpret_cast<uint64_t>(&trapMake));
+                a.movRR(Sz::L, kPen, XReg::RAX);
+                return;
+            }
+            const bool pen = x.src.words && fetches(a, s, f, it.pc0 + 4, x.src.words, stale);
+            if (x.src.ptr && !x.src.prog) auxCall(a, it, reinterpret_cast<uint64_t>(&auxMake));
+            a.movRI(kAddr, x.next);
+            cpuArg(a);
+            callAbs(a, x.push ? reinterpret_cast<uint64_t>(&callMake) : reinterpret_cast<uint64_t>(&jumpMake));
+            if (pen) a.aluRR(AOp::ADD, Sz::L, kPen, XReg::RAX); else a.movRR(Sz::L, kPen, XReg::RAX);
+            if (it.extra) a.aluRI(AOp::ADD, Sz::L, kPen, it.extra);
             return;
         }
         const bool push = d.op != Op::Jmp;

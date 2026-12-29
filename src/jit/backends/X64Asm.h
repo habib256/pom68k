@@ -233,6 +233,9 @@ public:
     void leaRM(Reg dst, const Mem& m) {
         rex(Sz::Q, dst, m.base); db(0x8D); modrm(dst, m);
     }
+    void leaL(Reg dst, Label& l) {                  // dst = the address of l (RIP-relative)
+        rex(Sz::Q, dst, 0); db(0x8D); db(uint8_t(((dst & 7) << 3) | 5)); rel32(l);
+    }
     // [base + index*scale + disp] — used for the data-window host pointer.
     void leaIdx(Reg dst, Reg base, Reg index, int scale, int32_t disp) {
         uint8_t r = 0x48;

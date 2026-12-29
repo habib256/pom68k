@@ -12,7 +12,9 @@
 //
 // A run holds register instructions, LEA, data reads and writes through the
 // emulated data cache (MOVE, MOVEM, CLR, the ALU both ways, PEA, LINK.W,
-// UNLK), and the branches: a Bcc not taken goes on, a BRA is followed, a taken
+// UNLK), what JitBackendNativeAux.inl makes through C++ (writes to SR, bits
+// and immediates in memory, CMPM, PC-relative and full-format operands, the
+// A-line trap), and the branches: a Bcc not taken goes on, a BRA is followed, a taken
 // Bcc or DBcc ends it or loops it; BSR, JSR, JMP and RTS end it, at any
 // target. Not BFxxx Dn, nor DBcc's two exits, which charge before their last
 // fetch. Every word compiled lies in the 4 KB logical page of its first
@@ -37,7 +39,7 @@
 //     before the instruction (RunRec::pageless). Nothing in a run
 //     changes any of these: its data reads change nothing but the data
 //     cache (below), and a device runs only from the deadline handler, after
-//     which it returns, or goes on (AArch64, leaveDue()) once they are asked
+//     which it returns, or goes on (leaveDue()) once they are asked
 //     again. A store changes memory (a longword is compared where
 //     it is fetched, so after it) and the data cache; one into the
 //     instruction's own fetches is refused.
@@ -57,9 +59,13 @@
 //     (CpuSeam::pomNative030Target()), or held by the instruction cache, in
 //     a line the instruction's own last fetch does not take; both before the
 //     push or the pop.
-//   * another run (AArch64, kChain): entered from an exit of this one under
+//   * another run (kChain): entered from an exit of this one under
 //     the same proof, its queue, latch, cost and data cache mode equal to
-//     what this one leaves (Link), or through enterPage() after a call.
+//     what this one leaves (Link; after a call, hop(), its page as last
+//     proved), or through enterPage().
+//   * an A-line trap: supervisor mode, the frame in one page a store takes,
+//     the vector's longword a provable read that shares no cache entry with
+//     the frame, no software trap nor catchpoint set (trapProof()).
 //   * the supervisor bit: read at entry, part of every tag.
 //   * the batched charge and no trace, as native040.
 // Stored at the exit alone: the counters, the queue, the latch, readBuffer,

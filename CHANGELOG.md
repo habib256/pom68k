@@ -635,6 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-29 (second) — `native030` and `native040` keep what still left their runs: LC II bench −38 %, Quadra 605 bench −17 % in a day; x86-64 goes from run to run, and the Universal macOS package has both](#2026-12-29-jit-leftovers)
 - [2026-12-29 — The file browsers list past a dangling link, so `/Volumes` shows on macOS; the guest agent is written into a user's disk only on request, and quits where POM68K is not running](#2026-12-29-issues-1-2)
 - [2026-12-28 (second) — `native040` jumps from run to run on AArch64: 4 % off the Quadra 605 bench](#2026-12-28-native040-links)
 - [2026-12-28 — `native030` goes from run to run without leaving its code, runs with the data cache off, and is the default on 68030 Macs on AArch64: 15 to 47 % under the interpreter on nine boards](#2026-12-28-native030-auto)
@@ -1538,6 +1539,75 @@ Newest first.
 - **2026-07-14** — [M4.5: SingleStepTests/680x0 — 1 000 058 / 1 000 060](#2026-07-14--m45-singlesteptests680x0--1-000-058--1-000-060)
 - **2026-07-14** — [M4 complete: cycle-accurate boot hardware](#2026-07-14--m4-complete-cycle-accurate-boot-hardware)
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
+
+---
+
+<a id="2026-12-29-jit-leftovers"></a>
+## 2026-12-29 (second) — `native030` and `native040` keep what still left their runs: LC II bench −38 %, Quadra 605 bench −17 % in a day; x86-64 goes from run to run, and the Universal macOS package has both
+
+The profile named the work: instructions the runs did not hold cost thirty
+times theirs in leaving, Moira's handler and entering again, and on the LC II
+a third of the time went to proving data accesses.
+
+**What changed.**
+
+- **From run to run on x86-64**, both families: the links of 2026-12-28,
+  until then in the AArch64 emitter only. One link per exit; a return or a
+  computed jump of the 68040 finds its run in a table by address.
+- **The interrupt check after a write to SR.** Moira asks for one, and the
+  engine gave the next instruction to it. When nothing is pending the check
+  is settled at the boundary (`CpuSeam::pomSettleIrqCheck()`).
+- **Instructions made through C++** (`JitBackendNativeAux.inl`): writes to
+  SR and MOVE SR,-(An), bits, immediates and quick counts in memory, CMPM,
+  PC-relative and full-format operands, JSR and JMP through them. Each is a
+  proof that changes nothing, then the fetches, then the effect.
+- **The 68030's memory path.** A data cache miss, a cached write and the two
+  fetches of a change of flow read host memory in the page as it was last
+  proved; Moira's `translate()`, `DCache::write()` and `ICache::fetch()`
+  are no longer called for them. The page a call pushes to is remembered too.
+- **`hop()`**: a call, a return or a jump of the 68030 goes on to the run at
+  its target with the state still in registers, as a link does.
+- **A-line traps** of the 68030 in supervisor mode: frame, vector, handler.
+  The handler's first word is a bus read past the instruction cache, as
+  `jumpToVector()` makes it.
+- **The 68040's fetch window** moves to another page in host code, among
+  those already proved (`CpuSeam::pomDirectWindowTo()`).
+- **The Universal macOS build** had only the portable backends, its two
+  architectures matching neither test in `Pom68kJitStage.cmake`. It has the
+  native ones, one emitter a slice.
+
+**Speed**, M4, LTO and native tuning, the binaries of this morning
+(`2b2acdc6`) and of now in turn, three runs each, medians; fingerprints
+equal to the interpreter's:
+
+| Bench | Interpreter | This morning | Now | Against this morning |
+|---|---:|---:|---:|---:|
+| LC II, 3 000 frames | 6.73 s | 3.78 s | 2.67 s | −29.5 % |
+| LC II, 9 000 | 19.59 s | 10.42 s | 6.48 s | −37.8 % |
+| Quadra 605, 3 000 | 5.34 s | 1.04 s | 1.00 s | −3.9 % |
+| Quadra 605, 8 000 | 18.82 s | 7.63 s | 6.30 s | −17.4 % |
+
+The load was near 3 throughout, over the harness's bar of 2.5. In the plain
+build, step by step on the LC II at 9 000 frames: the instructions through
+C++ −8 %, the memory path −19 %, `hop()` −8 %, the remembered store page
+−5 %, the A-line trap −6 %.
+
+**x86-64 has no speed claim.** Under Rosetta the LC II bench takes 38 % less
+time than the interpreter and the Quadra 605 bench 69 % less at 3 000 frames,
+but Rosetta translates the emitted code again, and it is not a host users
+have. `auto` keeps the interpreter for the 68030 there.
+
+**Proof.** The 27 native gates on AArch64 and, under Rosetta, on x86-64, with
+the board locksteps, which are thus run on that emitter for the first time.
+`jit_run030_test` runs the new cases on both, and in each slice of a
+Universal binary: the instructions through C++ at four alignments, with each
+data cache mode and the MMU; the A-line trap with its vector at every place
+of the cache, stale or not, its handler over a page's end or in the longword
+the latch holds. `jit_program_fuzz`: 9 000 fresh programs in six sets. Of 18
+mutations of the memory path, `hop()` and the trap, 15 are found, four of
+them after cases were added. The three left change nothing a case can reach:
+the frozen data cache (such a run is not entered), the miss cost `hop()`
+compares, and its count of a loop's laps (no loop ends on a call).
 
 ---
 

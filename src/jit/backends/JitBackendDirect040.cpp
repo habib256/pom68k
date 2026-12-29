@@ -86,6 +86,9 @@ enum class Op : uint8_t {
     BitFieldD, Move16,
     // MOVE #imm,-(An) and MOVE #imm,(d16,An) (not a run's)
     StImm,
+    // What a native run makes through C++ (JitBackendNativeAux.inl; decode()
+    // never returns it)
+    Aux,
     // MULU.W/MULS.W on Dn or #imm (not a run's: native040 does not claim it)
     MulW
 };
@@ -1472,7 +1475,7 @@ private:
     // goes to execute(). Every refusal is decided before the first state change.
     static DirectRun handler(Op op) {
         switch (op) {
-            case Op::Replay: return &refuse;
+            case Op::Replay: case Op::Aux: return &refuse;
             case Op::BccB: return &runBranch<Op::BccB>;
             case Op::BccW: return &runBranch<Op::BccW>;
             case Op::Dbcc: return &runDbcc;

@@ -462,6 +462,93 @@ void partCore() {
     }
 }
 
+// ── The window moved by a native run (CpuSeam::pomDirectWindowTo()) ────
+// It serves what the next fetch of the core would, or leaves everything as
+// it is. Each guard alone decides one of the cases below.
+class SeamCpu : public BoardCpu {
+public:
+    static constexpr u32 kNarrowLo = 0x40000, kNarrowHi = 0x50000;
+    moira::u8 dsack(u32 a) const override {
+        return a >= kNarrowLo && a < kNarrowHi ? moira::DSACK_16 : moira::DSACK_32;
+    }
+    void window(u32 page, bool atc) {
+        fetchWindow = {ram.data() + page, page, 0xFFF, mmu.mmu040.epoch, bool(reg.sr.s), atc, false};
+    }
+    void page(u32 logical, u32 phys, bool super, u32 status = moira::MMUSR040_RESIDENT) {
+        mmu.mmu040.atcInsert(logical, super ? 6 : 2, phys, status);
+    }
+    // The physical address the window serves `pc` from; ~0 when refused
+    u32 to(u32 pc) {
+        const moira::FetchWindow old = fetchWindow;
+        const u64 bus = codeReads;
+        const auto icounter = mmu.mmu040.icounter;
+        const u32 epoch = mmu.mmu040.epoch;
+        const bool ok = pomDirectWindowTo(pc);
+        CHECK(codeReads == bus && mmu.mmu040.icounter == icounter && mmu.mmu040.epoch == epoch,
+              "windowTo $%X changed the bus or the MMU", pc);
+        if (!ok) {
+            CHECK(fetchWindow.host == old.host && fetchWindow.base == old.base, "windowTo $%X: refused, window moved", pc);
+            return ~0u;
+        }
+        CHECK(fetchWindow.super == bool(reg.sr.s) && fetchWindow.epoch == epoch, "windowTo $%X: a window the core would not use", pc);
+        return u32(fetchWindow.host - ram.data()) + (pc - fetchWindow.base);
+    }
+};
+
+void partWindowTo() {
+    auto is = [](const char* what, u32 got, u32 want) {
+        CHECK(got == want, "windowTo, %s: $%X, expected $%X", what, got, want);
+    };
+    SeamCpu c;
+    build(c, Case{});
+    c.setFetchWindow(true);
+    c.reset();
+    c.setSR(0x2700);
+    c.closeFetchWindow();                           // (reset() prefetched)
+    is("no window open", c.to(0x10000), ~0u);
+    c.window(0x4000, false);
+    is("translation off", c.to(0x10010), 0x10010);
+    is("the page's last word", c.to(0x10FFE), ~0u);
+    is("an odd address", c.to(0x10011), ~0u);
+    is("no host memory", c.to(0x70000), ~0u);
+    is("a narrower port", c.to(0x40000), ~0u);
+
+    c.setTC040(0x8000);
+    c.page(0x20000, 0x30000, true);
+    c.page(0x20000, 0x52000, false);
+    c.page(0x21000, 0x31000, true, moira::MMUSR040_RESIDENT | moira::MMUSR040_SUPERVISOR_ONLY);
+    c.page(0x21000, 0x31000, false, moira::MMUSR040_RESIDENT | moira::MMUSR040_SUPERVISOR_ONLY);
+    c.page(0x22000, 0x32000, true, 0);
+    c.window(0x4000, true);
+    is("supervisor page", c.to(0x20010), 0x30010);
+    is("no ATC entry", c.to(0x23000), ~0u);
+    is("a page not resident", c.to(0x22000), ~0u);
+    is("supervisor-only, supervisor", c.to(0x21000), 0x31000);
+    c.setSR(0);
+    is("the same page in user mode", c.to(0x20010), 0x52010);
+    is("supervisor-only, user", c.to(0x21000), ~0u);
+    c.setSR(0x2700);
+    is("back in supervisor mode", c.to(0x20010), 0x30010);
+    c.page(0x20000, 0x38000, true);                 // the entry is another
+    c.mmu.mmu040.atcFlush();
+    is("after a flush", c.to(0x20010), ~0u);
+    c.page(0x20000, 0x38000, true);
+    is("another frame", c.to(0x20010), 0x38010);
+    c.setITT0(0x0000C000);                          // $00xxxxxx transparent
+    c.window(0x4000, true);
+    is("a TT page from an ATC page", c.to(0x20010), ~0u);
+    c.window(0x4000, false);
+    is("a TT page from a TT page", c.to(0x20010), 0x20010);
+
+    c.setTC040(0);
+    c.window(0x4000, false);
+    is("the overlay's frame, down", c.to(0x50000), 0x50000);
+    c.window(0x4000, false);
+    c.overlay = true; c.pomJitMapMoved();
+    is("the overlay's frame, up", c.to(0x50000), ~0u);
+    std::printf("[fetch_window040] a native run's window  ok\n");
+}
+
 // ── Part 2: the Quadra 605 map and wrapper, synthetic ROM ──────────────
 #ifndef FETCH_WINDOW_CORE_ONLY
 
@@ -580,6 +667,7 @@ void partDuo280() {}
 
 int main() {
     partCore();
+    partWindowTo();
     partQ605();
     partDuo280();
     if (failures) {

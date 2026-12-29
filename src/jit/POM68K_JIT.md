@@ -187,6 +187,24 @@
 > (`CHANGELOG.md` 2026-12-28). `native040` has the links too on AArch64, the
 > entered run comparing its own words: 4 % (`CHANGELOG.md` 2026-12-28
 > (second)).
+>
+> **Both families (2026-12-29): what still left the runs.** (a) The x86-64
+> emitters go from run to run too. (b) The interrupt check an SR write asks
+> for is settled at the boundary when it finds nothing
+> (`CpuSeam::pomSettleIrqCheck()`), so the run after it is entered. (c)
+> Writes to SR, bit and immediate operations on memory, CMPM, PC-relative
+> and full-format operands are made by a run through C++
+> (`JitBackendNativeAux.inl`): a proof that changes nothing, the fetches,
+> then the effect. (d) On the 68030 an A-line trap in supervisor mode goes to
+> its handler in the run, and a call, a return or a jump goes on to the next
+> run while the registers stay loaded (`hop()`). (e) The 68030's data
+> cache misses, cached writes and changes of flow read host memory in the
+> page as it was last proved, without Moira's `translate()`. (f) On the
+> 68040 a call to another page moves the fetch window in host code among
+> those already proved, and a return finds its run in a table. Against the
+> tree of the same morning, M4, release configuration: LC II bench −29.5 %
+> at 3 000 frames and −37.8 % at 9 000, Quadra 605 bench −3.9 % at 3 000 and
+> −17.4 % at 8 000 (`CHANGELOG.md` 2026-12-29 (second)).
 
 A **second execution engine**, living beside the Moira interpreter and never
 in front of it. It is the default on the fully proved 68040 family **and,

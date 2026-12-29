@@ -414,6 +414,24 @@
             a.subImmW(22, 0, 1);
             return;
         }
+        if (it.aux) {
+            const Aux& x = *it.aux;
+            auxCall(a, it, reinterpret_cast<uint64_t>(&auxProof));
+            a.cbzX(0, refuseL);
+            if (x.trap) {
+                a.movW(1, x.pc0);
+                call(reinterpret_cast<uint64_t>(&trapMake));
+                a.movRegW(22, 0);
+                return;
+            }
+            const bool pen = x.src.words && fetches(a, s, f, it.pc0 + 4, x.src.words, stale);
+            if (x.src.ptr && !x.src.prog) auxCall(a, it, reinterpret_cast<uint64_t>(&auxMake));
+            a.movW(1, x.next);
+            call(x.push ? reinterpret_cast<uint64_t>(&callMake) : reinterpret_cast<uint64_t>(&jumpMake));
+            if (pen) a.addW(22, 22, 0); else a.movRegW(22, 0);
+            if (it.extra) a.addImmW(22, 22, unsigned(it.extra));
+            return;
+        }
         const bool push = d.op != Op::Jmp;
         uint32_t ext = 0;            // the words it fetches itself, before the push
         if (d.op == Op::Jsr || d.op == Op::Jmp) {

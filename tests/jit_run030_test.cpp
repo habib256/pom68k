@@ -784,10 +784,13 @@ void writeCases() {
         Rig r("writes, WA and FD change", s, writes(0x42, 0)); fill(r);
         r.sweep([&](int d) { r.both([&](Cpu& c) { c.setCACR(0x101 | (d / 16 & 1 ? 0x2000 : 0) | (d % 16 == 3 ? 0x200 : 0) | (d % 5 ? 0 : 0x800)); }); });
         r.finish(Native::Some); }
-    // User and supervisor under their own tags and function codes
+    // User and supervisor under their own tags and function codes (less its
+    // MOVE SR,D7, privileged: user mode would do nothing but take the trap)
     for (const int mmu : {0, 12}) {
         Setup s; s.cacr = 0x2101; s.mmu = mmu; s.slices = 420; s.at = kCode + 0x80;
-        Rig r(mmu ? "writes, mode flips, MMU" : "writes, mode flips", s, writes(0x42, 0)); fill(r);
+        Code c = writes(0x42, 0);
+        c[c.size() - 5] = 0x7E07;
+        Rig r(mmu ? "writes, mode flips, MMU" : "writes, mode flips", s, c); fill(r);
         r.sweep([&](int d) { if (d % 3 == 0) r.flipSuper(); }); r.finish(Native::Some); }
     // Over a page's end, the next page plain, protected, inhibited or a device's
     for (const int mmu : {0, 12, 13})
@@ -883,11 +886,13 @@ void movemCases() {
 void pendingCases() {
     // MOVEA.L #kData,A0; ADDQs; MOVE.L (A0),D0; ADD.L D0,D1
     const Code c = looped({0x207C, u16(kData >> 16), u16(kData), 0x5282, 0x5283, 0x2010, 0xD280});
-    for (const bool match : {true, false}) {
+    for (const int k : {0, 1, 2}) {               // (2: an interrupt check due as well)
+        const bool match = k != 1;
         Setup s; s.cacr = 0x101; s.at = kCode + 0x40;
-        Rig r(match ? "a completed read" : "a completed read, another PC", s, c);
+        Rig r(k == 2 ? "a completed read, SR written" : match ? "a completed read" : "a completed read, another PC", s, c);
         r.both([](Cpu& m) { m.put32(kData, 0x01020304); });
         r.sweep([&](int d) {
+            if (k == 2) r.both([](Cpu& m) { m.setSR(m.getSR()); });
             if (d % 2) r.both([&](Cpu& m) { m.completeRead(match ? s.at + 10 : 0x100, kData, 0x11110000u + u32(d)); });
         });
         r.finish(Native::Some); }
@@ -959,6 +964,23 @@ void callCases() {
                 });
                 // (a callee whose first word is a page's last begins outside the runs)
                 r.finish((f & 0xFFF) == 0xFFE ? Native::Some : Native::Most); }
+    // From run to run by a target known at run time: the word after the two
+    // of the queue changed, or the page's ATC entry gone while the cache holds
+    // those two and not the next
+    for (int k = 0; k < 2; k++)
+        for (const u32 off : {0u, 2u}) {
+            Setup s; s.cacr = 0x2101; s.mmu = 12; s.at = kCode + 0x40;
+            const u32 f = (k ? 0x1000 : 0x40) + off;                       // from s.at
+            Code c = {0x2E7C, 0x0001, 0x8000, 0x41FA, u16(f - 8), 0x5280, 0x5281, 0x4E90, 0x5282, 0x5283, 0x4840, 0x60E8};
+            c.resize(f / 2, 0x4E71);
+            c = c + Code{0x5284, 0x5285, 0x5286, 0x5287, 0x5284, 0x5285, 0x4E75, 0x4E71, 0x4E71};
+            Rig r((std::string(k ? "a callee, ATC flushed" : "a callee's third word changed") + (off ? ", +2" : "")).c_str(), s, c);
+            r.sweep([&](int d) {
+                if (!k) { r.patch(s.at + f + 4, d % 4 < 2 ? 0x5286 : 0x5486); r.clearICache(); return; }
+                r.clearEntry(s.at + f + 4 + 4 * (u32(d) % 2));
+                r.both([](Cpu& m) { m.mmu.mmu030.atcFlush(); });
+            });
+            r.finish(Native::Some); }
     // The callee's page inhibited, behind another port, or a device's
     for (int k = 0; k < 3; k++) {
         Setup s; s.cacr = 0x2101; s.at = kCode + 0x40;
@@ -1272,6 +1294,190 @@ void topCases() {
 
 }  // namespace
 
+// The instructions a run makes through C++ (JitBackendNativeAux.inl): bits,
+// immediates and quick counts in memory, CMPM, operands relative to the PC and
+// in the full format, a pointer in memory, JSR through one; and, `super`,
+// the status register's
+Code helped(u32 at, bool super) {
+    const u32 a = kData + at;
+    const u16 hi = u16(a >> 16), lo = u16(a);
+    Code c = {
+        0x43F9, hi, lo, 0x45F9, hi, u16(lo + 8), 0x7405,   // LEA a.L,A1; LEA a+8.L,A2; MOVEQ #5,D2
+        0x08D1, 0x0003, 0x059A, 0x0869, 0x0001, 0x0005,    // BSET #3,(A1); BCLR D2,(A2)+; BCHG #1,5(A1)
+        0x07E2, 0x08B9, 0x0007, hi, u16(lo + 0x30),        // BSET D3,-(A2); BCLR #7,a+$30.L
+        0x5291, 0x5769, 0x0006, 0x501A, 0x55A2,            // ADDQ.L #1,(A1); SUBQ.W #3,6(A1); ADDQ.B #8,(A2)+; SUBQ.L #2,-(A2)
+        0x0691, 0x1234, 0x5679, 0x0269, 0x0F0F, 0x0009,    // ADDI.L #,(A1); ANDI.W #,9(A1)
+        0x001A, 0x0081, 0x0AA2, 0x00FF, 0xFF00,            // ORI.B #,(A2)+; EORI.L #,-(A2)
+        0x0479, 0x0007, hi, u16(lo + 0x20),                // SUBI.W #7,a+$20.L
+        0xB589, 0xB549, 0xB509,                            // CMPM.L/.W/.B (A1)+,(A2)+
+        0x43F9, hi, lo, 0x45F9, hi, u16(lo + 0x108), 0xB589,   // ... two longwords for one line's place
+        0x43F9, hi, lo,
+        0x203A, 0xFFF0, 0xB0BA, 0xFFE8, 0x323B, 0x20E0,    // MOVE.L d(PC),D0; CMP.L d(PC),D0; MOVE.W d(PC,D2.W),D1
+        0x4ABA, 0xFFE1, 0x32BA, 0xFFD8, 0x237A, 0xFFD0, 0x0003,   // TST.L d(PC); MOVE.W d(PC),(A1); MOVE.L d(PC),3(A1)
+        0xD03B, 0x20C0, 0x31FA, 0xFFC8, 0x2468,            // ADD.B d(PC,D2.W),D0; MOVE.W d(PC),$2468.W
+        0x47FB, 0x2120, 0x0010,                            // LEA (16.W,PC,D2.W),A3
+        0x2031, 0x2320, 0x0002, 0xB3B1, 0x2320, 0x0008,    // MOVE.L (2.W,A1,D2.W*2),D0; EOR.L D1,(8.W,A1,D2.W*2)
+        0x2349, 0x0020, 0x2631, 0x2126, 0x0020, 0x0004,    // MOVE.L A1,32(A1); MOVE.L ([32,A1],D2.W,4),D3
+        0xD771, 0x0161, 0x0020, 0xB071, 0x0161, 0x0020,    // ADD.W D3,([32,A1]); CMP.W ([32,A1]),D0
+        0x41FA, 0x0010, 0x2348, 0x0024,                    // LEA rts(PC),A0; MOVE.L A0,36(A1)
+        0x4EB1, 0x0161, 0x0024, 0x6002, 0x4E75,            // JSR ([36,A1]); BRA.S over; rts: RTS
+        0x7A00, 0x4EFB, 0x5002, 0x5280,                    // MOVEQ #0,D5; JMP 2(PC,D5.W); ADDQ.L #1,D0
+    };
+    if (super)
+        c = c + Code{0x40E7, 0x007C, 0x0700, 0x46DF,       // MOVE SR,-(A7); ORI #$700,SR; MOVE (A7)+,SR
+                     0x40C7, 0x46C7, 0x027C, 0xF8FF, 0x5280,   // MOVE SR,D7; MOVE D7,SR; ANDI #$F8FF,SR; ADDQ.L #1,D0
+                     0x3E3C, 0x3700, 0x46C7, 0x5280, 0x3E3C, 0x2700, 0x46C7,   // the master stack and back: MOVE #$3700,D7; MOVE D7,SR ...
+                     0x0A7C, 0x0015, 0x5280, 0x46FC, 0x2700};  // EORI #$15,SR; ADDQ.L #1,D0; MOVE #$2700,SR
+    return looped(c);
+}
+
+void helpedCases() {
+    auto fill = [](Rig& r) {
+        r.both([](Cpu& c) { for (u32 i = 0; i < 0x2000; i += 2) c.put(kData + i, u16(i * 0x6D2B + 0x1357)); });
+    };
+    auto between = [](Rig& r, u32 at) {
+        return [&r, at](int d) {
+            r.both([&](Cpu& c) {
+                c.put(kData + at + 2 * (u32(d) % 24), u16(d * 0x1D3));
+                if (r.s.m040) return;
+                if (d % 4 == 1) c.setCACR(r.s.cacr | 0x800);
+                if (d % 4 == 2) c.setCACR(r.s.cacr | 8);
+                if (d % 4 == 3) { c.setCAAR(kData + at + 4 * (u32(d) % 13)); c.setCACR(r.s.cacr | 0x400); }
+            });
+        };
+    };
+    for (const u32 at : {0x40u, 0x41u, 0x42u, 0x43u}) {
+        for (const u32 cacr : {0x001u, 0x101u, 0x2101u})
+            for (const int mmu : {0, 12}) {
+                Setup s; s.cacr = cacr; s.mmu = mmu; s.slices = 420; s.at = kCode + 0x80 + (at & 2);
+                Rig r(("helped at +" + std::to_string(at) + (cacr == 1 ? ", no data cache" : cacr == 0x101 ? "" : ", WA") + (mmu ? ", MMU" : "")).c_str(),
+                      s, helped(at, true));
+                fill(r); r.sweep(between(r, at)); r.finish(Native::Some); }
+        Setup s; s.m040 = true; s.cacr = 0; s.slices = 420; s.at = kCode + 0x80 + (at & 2);
+        Rig r(("68040, helped at +" + std::to_string(at)).c_str(), s, helped(at, true));
+        fill(r); r.sweep(between(r, at)); r.finish(Native::Some);
+    }
+    for (const int mmu : {0, 12}) {
+        Setup s; s.cacr = 0x2101; s.mmu = mmu; s.slices = 420; s.at = kCode + 0x80;
+        Rig r(mmu ? "helped, mode flips, MMU" : "helped, mode flips", s, helped(0x42, false)); fill(r);
+        r.sweep([&](int d) { if (d % 3 == 0) r.flipSuper(); }); r.finish(Native::Some); }
+    // Over a page's end
+    for (int k = 0; k < 4; k++)
+        for (u32 back : {2u, 14u, 34u}) {
+            if (k == 3) back = 0x28 + (back >> 3);   // (the pointers stay in memory)
+            Setup s; s.cacr = 0x2101; s.mmu = 12; s.slices = 420; s.at = kCode + 0x80;
+            const u32 end = 0x1000u;
+            if (k == 1) s.wpData = kData + end;
+            if (k == 2) s.ciData = kData + end;
+            if (k == 3) s.port.device = kData + end;
+            static const char* n[] = {"plain", "write-protected", "cache-inhibited", "a device"};
+            Rig r((std::string("helped over a page, next ") + n[k] + ", -" + std::to_string(back)).c_str(), s, helped(end - back, true));
+            fill(r); r.sweep(between(r, end - back)); r.finish(Native::Some); }
+    // A bit of the program changed by itself: the instruction after, its own
+    // extension words, further on
+    for (const bool m040 : {false, true})
+        for (int k = 0; k < 6; k++) {
+            Setup s; s.m040 = m040; s.cacr = m040 ? 0 : 0x2101; s.at = kCode + 0x100;
+            // LEA s.at.L,A0; BCHG #1,d(A0), over the register of an ADDQ
+            Code c = looped({0x41F9, u16(s.at >> 16), u16(s.at), 0x0868, 0x0001, u16(13 + 2 * k), 0x5280, 0x5280, 0x5280,
+                             0x5280, 0x5280, 0x5280, 0x5280});
+            Rig r((std::string(m040 ? "68040, " : "") + "a bit of the run changed, word " + std::to_string(k)).c_str(), s, c);
+            r.sweep(); r.finish(Native::Some); }
+    // JSR (bd.L,PC), whose own words end where they take the target's line
+    // out of the cache, or not; another call, of the same target, brings the
+    // line back before each lap
+    for (u32 off = 0; off < 16; off += 2) {
+        Setup s; s.at = kCode + 0x100;
+        Code c(off / 2, 0x5280);
+        c = c + Code{0x4EBB, 0x0170, 0x0000, u16(0x110 - off - 2), 0x5281, 0x6000, u16(0x120 - off - 12)};
+        c.resize(0x110 / 2, 0x4E71);
+        c = c + Code{0x4E75, 0x4E71, 0x4E71, 0x4E71, 0x4E71, 0x4E71, 0x4E71, 0x4E71,
+                     0x61EE, 0x5282, 0x6000, u16(-0x126), 0x4E71, 0x4E71};   // BSR.S the RTS; ADDQ.L #1,D2; BRA the start
+        Rig r(("JSR over a line, +" + std::to_string(off)).c_str(), s, c);
+        r.sweep(); r.finish(Native::Some); }
+    // The status register's alone, the cache cleared before a slice that may
+    // begin on them (MOVE to SR fetches again what the latch holds), or in
+    // user mode, where each takes the trap
+    for (const u32 off : {0u, 2u})
+        for (int k = 0; k < 2; k++) {
+            Setup s; s.at = kCode + 0x100 + off;
+            Rig r((std::string("SR written, ") + (k ? "mode flips, +" : "clears, +") + std::to_string(off)).c_str(), s,
+                  looped({0x3E3C, 0x2700, 0x46C7, 0x5280, 0x3F07, 0x5281, 0x46DF, 0x5282, 0x007C, 0x0010, 0x5283, 0x40E7, 0x548F}));
+            r.sweep([&](int d) { if (!k) r.clearEntry(s.at + 4 * (u32(d) % 7)); else if (d % 3 == 0) r.flipSuper(); });
+            r.finish(Native::Some); }
+    // Operands relative to the PC, the code page's ATC entry gone while the
+    // instruction cache still serves the run
+    {   Setup s; s.mmu = 12; s.at = kCode + 0x100;
+        Rig r("PC-relative, ATC flushed", s, looped({0x5280, 0x5281, 0x203A, 0xFFF8, 0xD280, 0x5282, 0x323B, 0x00F0, 0xD481}));
+        r.sweep([&](int) { r.both([](Cpu& c) { c.mmu.mmu030.atcFlush(); }); }); r.finish(Native::Some); }
+    // Level 7 again and again: each is taken, the pins having left it between
+    for (const bool m040 : {false, true}) {
+        Setup s; s.m040 = m040; s.at = kCode + 0x100; if (m040) s.cacr = 0;
+        Rig r(m040 ? "68040, level 7 again" : "level 7 again", s, looped(kMixed));
+        r.both([](Cpu& c) { c.tick = [](Cpu& m, int n) { m.setIPL(n & 1 ? 0 : 7); }; });
+        r.sweep(); r.finish(Native::Some); }
+    // BRA to another page, ahead and back
+    for (const int mmu : {0, 12}) {
+        Setup s; s.mmu = mmu; s.at = kCode + 0xE00;
+        Code c = {0x5280, 0x6000, 0x0400 - 4, 0x4E71};
+        c.resize(0x400 / 2, 0x4E71);
+        c = c + Code{0x5281, 0x4840, 0x6000, u16(-0x406), 0x4E71, 0x4E71};
+        Rig r(mmu ? "BRA to another page, MMU" : "BRA to another page", s, c);
+        r.sweep([&](int d) { if (d % 5 == 0) r.clearICache(); }); r.finish(Native::Most); }
+}
+
+// A-line traps in a run: the frame, the vector through the data cache, the
+// handler's first word off the bus and the second through the instruction
+// cache; the frame popped, so that the handler goes on in runs
+void trapCases() {
+    constexpr u32 kVectors = kData + 0x800;
+    struct Shape { const char* name; u32 handler; };                       // its offset from the program's start
+    for (const Shape h : {Shape{"", 0x200}, Shape{", handler +2", 0x202}, Shape{", over a page", 0xEFE}, Shape{", next word", 0x0A}})
+        for (const u32 cacr : {0x001u, 0x101u, 0x2101u})
+            for (const int mmu : {0, 12}) {
+                if (h.handler == 0x0A && cacr == 0x101) continue;
+                Setup s; s.cacr = cacr; s.mmu = mmu;
+                // (the next word: in the longword the latch holds; over a page: the next one's port is wide)
+                s.at = (h.handler == 0xEFE && !mmu ? kFast - 0x1000 : kCode) + 0x100 + (h.handler == 0x0A ? 2 : 0);
+                // four instructions, the trap, and right behind it (popping the frame) the rest
+                Code c = {0x5280, 0x5281, 0x4840, 0xD280, 0xA0DD};
+                if (h.handler != 0x0A) c = looped(c);
+                c.resize(h.handler / 2, 0x4E71);
+                const Code body = {0x508F, 0x2C2F, 0xFFFA, 0x5282, 0x4842, 0xD486};   // ADDQ.L #8,A7; MOVE.L -6(A7),D6; ...
+                c = c + body;
+                c = c + Code{0x6000, u16(-int(2 * c.size() + 2)), 0x4E71, 0x4E71};
+                const u32 other = u32(c.size()) * 2;                       // a second handler
+                c = c + Code{0x5283, 0x508F, 0x5284};
+                c = c + Code{0x6000, u16(-int(2 * c.size() + 2)), 0x4E71, 0x4E71};
+                for (int k = 0; k < 3; k++) {
+                    static const char* n[] = {"", ", mode flips", ", vector inhibited"};
+                    if (k == 2 && (!mmu || h.handler != 0x200 || cacr != 0x2101)) continue;
+                    Setup t = s;
+                    if (k == 2) t.ciData = kVectors & ~0xFFFu;
+                    Rig r(("A-line" + std::string(h.name) + (cacr == 1 ? ", no data cache" : cacr == 0x101 ? "" : ", WA") +
+                           (mmu ? ", MMU" : "") + n[k]).c_str(), t, c);
+                    r.both([&](Cpu& m) {
+                        for (u32 i = 0; i < 0x200; i += 4) m.put32(kVectors + i, s.at + h.handler);
+                        m.setVBR(kVectors);
+                    });
+                    r.sweep([&](int d) {
+                        r.both([&](Cpu& m) {
+                            // the vector on every place of the cache, the frame on several; memory
+                            // changed behind it; entries dropped
+                            const u32 j = u32(d) / 8, at = kVectors + 4 * (j & 1 ? 36 + j / 2 % 9 : j * 5 % 64);
+                            m.setVBR(at + (d % 7 == 0));
+                            if (d % 3 == 0) m.setA(7, (d % 9 ? kStack - 0x40 : (kStack - 0x40) & ~0xFFFu) + 2 * (u32(d) % 11));
+                            if (d % 4 == 1) m.put32(at + 40, s.at + (d & 16 ? other : h.handler));
+                            if (d % 5 == 2) m.setCACR(s.cacr | 0x800);
+                            if (d % 5 == 4 || (h.handler == 0x0A && d % 2)) { m.setCAAR(s.at + h.handler + 2); m.setCACR(s.cacr | (d % 5 == 4 && d % 2 ? 8 : 4)); }
+                        });
+                        if (k == 1 && d % 2) r.flipSuper();
+                    });
+                    r.finish(Native::Some);
+                }
+            }
+}
+
 int main() {
     {   Rig probe("probe", Setup{}, looped(kMixed));
         if (std::string(probe.engine->backendName()) != "native030") {
@@ -1285,6 +1491,8 @@ int main() {
     branchCases();
     dataCases();
     writeCases();
+    helpedCases();
+    trapCases();
     movemCases();
     pendingCases();
     callCases();

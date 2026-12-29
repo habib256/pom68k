@@ -62,6 +62,11 @@
 //     a taken branch: on a 68040 nothing ever sets it (readInstr() tracks
 //     fetches below the 68040 only, MoiraDataflow_cpp.h), so it is
 //     {~0, ~0} at every boundary and the flush is an identity.
+//   * another run (kChain): its words compared by the entered run itself
+//     (linkIn040()), its window that of the exit's target, moved in host code
+//     among the windows proved before (CpuSeam::pomDirectWindowTo()).
+//   * what JitBackendNativeAux.inl makes through C++: its own proof, before
+//     anything of the instruction is changed.
 // (These are the 68040's; the 68030's are JitBackendNative030.inl's.)
 // Every quantity that is constant over a run (the program counters, the
 // prefetch queue's words, readBuffer, the function code, the penalty, the
@@ -97,19 +102,12 @@ constexpr bool nativeCompilable(Op o) {
     }
 }
 constexpr bool nativeTerminator(Op o) { return o == Op::BccB || o == Op::BccW || o == Op::Dbcc; }
-// BSR, JSR, JMP and RTS end a run (they never start one: a run is two items at least)
+// BSR, JSR, JMP and RTS end a run
 constexpr bool nativeCall(Op o) {
     return o == Op::BsrB || o == Op::BsrW || o == Op::BsrL || o == Op::Rts || o == Op::Rtd ||
            o == Op::Jsr || o == Op::Jmp;
 }
 constexpr size_t kNativeOps = size_t(Op::MulW) + 1;   // every Op: nativeStep indexes the table by any
-constexpr std::array<bool, kNativeOps> nativeStartableTable() {
-    std::array<bool, kNativeOps> t{};
-    for (size_t i = 0; i < kNativeOps; i++) t[i] = nativeCompilable(Op(i)) || nativeTerminator(Op(i));
-    return t;
-}
-
-constexpr std::array<bool, kNativeOps> kNativeStartable = nativeStartableTable();
 
 
 // native040's guest: direct040's
@@ -134,9 +132,10 @@ struct Guest040 {
     // Their fetches come from the core's fetch window; on a 68030 they go
     // through the instruction cache (JitBackendNative030.inl)
     static constexpr bool kICache = false;
-    // A shorter run that is no loop costs more to enter than it saves
-    static constexpr size_t kMinItems = 2;
-    static constexpr bool kCallStarts = false;
+    // One instruction pays its entry since a run is entered from another's
+    // exit (CHANGELOG 2026-12-29); an RTS or a JSR is often alone at its address
+    static constexpr size_t kMinItems = 1;
+    static constexpr bool kCallStarts = true;
     // The words a compilation reads
     struct Words {
         CpuSeam& cpu;
@@ -153,12 +152,14 @@ template <class G>
 class NativeBackend final : public Direct040Backend {
 public:
     NativeBackend() {
-        if constexpr (!G::kDirectSteps) {
+        {
             static const std::vector<uint8_t> table = [] {
                 std::vector<uint8_t> t(65536);
-                for (uint32_t o = 0; o < 65536; o++)
+                for (uint32_t o = 0; o < 65536; o++) {
+                    Aux x;
                     t[o] = G::compilable(decoded_[o].op) || G::terminator(decoded_[o].op) ||
-                           (G::kCallStarts && G::call(decoded_[o].op));
+                           (G::kCallStarts && G::call(decoded_[o].op)) || auxKind(uint16_t(o), x);
+                }
                 return t;
             }();
             startable_ = table.data();
@@ -265,6 +266,8 @@ private:
         uint8_t prev = 0;            // 0 prevPc0, 1 the CPU's, 2 lastPc0 after a back edge else the CPU's
         bool fclData = false;
         bool iplAfterCharge = false; // the instruction samples the IPL after its charge (BFxxx Dn)
+        bool srSet = false;          // it wrote SR: the interrupt check it asked for is due
+        int8_t extra = 0;            // 68040: what its indexed operand adds to the penalty
         // 68030 (exit030()):
         bool pen = false;            // the instruction looked a longword up: its penalty is in w22
         bool stale = false;          // left on a word that is not the snapshot's
@@ -272,7 +275,7 @@ private:
         uint32_t run = 0;            // the run's address (kChain)
         Link* link = nullptr;        // where it goes on (kChain)
     };
-    // ── From run to run (G::kICache, AArch64: kChain) ──
+    // ── From run to run (kChain) ──
     // An exit at an address of its page the compilation knows is a link: the
     // run that starts there, once tryRun() has entered it from here, is
     // jumped to directly. Both were compiled from the same words, the same
@@ -284,9 +287,20 @@ private:
         const void* target = nullptr;
         uint32_t pc = 0, queue = 0, latch = 0, cost = 0;
         uint8_t mode = 0;
-        uint8_t moved = 0;           // 68040, a target known at run time: how often `pc` changed
         RunRec* to = nullptr;
     };
+    // 68040, a target known at run time (RTS, JMP (An)): the runs by address,
+    // whatever exit goes there. The entry proves its words, as a link's does.
+    struct Jump {
+        uint32_t pc = 1, unused = 0;   // odd: empty
+        const void* target = nullptr;
+        RunRec* to = nullptr;
+        uint64_t pad = 0;
+    };
+    static constexpr uint32_t kJumps = 8192;
+    static_assert(sizeof(Jump) == 32, "the emitted lookup's layout");
+    static uint32_t jumpIndex(uint32_t pc) { return pc >> 1 & (kJumps - 1); }
+    std::vector<Jump> jumps_ = std::vector<Jump>(G::kICache ? 0 : kJumps);
     struct RunRec {
         const void* entry = nullptr; // where a link or leave030() enters it (kChain)
         std::vector<Link*> in;       // the links that lead here
@@ -381,6 +395,8 @@ private:
         for (Slot& s : slots_) s = Slot{};
         runs_.clear();
         links_.clear();
+        auxes_.clear();
+        for (Jump& j : jumps_) j = Jump{};
         want_ = nullptr;
         if (bufReady_) buf_.reset();
         bufHasRuns_ = false;
@@ -404,7 +420,7 @@ private:
         for (;;) {
             const DirectInstr& d = decoded_[cpu.getIRD()];
             int k = 0;
-            if (kNativeStartable[size_t(d.op)]) k = self->tryRun(cpu);
+            if (startable_[cpu.getIRD()]) k = self->tryRun(cpu);
             if (!k) {
                 if constexpr (kStats) opsLeft_[size_t(d.op)]++;
                 if (!d.run(cpu, d)) return done;
@@ -415,10 +431,10 @@ private:
         }
     }
 
-    // The same loop where the guest has no direct step (G::kDirectSteps): an
-    // instruction that starts no run is the engine's at once, told by one
-    // byte per opcode rather than by the decoded table.
+    // The opcodes a run may start on, one byte each
     static inline const uint8_t* startable_ = nullptr;
+    // The same loop where the guest has no direct step (G::kDirectSteps): an
+    // instruction that starts no run is the engine's at once.
     // Three instructions in four start no run on an LC II: this test is all
     // they pay, so the loop stays out of line (inlined here, its frame and
     // constants cost each of them 5 % of the interpreter's time)
@@ -518,6 +534,8 @@ private:
             rec->zeros = 0; rec->level = 0;
             if constexpr (kChain && !G::kICache) {
                 // (mode: its words are the memory's at the exit, which the link compares)
+                if (Jump& j = jumps_[jumpIndex(pc0)]; (j.pc != pc0 || j.target != rec->entry) && rec->code && rec->entry)
+                    j = {pc0, 0, rec->entry, rec, 0};
                 if (from && from->pc == pc0 && !from->target && rec->code && rec->entry &&
                     (from->mode || from->queue == (uint32_t(snapWord(rec->snap, pc0)) << 16 | snapWord(rec->snap, pc0 + 2)))) {
                     from->target = rec->entry;
@@ -581,15 +599,12 @@ private:
     std::array<CpuSeam::PomPage030, kStores030> stores_{};
     CpuSeam::PomKey030 pageKey_{};   // what they, and the pages read, were proved under
     // What a call, a return or a jump found at its target: the exit's state
-    struct Flow { uint32_t pc = 0, cost[2] = {}; uint16_t words[2] = {}; } flow_;
+    using Flow = CpuSeam::PomFlow030;
+    Flow flow_;
     uint8_t* span_ = nullptr;           // MOVEM's operand, proved
     static constexpr unsigned kCodes030 = 32;
     std::array<CpuSeam::PomPage030, kCodes030> codes_{};   // the runs' own pages (`unused`: a miss's cost)
-#if defined(__aarch64__)
     static constexpr bool kChain = true;
-#else
-    static constexpr bool kChain = false;
-#endif
     // What a chain of runs keeps outside its registers, from tryRun() on.
     // `pend`: the last run's exit, left to be made if the next one retires
     // nothing (null: the CPU's state is up to date, but for its clock).
@@ -601,12 +616,16 @@ private:
         const uint8_t* page = nullptr;     // the run's page (x27)
         int total = 0;                     // what the chain returns
         uint32_t cumD = 0;                 // 68040: the data cycles of the runs before this one
+        Jump* jump = nullptr;              // 68040: where `pend` went, when it had no link
+        uint32_t pc = 0;                   // 68030: ... its target and the words there (hop())
+        uint16_t words[2] = {};
     } chain_;
     std::deque<Link> mutable links_;       // stable addresses: the code holds them
     Link* want_ = nullptr;                 // the link the last exit left by, empty
     RunRec* cur_ = nullptr;                // the run entered through the CPU's state
     uint32_t staleRun_ = 0;                // where stale_ was found
-    mutable size_t entryAt_ = 0;           // RunRec::entry in the run being assembled, from its start
+    static constexpr size_t kNoEntry = ~size_t(0);
+    mutable size_t entryAt_ = kNoEntry;    // RunRec::entry in the run being assembled, from its start
     // The run's page in host memory when it can be entered now, else null
     const uint8_t* enterPage(CpuSeam& cpu, uint32_t pc0, RunRec& rec, Slot& s) {
         if (!cpu.pomNative030Ready()) return nullptr;
@@ -654,6 +673,8 @@ private:
         rec.code = nullptr;
         for (Link* l : rec.in) l->target = nullptr;
         rec.in.clear();
+        if constexpr (!G::kICache)
+            if (Jump& j = jumps_[jumpIndex(s.pc0)]; j.to == &rec) j = Jump{};
         s.heat = 0;
         if constexpr (kStats) st_.invalid++;
     }
@@ -665,6 +686,7 @@ private:
     }
 
     // ── Compilation ─────────────────────────────────────────────────────
+    struct Aux;
     struct Item {
         DirectInstr d;
         uint16_t op = 0;
@@ -675,6 +697,11 @@ private:
         unsigned firstExt = 0; // word index of its first extension word (from the snapshot's base)
         bool follow = false;   // a BRA the run follows to its target, the next item
         bool fclData = false;  // its last bus cycle is a data write (-(An) store)
+        // JitBackendNativeAux.inl
+        const Aux* aux = nullptr;
+        int extra = 0;         // added to its penalty
+        uint8_t prog = 0, dcyc = 0;   // its reads in program space, its data cycles (a JSR's push apart)
+        bool stores = false, srSet = false;
     };
     // What the CPU holds after an instruction: the exit stubs store it
     struct Post {
@@ -691,6 +718,8 @@ private:
         unsigned cumD = 0;         // data cycles since the iteration began, left to the exit
         bool fclData = false;      // FC pins left at user data, not user program
         bool iplAfterCharge = false; // BFxxx Dn: its charge precedes its last prefetch
+        bool srSet = false;        // PostRec
+        int extra = 0;
         bool pen = false, stale = false;   // 68030 (PostRec)
         bool links = false;        // kChain: an address of the page known here, the run's natural end
         uint32_t latch = 0;
@@ -714,6 +743,7 @@ private:
     // It accesses data, or writes some
     static bool stackOp(Op o) { return o == Op::Pea || o == Op::LinkW || o == Op::Unlk; }
     static bool dataOp(Op o) { return memoryOp(o) || stackOp(o) || (callOp(o) && o != Op::Jmp); }
+    static bool storesAny(const Item& it) { return storeOp(it.d.op) || it.stores; }
     static bool storeOp(Op o) {
         return o == Op::StMove || o == Op::ClrM || o == Op::Rmw || o == Op::MoveMM || o == Op::MovemStore ||
                o == Op::Pea || o == Op::LinkW || (callOp(o) && o != Op::Jmp && o != Op::Rts && o != Op::Rtd);
@@ -789,6 +819,19 @@ private:
         }
         return true;
     }
+    // An instruction the emitters write themselves, at `pc`
+    bool plainOk(const Words& mem, uint32_t pc, const DirectInstr& d, int i) const {
+        if (!compilable(d.op) && !terminator(d.op) && !(callOp(d.op) && (i > 0 || G::kCallStarts))) return false;
+        if (!mem.covers(pc, d.words)) return false;
+        if (memoryOp(d.op) && !nativeMode(d.mode)) return false;
+        if (d.op == Op::MoveMM && !nativeMode(d.dm)) return false;
+        if (!extOk(mem, pc, d)) return false;
+        // an empty list still reads ahead: Moira's
+        if (G::kICache && (d.op == Op::MovemLoad || d.op == Op::MovemStore) && !mem.peek(pc + 2)) return false;
+        if ((d.op == Op::BsrB || d.op == Op::BsrW || d.op == Op::BsrL || d.op == Op::Jsr || d.op == Op::Jmp) &&
+            (callTarget(mem, pc, d.op, mem.peek(pc)) & 1)) return false;
+        return true;
+    }
     static uint32_t callTarget(const Words& mem, uint32_t pc, Op o, uint16_t op) {
         auto ext = [&](unsigned k) { return mem.peek(pc + 2 + 2 * k); };
         if (o == Op::BsrB) return pc + 2 + uint32_t(int32_t(int8_t(op & 0xFF)));
@@ -846,8 +889,12 @@ private:
         for (int i = 0; i < kMaxInstrs; i++) {
             if (!mem.covers(pc, 1)) break;
             const uint16_t op = mem.peek(pc);
-            DirectInstr d = decode(op);
-            if (!compilable(d.op) && !terminator(d.op) && !(callOp(d.op) && (i > 0 || G::kCallStarts))) break;
+            Item it;
+            it.op = op; it.pc0 = pc;
+            it.d = decode(op);
+            const bool plain = plainOk(mem, pc, it.d, i);
+            if (!plain && !auxPlan(mem, pc, op, it)) break;
+            const DirectInstr& d = it.d;
             if (!mem.covers(pc, d.words + 2u)) break;   // its words and the two after
             // ... which do not end the address space: `next + 4` would be 0,
             // below every other bound of the snapshot
@@ -855,19 +902,13 @@ private:
             const uint32_t nlo = pc < lo ? pc : lo;
             const uint32_t nhi = pc + 2u * d.words + 4 > hi ? pc + 2u * d.words + 4 : hi;
             if ((nhi - nlo) / 2 > kMaxWords || !mem.covers(nlo, (nhi - nlo) / 2)) break;
-            if (memoryOp(d.op) && !nativeMode(d.mode)) break;
-            if (d.op == Op::MoveMM && !nativeMode(d.dm)) break;
-            if (!extOk(mem, pc, d)) break;
-            // an empty list still reads ahead: Moira's
-            if (G::kICache && (d.op == Op::MovemLoad || d.op == Op::MovemStore) && !mem.peek(pc + 2)) break;
-            if ((d.op == Op::BsrB || d.op == Op::BsrW || d.op == Op::BsrL || d.op == Op::Jsr || d.op == Op::Jmp) &&
-                (callTarget(mem, pc, d.op, op) & 1)) break;
             lo = nlo; hi = nhi;
-            Item it;
-            it.d = d; it.op = op; it.pc0 = pc; it.next = pc + 2u * d.words;
-            it.fetches = d.words;
-            it.fclData = (d.op == Op::StMove && d.mode == 4) || d.op == Op::Rmw || d.op == Op::ClrM ||
-                         (d.op == Op::MoveMM && d.dm == 4) || (d.op == Op::Pea && d.mode != 7 && d.mode != 8);
+            it.next = pc + 2u * d.words;
+            if (plain) {
+                it.fetches = d.words;
+                it.fclData = (d.op == Op::StMove && d.mode == 4) || d.op == Op::Rmw || d.op == Op::ClrM ||
+                             (d.op == Op::MoveMM && d.dm == 4) || (d.op == Op::Pea && d.mode != 7 && d.mode != 8);
+            }
             pc = it.next;
             bool stop = callOp(d.op);
             if (terminator(d.op)) {
@@ -884,7 +925,7 @@ private:
                 }
                 stop = loop || d.op == Op::Dbcc || ((it.op & 0x0F00) == 0 && !it.follow);
             }
-            cum += it.fetches; it.cumF = cum;
+            cum += it.fetches + it.prog; it.cumF = cum;
             items.push_back(it);
             if (stop) break;
         }
@@ -898,8 +939,9 @@ private:
             // odd or off its page), BRA or DBcc, is not in it
             if constexpr (G::kICache)
                 if (!items.empty() && !loop && terminator(items.back().d.op)) {
-                    const Item& b = items.back();
+                    Item& b = items.back();
                     const uint32_t t = branchTarget(mem, b);
+                    if (b.d.op != Op::Dbcc && b.d.imm == 0 && !(t & 1) && !mem.covers(t, 2)) { auxFarBranch(b, t); break; }
                     if ((b.d.op == Op::Dbcc || b.d.imm == 0) && !mem.covers(t, 2)) { items.pop_back(); continue; }
                 }
             break;
@@ -908,7 +950,7 @@ private:
         if (items.size() < G::kMinItems && !loop) return false;
         if (items[0].pc0 != pc0) return false;
         rec.loads = rec.stores = false;
-        for (const Item& o : items) { rec.loads |= dataOp(o.d.op); rec.stores |= storeOp(o.d.op); }
+        for (const Item& o : items) { rec.loads |= dataOp(o.d.op) || o.dcyc; rec.stores |= storesAny(o); }
         if constexpr (G::kICache) rec.mode = cpu.pomNative030Mode();
         // The snapshot: from the lowest item to the two words after the highest
         lo = pc0; hi = pc0;
@@ -918,6 +960,9 @@ private:
         std::memcpy(sn.bytes, mem.hostAt(lo), 2u * sn.words);
         for (Item& o : items) o.firstExt = (o.pc0 + 2 - lo) / 2;
         if (cpu.getIRD() != items[0].op) return false;
+        // 68040: no store of an auxiliary instruction reaches the snapshot
+        if constexpr (!G::kICache)
+            for (Item& o : items) if (o.aux) const_cast<Aux*>(o.aux)->hi = 2u * sn.words;
 
         rec.posts.clear();
         if (!commons()) return false;
@@ -943,7 +988,7 @@ private:
         bufHasRuns_ = true;
         if (!buf_.makeExecutable()) return false;
         rec.code = reinterpret_cast<int (*)(CpuSeam*)>(at);
-        if constexpr (kChain) rec.entry = entryAt_ ? at + entryAt_ : nullptr;
+        if constexpr (kChain) rec.entry = entryAt_ != kNoEntry ? at + entryAt_ : nullptr;
         return true;
     }
 
@@ -964,6 +1009,8 @@ private:
     }
 
 #include "JitBackendNative030Common.inl"
+#include "JitBackendNative040Common.inl"
+#include "JitBackendNativeAux.inl"
 #if defined(__aarch64__)
 #include "JitBackendNative040A64.inl"
 #include "JitBackendNative030A64.inl"

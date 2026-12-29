@@ -2123,7 +2123,8 @@ engine needs inside the vendored core is in `extern/moira/POM68K_VENDOR.md`
   `jit::Engine`'s constructor): today the 68040, on `native040` (stage S5,
   since 2026-12-25) or `direct040` where it is not built, and the 68030 on
   AArch64, on `native030` (stage S6b, since 2026-12-28). Both native backends
-  are compiled for a single AArch64 or x86-64 target outside Windows. On
+  are compiled for AArch64 and x86-64 targets outside Windows, each slice of
+  a Universal macOS build included. On
   x86-64 `native030` is on request; there, and where it is not built, the
   68030 starts on the interpreter (`threaded` measured 6.0 % slower,
   `CHANGELOG.md` 2026-12-11). The engine does not execute the 68000 or the
@@ -2188,7 +2189,8 @@ engine needs inside the vendored core is in `extern/moira/POM68K_VENDOR.md`
   (2026-12-18 (third), its emitter unchanged since)
   (`CHANGELOG.md` 2026-12-16 to 2026-12-22). On the 68030
   `native030` took 15 to 47 % less time than the interpreter on the M4, by
-  board and run length (`CHANGELOG.md` 2026-12-28). On the 68020 and the 68000 the engine lost or
+  board and run length (`CHANGELOG.md` 2026-12-28), and 60 to 67 % less on
+  the LC II bench since 2026-12-29. On the 68020 and the 68000 the engine lost or
   did nothing on a fixed budget (2026-11-21) and no longer runs there. The
   fork's figures (68040 ×5.0, 68030 ×1.21 under the native generators) and
   their method are in `POM68K_JIT.md` § 2.2 and § 3.
