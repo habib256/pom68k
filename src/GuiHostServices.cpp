@@ -53,7 +53,8 @@ GuiHostServices::GuiHostServices(GuiSessionState& state, GuiSessionObjects& obje
     state_.peripherals.registry = config_.core().firmware.registry;
     // The ROM window looks where the devices look, firmware root included.
     state_.roms.search.firmwareRoot = config_.core().firmware.root.value_or(std::string());
-    state_.relaunch.launchArguments = config_.launchArguments();
+    state_.relaunch.launchArguments =
+        app::withoutGuestAgentRequest(config_.launchArguments());
     state_.display.kiosk = config_.devices().kiosk;
     // The CRT glass pass: the stack lives in the arena (its GL objects die
     // with the window's context), the display state gets the callbacks.

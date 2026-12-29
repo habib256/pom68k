@@ -311,6 +311,12 @@ public:
         state_.relaunch.seSecondFloppy = fitted;
         state_.relaunch.stageOwnCommandLine();
     }
+    // Same line, plus the one-shot request for the guest agent.
+    void relaunchWithGuestAgent() {
+        state_.relaunch.stageOwnCommandLine();
+        state_.relaunch.switchArguments =
+            app::guestAgentRequest(std::move(state_.relaunch.switchArguments));
+    }
     void requestRelaunch(GLFWwindow* window, const std::string& romName,
                          const std::string& boot,
                          const std::vector<std::string>& extras);

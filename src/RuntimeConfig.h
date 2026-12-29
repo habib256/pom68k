@@ -167,6 +167,15 @@ inline constexpr std::string_view kSeSecondFloppyOption = "--se-second-floppy=";
 std::vector<std::string> seSecondFloppyArguments(std::vector<std::string> arguments,
                                                  std::optional<bool> fitted);
 
+// `--guest-agent=1` puts the guest agent into this launch's startup disk,
+// `=0` leaves every disk alone; either overrides POM68K_NO_AGENT_AUTOSTART.
+// The Disks window's button writes the first. The consent is for one disk,
+// once: `withoutGuestAgentRequest` takes it off the line later relaunches
+// reuse, so an agent the user threw away does not come back.
+inline constexpr std::string_view kGuestAgentOption = "--guest-agent=";
+std::vector<std::string> withoutGuestAgentRequest(std::vector<std::string> arguments);
+std::vector<std::string> guestAgentRequest(std::vector<std::string> arguments);
+
 // The in-process AppleTalk services' identity for the NEXT boot:
 // `--atalk-<key>=<value>` with key ∈ share, server, volume, printer, spool,
 // queue, print-options, gateway, dns, ethertalk. The window edits them live (AtalkHub::reconfigure) and the

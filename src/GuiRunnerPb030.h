@@ -33,7 +33,7 @@ int runPb030Gui(Mem& mem, Cpu& cpu, AudioHost& audioHost,
         : services.locate(spec.defaultHdd);
     if (hddPath.empty()) hddPath = services.locate("hdv/boot.vhd");
     bool hddOk = !hddPath.empty() && mem.attachScsi(hddPath, true);
-    if (hddOk) installAgentStartupItem(mem.scsiDisk(), services);
+    if (hddOk) installAgentStartupItem(mem.scsiDisk(), hddPath, services);
     if (hddOk) std::printf("%s HD: %s (write-back)\n", "SCSI", hddPath.c_str());
     else std::fprintf(stderr,
                       "No startup image — drop a .dsk/.vhd in hdv/.\n");
@@ -121,6 +121,7 @@ int runPb030Gui(Mem& mem, Cpu& cpu, AudioHost& audioHost,
                                    const std::vector<std::string>& extras) {
         ctx.services.requestRelaunch(ctx.window, ctx.romName, boot, extras);
     };
+    ctx.diskHost.installAgent = [&ctx] { ctx.services.relaunchWithGuestAgent(); };
     services.shell().bindMachineControls(machine, [&ctx] {
         const auto status = ctx.machine.status();
         ImGui::Text("%s  PC=%08X  clock=%lld", ctx.spec.cpuLine,

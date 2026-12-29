@@ -65,8 +65,9 @@ struct CoreStorageConfig {
     // carry is recorded in TODO.md — the ROM is specific about it.
     std::optional<std::string> ideDisk;
     // Put « POM68K Disques » into the boot volume's Startup Items at launch
-    // when the agent's MacBinary is found (GuiAgentAutostart.h).
-    bool agentAutostart = true;
+    // (GuiAgentAutostart.h): asked for, refused, or unset — then only into
+    // POM68K's own copy of a reference volume, never into a user's image.
+    std::optional<bool> agentAutostart;
     int fluxJitterPercent = 0;
     // The SE / SE FDHD dual-floppy configuration: a mechanism on the
     // VIA1 PA4-high internal connector (Iwm.h), which the ROM numbers

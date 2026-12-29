@@ -4,6 +4,7 @@
 #include "GuiSessionState.h"
 #include "MachineFactory.h"
 #include "DiskBays.h"
+#include "GuiBrowsePlaces.h"
 #include "SessionFile.h"
 #include "imgui.h"
 
@@ -69,30 +70,22 @@ void drawFileBrowser(GuiStartupState& form) {
     if (ImGui::SmallButton("Parent folder"))
         copyPath(form.folder, app::utf8FromPath(directory.parent_path()));
     ImGui::SameLine();
+    if (const auto place = browsePlacesMenu())
+        copyPath(form.folder, app::utf8FromPath(*place));
+    ImGui::SameLine();
     if (ImGui::SmallButton("Close browser")) {
         form.browsing = 0;
         return;
     }
-    struct Entry { fs::path path; bool directory; };
-    std::vector<Entry> entries;
     std::error_code error;
-    for (fs::directory_iterator it(directory, error), end; !error && it != end;
-         it.increment(error)) {
-        const bool folder = it->is_directory(error);
-        if (error) break;
-        if (folder || it->is_regular_file(error)) entries.push_back({it->path(), folder});
-    }
+    const std::vector<FolderEntry> entries = listFolder(directory, {}, error);
     form.browseError = error ? "Cannot open folder: " + error.message() : "";
-    std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
-        if (a.directory != b.directory) return a.directory;
-        return a.path.filename() < b.path.filename();
-    });
     ImGui::BeginChild("Files", ImVec2(0, 150), ImGuiChildFlags_Borders);
-    for (const Entry& entry : entries) {
+    for (const FolderEntry& entry : entries) {
         const std::string label = app::utf8FromPath(entry.path.filename()) +
-                                  (entry.directory ? " /" : "");
+                                  (entry.folder ? " /" : "");
         if (ImGui::Selectable(label.c_str())) {
-            if (entry.directory) copyPath(form.folder, app::utf8FromPath(entry.path));
+            if (entry.folder) copyPath(form.folder, app::utf8FromPath(entry.path));
             else {
                 std::error_code absoluteError;
                 const auto absolute = fs::absolute(entry.path, absoluteError);

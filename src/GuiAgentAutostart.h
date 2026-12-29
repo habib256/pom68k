@@ -3,17 +3,21 @@
 //
 // « POM68K Disques » without a gesture in the Mac (docs/SCSI_HOTPLUG.md
 // § 8): at launch, once the boot disk is attached, the agent's MacBinary
-// is put into the blessed System Folder's Startup Items of the SESSION
-// image — the work clone when the boot volume is a reference fixture, the
-// user's own image otherwise, always through ScsiDisk's write path so the
-// write log and write-back apply. The Finder then launches the agent with
-// the desktop, and the Disques window offers « Monter / Démonter » from
-// the first frame. Idempotent: a copy already there is left alone. Every
-// outcome is printed; nothing is silent about a byte written into a
-// System Folder. `POM68K_NO_AGENT_AUTOSTART=1` opts out.
+// is put into the blessed System Folder's Startup Items, through ScsiDisk's
+// write path so the write log and write-back apply. The Finder then launches
+// the agent with the desktop, and the Disks window offers « Mount /
+// Unmount » from the first frame.
+//
+// Only POM68K's own copy of a reference volume gets it unasked. A user's
+// image is theirs: until 2026-12-29 it was written too, and the agent
+// followed the disk into other emulators (issue #2). There it takes the
+// Disks window's button, or `--guest-agent=1`; `--guest-agent=0` and
+// `POM68K_NO_AGENT_AUTOSTART=1` leave every disk alone. Idempotent: a copy
+// already there is left alone. Every outcome is printed.
 
 #pragma once
 
+#include "FixtureStore.h"
 #include "GuiHostServices.h"
 #include "HfsInject.h"
 
@@ -41,10 +45,12 @@ inline std::string locateAgentBinary(const GuiHostServices& services) {
     return {};
 }
 
-// `disk` is the machine's boot target after attachScsi. Returns true when
-// the agent is in Startup Items at the end (installed now, or already).
-inline bool installAgentStartupItem(hfsinject::BlockIo& io, const GuiHostServices& services) {
-    if (!services.config().core().storage.agentAutostart) return false;
+// `disk` is the machine's boot target after attachScsi, `bootPath` the
+// image it was asked for. Returns true when the agent is in Startup Items
+// at the end (installed now, or already).
+inline bool installAgentStartupItem(hfsinject::BlockIo& io, const std::string& bootPath,
+                                    const GuiHostServices& services) {
+    if (!mayInstallAgent(services.config().core().storage.agentAutostart, bootPath)) return false;
     if (!io.blocks()) return false;
     const std::string bin = locateAgentBinary(services);
     if (bin.empty()) return false;
@@ -64,10 +70,11 @@ inline bool installAgentStartupItem(hfsinject::BlockIo& io, const GuiHostService
            o.kind == hfsinject::Outcome::AlreadyPresent;
 }
 
-inline bool installAgentStartupItem(ScsiDisk& disk, const GuiHostServices& services) {
+inline bool installAgentStartupItem(ScsiDisk& disk, const std::string& bootPath,
+                                    const GuiHostServices& services) {
     if (!disk.present() || disk.cdrom()) return false;
     hfsinject::ScsiDiskIo io(disk);
-    return installAgentStartupItem(io, services);
+    return installAgentStartupItem(io, bootPath, services);
 }
 
 } // namespace pom68k::gui

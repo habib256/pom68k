@@ -54,7 +54,7 @@ int runDafbGui(Mem& mem, Cpu& cpu, AudioHost& audioHost,
         ? media.front() : services.locate("hdv/MacOS-8.1-boot.vhd");
     if (hddPath.empty()) hddPath = services.locate("hdv/boot.vhd");
     bool hddOk = !hddPath.empty() && mem.attachScsi(hddPath, true);
-    if (hddOk) pom68k::gui::installAgentStartupItem(mem.scsiDisk(), services);
+    if (hddOk) pom68k::gui::installAgentStartupItem(mem.scsiDisk(), hddPath, services);
     if (hddOk) std::printf("SCSI HD 0: %s (write-back)\n", hddPath.c_str());
     else std::fprintf(stderr, "No SCSI image — drop a .vhd in hdv/.\n");
 
@@ -168,6 +168,7 @@ int runDafbGui(Mem& mem, Cpu& cpu, AudioHost& audioHost,
                                    const std::vector<std::string>& extras) {
         ctx.services.requestRelaunch(ctx.window, ctx.romName, boot, extras);
     };
+    ctx.diskHost.installAgent = [&ctx] { ctx.services.relaunchWithGuestAgent(); };
     services.shell().bindMachineControls(machine, [&ctx] {
         const auto status = ctx.machine.status();
         ImGui::Text("%s  PC=%08X  clock=%lld", ctx.spec.cpuLine.c_str(),

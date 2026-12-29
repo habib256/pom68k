@@ -84,6 +84,11 @@ RuntimeConfig RuntimeConfig::parse(
                 argument.substr(kSeSecondFloppyOption.size()) == "1";
             return;
         }
+        if (argument.starts_with(kGuestAgentOption)) {
+            config.core_.storage.agentAutostart =
+                argument.substr(kGuestAgentOption.size()) == "1";
+            return;
+        }
         if (applyAtalkArgument(config.network_, argument)) return;
         if (argument.starts_with(smokePrefix) || argument.starts_with(smokeRelaunchPrefix) ||
             argument.starts_with(smokeSessionPrefix)) {

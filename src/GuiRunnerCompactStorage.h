@@ -23,6 +23,7 @@ pom68k::DiskBaysHost compactDiskBaysHost(Ctx& ctx) {
         ctx.services.requestRelaunch(
             ctx.window, ctx.spec.romName, ctx.spec.floppyPath, scsiMedia);
     };
+    host.installAgent = [&ctx] { ctx.services.relaunchWithGuestAgent(); };
     // The second internal mechanism is fitted at boot (the ROM's
     // DiskSelect probes PA4 once): staged, then the same relaunch line.
     if (host.secondFloppyFittable)

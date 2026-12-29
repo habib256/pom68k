@@ -925,6 +925,11 @@ target_link_libraries(scsi_agent_autostart_etalon PRIVATE pom68k_core)
 add_test(NAME scsi_agent_autostart_etalon COMMAND scsi_agent_autostart_etalon
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 set_tests_properties(scsi_agent_autostart_etalon PROPERTIES TIMEOUT 1800)
+# The same disk where nothing answers the agent's vendor commands, as in
+# another emulator or a real Macintosh: it quits by itself (issue #2).
+add_test(NAME scsi_agent_foreign_etalon COMMAND scsi_agent_autostart_etalon --foreign
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+set_tests_properties(scsi_agent_foreign_etalon PROPERTIES TIMEOUT 1800)
 
 # The same, on a French System: the LC 520 (Sonora, NCR 5380, Cuda) boots
 # GISTPERSO (System 7.5.5, « Dossier Système » / « Ouverture au

@@ -12,6 +12,8 @@
     <key>CFBundleIconFile</key>        <string>POM68K.icns</string>
     <key>NSHighResolutionCapable</key> <true/>
     <key>LSMinimumSystemVersion</key>  <string>11.0</string>
+    <key>NSRemovableVolumesUsageDescription</key>
+    <string>POM68K opens the disk images and ROM files you choose on this volume.</string>
     <key>NSHumanReadableCopyright</key>
     <string>© 2026 VERHILLE Arnaud — GPLv3. ROMs are user-provided.</string>
 </dict>

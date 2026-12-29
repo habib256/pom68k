@@ -121,6 +121,7 @@ int runDuoGui(Mem& mem, Cpu& cpu, AudioHost& audioHost,
                                    const std::vector<std::string>& extras) {
         ctx.services.requestRelaunch(ctx.window, ctx.romName, boot, extras);
     };
+    ctx.diskHost.installAgent = [&ctx] { ctx.services.relaunchWithGuestAgent(); };
     services.shell().bindMachineControls(machine, [&ctx] {
         const auto status = ctx.machine.status();
         ImGui::Text("%s  PC=%08X  clock=%lld", ctx.spec.cpuLine,

@@ -3,9 +3,14 @@
  * A small application that polls the emulator twice a second through the
  * vendor SCSI command $C0 on target 0 (src/ScsiAgentMailbox.h), performs a
  * mount or unmount with the File Manager (mount.c) and answers with $C1.
- * Every poll is the emulator's heartbeat for « agent présent ». Quitting
+ * Every poll is the emulator's heartbeat for « agent present ». Quitting
  * unmounts the volumes served by our driver first: the driver's code
- * lives in this application. */
+ * lives in this application.
+ *
+ * The application stays in Startup Items when the disk moves to another
+ * emulator or to a real Macintosh, where nothing answers $C0. So it shows no
+ * window and installs no driver before the first answer, and quits after
+ * kGiveUpPolls polls without one. */
 #include <MacTypes.h>
 #include <Quickdraw.h>
 #include <Fonts.h>
@@ -26,12 +31,13 @@
 
 
 #define kPollTicks 30
+#define kGiveUpPolls 10     /* five seconds: not running on POM68K */
 #define kPayload   64
 
 static WindowPtr         gWindow;
 static AgentDriverState *gDriver;
-static char              gLine1[80] = "POM68K Disques - agent de montage";
-static char              gLine2[80] = "en attente du pilote";
+static char              gLine1[80] = "POM68K Disks - mount agent";
+static char              gLine2[80] = "waiting for the driver";
 static char              gLine3[80] = "";
 static unsigned long     gPolls, gErrors;
 static OSErr             gDriverErr;
@@ -53,6 +59,19 @@ static void setLine(char *line, const char *text)
     redraw();
 }
 
+/* The first answer: this is POM68K. The driver, then the window. */
+static void start(void)
+{
+    char msg[80];
+    gDriverErr = agentDriverInstall(&gDriver);
+    if (gDriverErr != noErr)
+        sprintf(msg, "driver refused: error %d, TIB %d bytes", gDriverErr, (int)sizeof(SCSIInstr));
+    else
+        sprintf(msg, "driver .POM68KHD ready (one SCSI unit per mounted target)");
+    ShowWindow(gWindow);
+    setLine(gLine2, msg);
+}
+
 /* One poll: ask, act, answer. */
 static void poll(void)
 {
@@ -68,15 +87,16 @@ static void poll(void)
     e = agentScsiTransfer(0, cdb, 6, (Ptr)buf, kPayload, false, 0, 0);
     if (e != noErr || memcmp(buf, "POMA", 4) != 0) {
         gErrors++;
-        sprintf(msg, "sondage : erreur %d (%lu)", e, gErrors);
+        if (!gPolls) return;                /* nobody has answered yet: silent */
+        sprintf(msg, "poll: error %d (%lu)", e, gErrors);
         setLine(gLine3, msg);
         return;
     }
-    gPolls++;
+    if (!gPolls++) start();
     kind = buf[5]; id = buf[6]; seq = buf[7];
     if (kind == 0) {
         if ((gPolls & 7) == 0) {
-            sprintf(msg, "sondages : %lu", gPolls);
+            sprintf(msg, "polls: %lu", gPolls);
             setLine(gLine3, msg);
         }
         return;
@@ -95,17 +115,17 @@ static void poll(void)
     if (e == noErr && kind == 1) {
         memcpy(buf + 12, volName, (size_t)volName[0] + 1);
     } else if (e == noErr) {
-        memcpy(buf + 12, "\pdemonte", 8);       /* ASCII: MacRoman is not UTF-8 */
+        memcpy(buf + 12, "\punmounted", 10);
     } else {
-        sprintf(msg, "erreur %d", e);
+        sprintf(msg, "error %d", e);
         buf[12] = (unsigned char)strlen(msg);
         memcpy(buf + 13, msg, buf[12]);
     }
     cdb[0] = 0xC1;
     agentScsiTransfer(0, cdb, 6, (Ptr)buf, kPayload, true, 0, 0);
 
-    sprintf(msg, "%s SCSI %d : %s %.*s", kind == 1 ? "montage" : "demontage", id,
-            e == noErr ? "ok" : "erreur", (int)buf[12], (const char *)buf + 13);
+    sprintf(msg, "%s SCSI %d: %s %.*s", kind == 1 ? "mount" : "unmount", id,
+            e == noErr ? "ok" : "error", (int)buf[12], (const char *)buf + 13);
     setLine(gLine2, msg);
 }
 
@@ -115,7 +135,6 @@ int main(void)
     EventRecord   ev;
     unsigned long nextPoll = TickCount();
     Boolean       running = true;
-    OSErr         e;
 
     InitGraf(&qd.thePort);
     InitFonts();
@@ -125,21 +144,9 @@ int main(void)
     InitDialogs(NULL);
     InitCursor();
 
-    gWindow = NewWindow(NULL, &bounds, "\pPOM68K Disques", true, noGrowDocProc,
+    gWindow = NewWindow(NULL, &bounds, "\pPOM68K Disks", false, noGrowDocProc,
                         (WindowPtr)-1, true, 0);
     SetPort(gWindow);
-
-    e = agentDriverInstall(&gDriver);
-    if (e != noErr) {
-        char msg[80];
-        gDriverErr = e;
-        sprintf(msg, "pilote refuse : erreur %d, TIB %d octets", e, (int)sizeof(SCSIInstr));
-        setLine(gLine2, msg);
-    } else {
-        char msg[80];
-        sprintf(msg, "pilote .POM68KHD pret (une unite SCSI par cible montee)");
-        setLine(gLine2, msg);
-    }
 
     while (running) {
         if (gDriver) gDriver->heartbeat++;
@@ -177,6 +184,7 @@ int main(void)
         if (TickCount() >= nextPoll) {
             nextPoll = TickCount() + kPollTicks;
             poll();
+            if (!gPolls && gErrors >= kGiveUpPolls) running = false;
         }
     }
     if (gDriver) {

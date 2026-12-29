@@ -43,7 +43,7 @@ int runTobyGui(Mem& mem, Cpu& cpu, AudioHost& audioHost,
         }
     }
     bool hddOk = !hddPath.empty() && mem.attachScsi(hddPath, true);
-    if (hddOk) pom68k::gui::installAgentStartupItem(mem.scsiDisk(), services);
+    if (hddOk) pom68k::gui::installAgentStartupItem(mem.scsiDisk(), hddPath, services);
     if (hddOk) std::printf("SCSI HD: %s (write-back)\n", hddPath.c_str());
     else std::fprintf(stderr,
                       "No SCSI image — drop a .dsk/.vhd in hdv/.\n");
@@ -146,6 +146,7 @@ int runTobyGui(Mem& mem, Cpu& cpu, AudioHost& audioHost,
                                    const std::vector<std::string>& extras) {
         ctx.services.requestRelaunch(ctx.window, ctx.romName, boot, extras);
     };
+    ctx.diskHost.installAgent = [&ctx] { ctx.services.relaunchWithGuestAgent(); };
     services.shell().bindMachineControls(machine, [&ctx] {
         drawTobyStatus(ctx.spec.cpuLine, ctx.readStatus(ctx.machine));
     });

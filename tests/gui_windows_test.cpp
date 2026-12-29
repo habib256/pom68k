@@ -708,6 +708,23 @@ int main() {
         ui.frame(draw);
         check(ui.find("Second internal drive (restarts machine)") == nullptr,
               "a board without the connector offers no checkbox");
+
+        // The guest agent goes into the user's startup disk on request only.
+        const char* install = "Install guest agent (restarts machine)";
+        bool agentIn = false;
+        int installs = 0;
+        host.agentPresent = [&] { return agentIn; };
+        host.agentReport = [] { return pom68k::ScsiAgentSnapshot{}; };
+        host.installAgent = [&] { ++installs; };
+        ui.frame(draw);
+        ui.frame(draw);
+        check(ui.scrollTo("Install guest agent", draw) != nullptr && installs == 0,
+              "an absent agent is offered, not installed");
+        check(ui.click(install, draw) && installs == 1, "the button asks for it once");
+        agentIn = true;
+        ui.frame(draw);
+        ui.frame(draw);
+        check(ui.find(install) == nullptr, "a present agent is not offered again");
         std::remove(dropped.c_str());
     }
 

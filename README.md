@@ -459,10 +459,19 @@ takes it off the bus at once when no volume is mounted on it.
 
 **POM68K Disques**, the guest agent (`dev/scsiagent`, built with Retro68 and
 shipped in every package as `share/POM68KDisques.bin`), mounts and unmounts
-such disks on request. At launch POM68K installs it into the boot volume's
-Startup Items — the `hdv/work/` clone for a reference volume, your own image
-otherwise — and the Finder starts it with the desktop. The console says what
-was done; `POM68K_NO_AGENT_AUTOSTART=1` leaves your System Folder alone.
+such disks on request. It has to sit in the startup disk's Startup Items
+folder, and POM68K writes to your own disk image only when you ask: **Disks… →
+Install guest agent** (or `--guest-agent=1`) copies it there and restarts the
+machine. The `hdv/work/` clones POM68K makes of reference volumes get it
+without asking; `POM68K_NO_AGENT_AUTOSTART=1` or `--guest-agent=0` prevents
+that too. In another emulator or on a real Macintosh the agent finds nobody to
+talk to and quits by itself.
+
+**If "POM68K Disques" opens at startup on a disk used with POM68K 0.3.6 or
+earlier:** those versions installed the agent into every startup disk, and that
+copy stays open and reports errors elsewhere. Quit it (⌘Q), open the System
+Folder, then Startup Items (« Ouverture au démarrage » on a French system), and
+put `POM68KDisques` in the Trash. Nothing else on the disk was changed.
 
 Bare HFS volumes are given an in-memory partition-map facade when a template
 is available as `HD20SC.vhd`, `boot.vhd`, or through

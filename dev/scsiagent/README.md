@@ -28,7 +28,7 @@ host's toolchain was built under `/home/gistarcade/src/POM68K` — configure
 with `-DRETRO68_ROOT=$PWD/../../Retro68-build/toolchain` as well, or CMake
 finds no compiler.
 
-`POM68KDisques.dsk` is an 800 K floppy image: insert it from the Disques
+`POM68KDisques.dsk` is an 800 K floppy image: insert it from the Disks
 window, open it and launch the application. `scsi_agent_etalon` does
 exactly that on the 8.1 volume and is the contract of this directory.
 
@@ -39,7 +39,7 @@ target answers 64 bytes: `"POMA"`, version, kind (0 none / 1 mount /
 2 unmount), SCSI id, sequence. The agent acts and answers with a `$C1`
 REPORT: `"POMR"`, kind, id, sequence, OSErr, drive number, a Pascal string
 (the volume name, or its own words). Every POLL is the heartbeat the
-Disques window shows as « agent présent ».
+Disks window shows as « agent: present ».
 
 ## What was learned on the way (2026-09-14)
 

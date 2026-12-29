@@ -635,6 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-29 — The file browsers list past a dangling link, so `/Volumes` shows on macOS; the guest agent is written into a user's disk only on request, and quits where POM68K is not running](#2026-12-29-issues-1-2)
 - [2026-12-28 (second) — `native040` jumps from run to run on AArch64: 4 % off the Quadra 605 bench](#2026-12-28-native040-links)
 - [2026-12-28 — `native030` goes from run to run without leaving its code, runs with the data cache off, and is the default on 68030 Macs on AArch64: 15 to 47 % under the interpreter on nine boards](#2026-12-28-native030-auto)
 - [2026-12-27 (second) — every 68030 board gives `native030` its deadline and its idle test, and x86-64 has its emitter](#2026-12-27-native030-boards)
@@ -1537,6 +1538,44 @@ Newest first.
 - **2026-07-14** — [M4.5: SingleStepTests/680x0 — 1 000 058 / 1 000 060](#2026-07-14--m45-singlesteptests680x0--1-000-058--1-000-060)
 - **2026-07-14** — [M4 complete: cycle-accurate boot hardware](#2026-07-14--m4-complete-cycle-accurate-boot-hardware)
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
+
+---
+
+<a id="2026-12-29-issues-1-2"></a>
+## 2026-12-29 — the file browsers list past a dangling link, so /Volumes shows on macOS; the guest agent is written into a user's disk only on request, and quits where POM68K is not running
+
+Two reports by a user of 0.3.6 on macOS (GitHub issues #1 and #2).
+
+**No access to an external drive (#1).** The three browsers (startup guide,
+Disks, ROM Status) stopped at the first entry whose type could not be read,
+without an error on screen. The root of a macOS system volume holds one,
+`/.VolumeIcon.icns`, a link to a file that usually does not exist: on the M4
+the listing of `/` ended after ten entries, before `/Applications`, `/Users`
+and `/Volumes`. The three share `listFolder()` now (`src/FolderListing.h`),
+which leaves such an entry out and goes on, and the scan of `hdv/` and
+`disks35/` uses it too. A « Go to... » menu gives the home folder and every
+mounted volume. The macOS bundle states why it opens removable volumes.
+
+**« POM68K Disques » in other emulators (#2).** Since 2026-09-14 a launch put
+the guest agent into the Startup Items of the startup disk, the user's own image
+included. The application then ran wherever the disk went, and showed its poll
+errors, in French. Now:
+
+- unasked, only POM68K's own work copy of a reference volume gets the agent
+  (`mayInstallAgent()`). A user's disk takes the Disks window's button, which
+  restarts the machine with `--guest-agent=1`, for that launch only;
+- the agent shows no window and installs no driver before a first answer, and
+  quits after ten polls without one;
+- its texts are in English.
+
+A copy installed by an earlier version stays on the disk: README says how to
+remove it. The shipped agent was rebuilt, and its toolchain is now recorded.
+
+**Proof.** `folder_listing_test` (a folder with dangling links; on macOS the
+real root), `session_config_test` (the policy and the option),
+`gui_windows_test` (the button), `scsi_agent_foreign_etalon` (Quadra 605, Mac
+OS 8.1, vendor commands refused as a real drive refuses them: the agent has
+left the process list), and the three agent etalons with the rebuilt agent.
 
 ---
 

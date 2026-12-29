@@ -199,15 +199,17 @@ timeout, which the SCSI Manager reports as an error rather than hanging.
 Step 3 left one gesture in the Mac: insert the agent's floppy, open it,
 double-click. Mac OS 7.5+ launches whatever sits in the System Folder's
 Startup Items when the Finder comes up, so the host puts the agent there
-itself, at launch, into the **session** image — the `hdv/work/` clone for a
-reference volume, the user's own image otherwise — and never into a
-fixture. The pieces:
+itself, at launch, into the `hdv/work/` clone of a reference volume, never
+into the fixture. A user's own image was written too until 2026-12-29; it now
+takes an explicit request (the Disks window's button, `--guest-agent=1`),
+because the agent then follows the disk wherever it goes (issue #2). The pieces:
 
 | Piece | Where | Gate |
 |---|---|---|
 | Catalog B*-tree search and insertion on a live volume: leaf split, index split, root split, node allocation from the map, first-fit allocation blocks, MDB counts, folder valence and dates; MacBinary decoding; the walk from the blessed folder to « Startup Items » (or « Ouverture au démarrage ») | `src/HfsInject.h/.cpp` | `hfs_inject_test` (blank volume, sixty files, everything read back; `machfs` re-reads the result) |
 | `ScsiDisk::hostWrite` — the guest WRITE path without its counters: write log and write-back apply | `src/ScsiDisk.cpp` | — |
-| The runner hook after the boot attach, on the twelve platforms; `POM68K_NO_AGENT_AUTOSTART=1` opts out; every outcome printed | `src/GuiAgentAutostart.h` | — (the GUI has no gate) |
+| The runner hook after the boot attach, on the twelve platforms; `POM68K_NO_AGENT_AUTOSTART=1` opts out; every outcome printed | `src/GuiAgentAutostart.h`, policy in `mayInstallAgent` (`src/FixtureStore.h`) | `session_config_test` (policy), `gui_windows_test` (the button) |
+| Nothing answers the polls (another emulator, a real Macintosh): no window, no driver, the agent quits after ten polls | `dev/scsiagent/main.c` | `scsi_agent_foreign_etalon` |
 | Cold launch → Finder → the agent polls with no input → « Mount » works | — | `scsi_agent_autostart_etalon` (Quadra 605, Mac OS 8.1 US, 53C96) and `lc520_agent_autostart_etalon` (LC 520, System 7.5.5 French, NCR 5380, Cuda) — first poll one frame after the Finder on both |
 | The same as a beyond-boot proof on every boot etalon: `POM68K_TEST_AGENT=1` installs, then requires the first poll and a live-attached blank mounted by name | `tests/AgentBootProbe.h` | `<profile>_agent_boot_etalon`, 38 gates (`cmake/Pom68kAgentGates.cmake`; `docs/68K_FAMILY_SCOPE.md` § 5) |
 

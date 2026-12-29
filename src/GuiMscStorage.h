@@ -11,13 +11,13 @@ template<class Mem, class Services>
 bool attachMscBootDisk(Mem& mem, std::string& path, Services& services) {
     if (!mem.isPb150()) {
         if (path.empty() || !mem.attachScsi(path, true)) return false;
-        installAgentStartupItem(mem.scsiDisk(), services);
+        installAgentStartupItem(mem.scsiDisk(), path, services);
         return true;
     }
     if (const auto& ide = services.config().core().storage.ideDisk; ide) path = *ide;
     if (path.empty() || !mem.attachIde(path, true)) return false;
     hfsinject::AtaDiskIo io(mem.ide());
-    installAgentStartupItem(io, services);
+    installAgentStartupItem(io, path, services);
     return true;
 }
 

@@ -1739,12 +1739,17 @@ switch.
   cycle unmount → detach → re-attach → mount on the Quadra 605).
   `docs/SCSI_HOTPLUG.md` § 7.
 - **The agent launches itself** (`GuiAgentAutostart.h`): after the boot
-  attach every runner puts the agent's MacBinary into the blessed System
-  Folder's Startup Items of the session image through
+  attach the runner puts the agent's MacBinary into the blessed System
+  Folder's Startup Items through
   `src/HfsInject.h` — host-side catalog B*-tree insertion (leaf, index
   and root splits, allocation bitmap, MDB and folder bookkeeping) over
   `ScsiDisk::hostWrite`, so the write log and write-back apply. Idempotent,
-  printed, `POM68K_NO_AGENT_AUTOSTART=1` to opt out. Gates:
+  printed. Unasked, only the work clone of a reference volume gets it
+  (`mayInstallAgent`, `FixtureStore.h`); a user's image takes the Disks
+  window's button, which relaunches with `--guest-agent=1` once (issue #2).
+  `POM68K_NO_AGENT_AUTOSTART=1` or `--guest-agent=0` refuses both. Where
+  nothing answers its polls the agent shows no window and quits
+  (`scsi_agent_foreign_etalon`). Gates:
   `hfs_inject_test` (asset-none), `scsi_agent_autostart_etalon` (the 8.1
   Finder on the Quadra 605 launches the installed agent; it polls with no
   input and mounts on request) and `lc520_agent_autostart_etalon` (the
@@ -2422,12 +2427,11 @@ platform with an `attachCdromEmpty` boots with one since 2026-08-15, which is
 what makes a disc insertable live instead of staged + rebooted — set this to
 compare a bus against a pre-2026-08-15 capture, `DiskBays.h ensureCdDrive`),
 `POM68K_NO_AGENT_AUTOSTART` (`=1` = do **not** put « POM68K Disques » into
-the boot volume's Startup Items at launch; by default every runner installs
-the agent's MacBinary — a fresh Retro68 build in `dev/scsiagent/build/`,
-else the copy shipped in `share/` — into the blessed System Folder's
-Startup Items of the session
-image — the work clone for a reference volume — so the agent polls from
-the first Finder without a gesture, `GuiAgentAutostart.h`, § 3.4bis),
+the boot volume's Startup Items at launch; by default the agent's MacBinary —
+a fresh Retro68 build in `dev/scsiagent/build/`, else the copy shipped in
+`share/` — goes into the work clone of a reference volume, never into a
+user's own image unless `--guest-agent=1` or the Disks window asks,
+`GuiAgentAutostart.h`, § 3.4bis),
 `POM68K_SCSI_DDM_TEMPLATE`,
 `POM68K_IDE` (`<path>` = the raw image, 512-byte sectors and partition map
 and all, to put on the ATA port — Quadra 630, LC/Performa 580 and

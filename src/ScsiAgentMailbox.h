@@ -78,12 +78,25 @@ public:
         return s_;
     }
 
+    // A bus without POM68K behind it: every vendor command is refused with
+    // CHECK CONDITION, as a real drive refuses an opcode it does not know.
+    // For scsi_agent_foreign_etalon; the product never sets it.
+    void setSilent(bool silent) {
+        std::lock_guard<std::mutex> l(mu_);
+        silent_ = silent;
+    }
+    std::uint32_t refused() const {
+        std::lock_guard<std::mutex> l(mu_);
+        return refused_;
+    }
+
     // ── Bus side (the selected target's controller) ─────────────────────
     std::uint8_t command(const std::uint8_t* cdb, int cdbLen,
                          std::vector<std::uint8_t>& dataOut,
                          const std::vector<std::uint8_t>& dataIn) {
         std::lock_guard<std::mutex> l(mu_);
         if (!handles(cdb, cdbLen)) return 0x02;
+        if (silent_) { ++refused_; return 0x02; }
         if (cdb[0] == kPoll) {
             ++s_.polls;
             std::size_t alloc = cdb[4] ? cdb[4] : kPayload;
@@ -119,6 +132,8 @@ private:
     mutable std::mutex mu_;
     ScsiAgentSnapshot s_;
     std::uint8_t seq_ = 0;
+    bool silent_ = false;
+    std::uint32_t refused_ = 0;
 };
 
 } // namespace pom68k

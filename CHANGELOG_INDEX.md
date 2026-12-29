@@ -1,6 +1,6 @@
 # CHANGELOG — index by subsystem
 
-**Generated** by `tools/changelog_index.py` from the 972 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
+**Generated** by `tools/changelog_index.py` from the 973 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
 
 `CHANGELOG.md` carries two indexes of its own — [by date](CHANGELOG.md#index-by-date), newest first, and [by topic](CHANGELOG.md#index-by-topic), phrased as the question a reader arrives with. This third one answers a different question: *everything that ever happened to one subsystem*.
 
@@ -11,7 +11,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 | [JIT — the second execution engine](#jit--the-second-execution-engine) | 141 |
 | [CPU cores, MMU, FPU and the WinUAE oracle](#cpu-cores-mmu-fpu-and-the-winuae-oracle) | 203 |
 | [MCU firmware LLE — Egret, Cuda, PIC, PG&E](#mcu-firmware-lle--egret-cuda-pic-pge) | 38 |
-| [Storage — SCSI, IWM, SWIM, media](#storage--scsi-iwm-swim-media) | 106 |
+| [Storage — SCSI, IWM, SWIM, media](#storage--scsi-iwm-swim-media) | 107 |
 | [Video — decoders, the raster beam, DAFB](#video--decoders-the-raster-beam-dafb) | 32 |
 | [Sound](#sound) | 15 |
 | [Serial, LocalTalk and AppleTalk](#serial-localtalk-and-appletalk) | 27 |
@@ -523,6 +523,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 - **2026-10-09 (later)** — [The 128K wrote sector 6 into sector 1's slot: the IWM reader now re-parks when the revolution changes](CHANGELOG.md#2026-10-09-iwm-repark)
 - **2026-10-09 (third)** — [A save state is RAM *and* disk content: SCSI/ATA restores rewind the write-back file or refuse by name](CHANGELOG.md#2026-10-09-disk-timeline)
 - **2026-10-10 (sixth)** — [The SE's second internal floppy reaches the product: option, Disques row, relaunch and session](CHANGELOG.md#2026-10-10-se-second-floppy)
+- **2026-12-29** — [the file browsers list past a dangling link, so /Volumes shows on macOS; the guest agent is written into a user's disk only on request, and quits where POM68K is not running](CHANGELOG.md#2026-12-29-issues-1-2)
 
 ## Video — decoders, the raster beam, DAFB
 

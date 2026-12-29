@@ -101,8 +101,8 @@ pom68k::CoreConfig parseCoreStartup(
     options.storage.cdBay = !values.present(startup_option::NoCdBay);
     options.storage.secondInternalFloppy =
         values.boolean(startup_option::SeSecondFloppy, false);
-    options.storage.agentAutostart =
-        !values.present(startup_option::NoAgentAutostart);
+    if (values.present(startup_option::NoAgentAutostart))
+        options.storage.agentAutostart = false;
     options.storage.fluxJitterPercent =
         values.integer(startup_option::FluxJitter).value_or(0);
     options.storage.ddmTemplate =

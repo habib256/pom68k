@@ -6,6 +6,7 @@
 // library's own sentences pass through `plain()` for the same reason.
 
 #include "GuiRomWindow.h"
+#include "GuiBrowsePlaces.h"
 
 #include "GuiSessionState.h"
 #include "MachineFactory.h"
@@ -270,6 +271,9 @@ void drawImportBrowser(GuiRomState& s) {
     if (ImGui::SmallButton("Parent folder"))
         copyPath(s.folder, app::utf8FromPath(directory.parent_path()));
     ImGui::SameLine();
+    if (const auto place = browsePlacesMenu())
+        copyPath(s.folder, app::utf8FromPath(*place));
+    ImGui::SameLine();
     if (ImGui::SmallButton("Use this folder")) {
         copyPath(s.importPath, s.folder.data());
         s.browsing = false;
@@ -280,26 +284,15 @@ void drawImportBrowser(GuiRomState& s) {
         s.browsing = false;
         return;
     }
-    struct Entry { fs::path path; bool directory; };
-    std::vector<Entry> entries;
     std::error_code error;
-    for (fs::directory_iterator it(directory, error), end; !error && it != end;
-         it.increment(error)) {
-        const bool folder = it->is_directory(error);
-        if (error) break;
-        if (folder || it->is_regular_file(error)) entries.push_back({it->path(), folder});
-    }
+    const std::vector<FolderEntry> entries = listFolder(directory, {}, error);
     s.browseError = error ? "Cannot open folder: " + error.message() : "";
-    std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
-        if (a.directory != b.directory) return a.directory;
-        return a.path.filename() < b.path.filename();
-    });
     ImGui::BeginChild("RomFiles", ImVec2(0, 120), ImGuiChildFlags_Borders);
-    for (const Entry& entry : entries) {
+    for (const FolderEntry& entry : entries) {
         const std::string label = app::utf8FromPath(entry.path.filename()) +
-                                  (entry.directory ? " /" : "");
+                                  (entry.folder ? " /" : "");
         if (ImGui::Selectable(label.c_str())) {
-            if (entry.directory) {
+            if (entry.folder) {
                 copyPath(s.folder, app::utf8FromPath(entry.path));
             } else {
                 std::error_code absoluteError;

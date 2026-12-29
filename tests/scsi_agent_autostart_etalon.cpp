@@ -10,6 +10,10 @@
 // « Monter », with no click in the Mac. The File Manager reading the
 // catalog this gate rewrote is the oracle of that surgery.
 //
+// With `--foreign` (scsi_agent_foreign_etalon) nothing answers the vendor
+// commands: the disk has moved to another emulator or to a real Macintosh.
+// The agent asks a few times, shows no window and quits (issue #2).
+//
 // Soft-skips without the ROM or a bootable image; the agent's .bin is
 // the one the repository ships (share/), or a fresh Retro68 build.
 
@@ -54,7 +58,8 @@ bool ask(pom68k::ScsiAgentMailbox::Kind kind, int id, pom68k::ScsiAgentSnapshot&
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    const bool foreign = argc > 1 && std::string(argv[1]) == "--foreign";
     const std::string rom = find(
         "roms/1MB ROMs/1993-10 - FF7439EE - LC475,575,Quadra 605,Performa 475,476,575,577,578.ROM");
     std::string img = find("hdv/MacOS-8.1-boot.vhd");
@@ -120,11 +125,31 @@ int main() {
     gMem = &mem;
     gCpu = &cpu;
     gAzertyGuest = false;
+    mem.scsi().agent().setSilent(foreign);
 
     // ── Boot: the Finder, then the agent, with no input at all ───────────
     if (!bootToFinder(14000)) {
         std::fprintf(stderr, "FAIL: no Finder (halted=%d)\n", cpu.isHalted());
         return 1;
+    }
+    if (foreign) {
+        const auto& mailbox = mem.scsi().agent();
+        for (int f = 0; f < 3600 && !mailbox.refused() && !cpu.isHalted(); f++) runFrames(1);
+        const uint32_t first = mailbox.refused();
+        runFrames(900);                       // it gives up after five seconds
+        const uint32_t asked = mailbox.refused();
+        runFrames(600);
+        const std::vector<ProcessSample> left = runningProcesses(120);
+        const bool gone = !processRuns(left, "POM68KDisques");
+        std::printf("foreign bus: %u polls refused, then %u more; running: %s\n", asked,
+                    mailbox.refused() - asked, describe(left).c_str());
+        if (!first || asked > 40 || mailbox.refused() != asked || !gone || cpu.isHalted()) {
+            dump("scsi_agent_foreign.ppm");
+            std::fprintf(stderr, "FAIL: the agent did not start, ask and quit by itself\n");
+            return 1;
+        }
+        std::printf("PASS: with nothing answering, the agent quit by itself\n");
+        return 0;
     }
     uint32_t polls = 0;
     int frame = 0;

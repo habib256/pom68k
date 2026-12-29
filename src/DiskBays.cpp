@@ -1,6 +1,7 @@
 // DiskBays -- the one "Disques" window. See DiskBays.h for the contract.
 
 #include "DiskBays.h"
+#include "GuiBrowsePlaces.h"
 #include "GuiDisplay.h"
 #include "DockLayout.h"
 #include "GuiRomWindow.h"
@@ -129,12 +130,9 @@ std::string probeDir(const char* name) {
 void scanInto(const std::string& dir, std::vector<std::string>& out) {
     if (dir.empty()) return;
     std::error_code ec;
-    for (const auto& e : fs::directory_iterator(dir, ec)) {
-        if (ec) break;
-        if (!e.is_regular_file(ec)) continue;
-        std::string p = e.path().string();
-        if (isDiskImage(p)) out.push_back(p);
-    }
+    for (const FolderEntry& e : listFolder(
+             dir, [](const fs::path& p) { return isDiskImage(p.string()); }, ec))
+        if (!e.folder) out.push_back(e.path.string());
 }
 
 std::string fileName(const std::string& p) {
@@ -348,22 +346,14 @@ void drawImageBrowser() {
         std::snprintf(gBrowseFolder, sizeof gBrowseFolder, "%s",
                       directory.parent_path().string().c_str());
     }
-    struct Entry { fs::path path; bool folder; };
-    std::vector<Entry> entries;
+    ImGui::SameLine();
+    if (const auto place = gui::browsePlacesMenu())
+        std::snprintf(gBrowseFolder, sizeof gBrowseFolder, "%s", place->string().c_str());
     std::error_code error;
-    for (fs::directory_iterator it(directory, error), end; !error && it != end;
-         it.increment(error)) {
-        const bool folder = it->is_directory(error);
-        if (error) break;
-        if (folder || (it->is_regular_file(error) && isDiskImage(it->path().string())))
-            entries.push_back({it->path(), folder});
-    }
-    std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
-        if (a.folder != b.folder) return a.folder;
-        return a.path.filename() < b.path.filename();
-    });
+    const std::vector<FolderEntry> entries = listFolder(
+        directory, [](const fs::path& p) { return isDiskImage(p.string()); }, error);
     ImGui::BeginChild("Image files", ImVec2(0, 210), ImGuiChildFlags_Borders);
-    for (const Entry& entry : entries) {
+    for (const FolderEntry& entry : entries) {
         const std::string label = entry.path.filename().string() +
                                   (entry.folder ? " /" : "");
         if (ImGui::Selectable(label.c_str())) {
@@ -839,8 +829,20 @@ void diskBaysWindow(DiskBaysHost& host) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
         ImGui::Text("Guest agent: %s", present
             ? (rep.pending ? "present, request pending" : "present")
-            : "absent (run POM68K Disques inside the Mac)");
+            : "absent");
         ImGui::PopStyleColor();
+        // Writing into the user's System Folder is theirs to ask for
+        // (issue #2): the button names the disk and what stays on it.
+        if (!present && host.installAgent && !host.bootPath.empty()) {
+            if (ImGui::Button("Install guest agent (restarts machine)"))
+                host.installAgent();
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Copies the application POM68KDisques into the Startup\n"
+                                  "Items folder of %s,\n"
+                                  "so that Mount and Unmount work without a restart.\n"
+                                  "It stays on that disk until you put it in the Trash.",
+                                  fileName(host.bootPath).c_str());
+        }
         if (rep.reported)
             ImGui::TextWrapped("Agent: %s SCSI %d -> %s%s%s (err %d)",
                                rep.lastKind == 1 ? "mount" : "unmount",

@@ -99,4 +99,19 @@ std::vector<std::string> seSecondFloppyArguments(std::vector<std::string> argume
     return arguments;
 }
 
+std::vector<std::string> withoutGuestAgentRequest(std::vector<std::string> arguments) {
+    std::erase(arguments, std::string(kGuestAgentOption) + "1");
+    return arguments;
+}
+
+std::vector<std::string> guestAgentRequest(std::vector<std::string> arguments) {
+    std::erase_if(arguments, [](const std::string& argument) {
+        return argument.starts_with(kGuestAgentOption);
+    });
+    std::string argument(kGuestAgentOption);
+    argument += '1';
+    arguments.insert(arguments.begin(), std::move(argument));
+    return arguments;
+}
+
 } // namespace pom68k::app

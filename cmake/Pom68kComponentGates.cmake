@@ -471,6 +471,12 @@ add_executable(relaunch_extras_test tests/relaunch_extras_test.cpp)
 target_link_libraries(relaunch_extras_test PRIVATE pom68k_core)
 add_test(NAME relaunch_extras_test COMMAND relaunch_extras_test)
 
+# What the GUI's file browsers list (src/FolderListing.h): a dangling link
+# does not end the listing, as macOS's /.VolumeIcon.icns did (issue #1).
+add_executable(folder_listing_test tests/folder_listing_test.cpp)
+target_link_libraries(folder_listing_test PRIVATE pom68k_app pom68k_core)
+add_test(NAME folder_listing_test COMMAND folder_listing_test)
+
 # Host-side HFS insertion (src/HfsInject.h, docs/SCSI_HOTPLUG.md § 8): on
 # a blank volume, folders and files are added to the catalog B*-tree —
 # leaf splits, an index level, a root split — and read back through the

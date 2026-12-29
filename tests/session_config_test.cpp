@@ -16,6 +16,7 @@
 //
 // No ROM, no disk image: every input is a file this gate writes.
 
+#include "FixtureStore.h"
 #include "MachineFactory.h"
 #include "MachineSession.h"
 #include "RuntimeConfig.h"
@@ -448,6 +449,39 @@ void capture(const fs::path& root) {
     }
 }
 
+// Issue #2: the guest agent is written into POM68K's own copy of a reference
+// volume, and into a user's image only when asked, once.
+void guestAgentConsent(const fs::path& root) {
+    writeFile(root / "hdv" / "ref" / "System.vhd", "x");
+    writeFile(root / "hdv" / "work" / "System.vhd", "x");
+    writeFile(root / "hdv" / "work" / "Mine.vhd", "x");
+    writeFile(root / "hdv" / "Mine.vhd", "x");
+    const auto path = [&](const char* rel) { return (root / rel).string(); };
+    check(mayInstallAgent({}, path("hdv/ref/System.vhd")) &&
+              mayInstallAgent({}, path("hdv/work/System.vhd")),
+          "unasked, the agent goes into a reference volume's work copy");
+    check(!mayInstallAgent({}, path("hdv/Mine.vhd")) &&
+              !mayInstallAgent({}, path("hdv/work/Mine.vhd")) &&
+              !mayInstallAgent({}, path("Mine.vhd")) && !mayInstallAgent({}, ""),
+          "unasked, a user's image is never written, in hdv/ or anywhere else");
+    check(mayInstallAgent(true, path("Mine.vhd")) &&
+              !mayInstallAgent(false, path("hdv/ref/System.vhd")),
+          "the user's word decides both ways");
+    Argv plain({"rom"}), on({"--guest-agent=1", "rom"}), off({"--guest-agent=0"});
+    const auto asked = [](Argv& argv) {
+        return RuntimeConfig::parse(argv.argc(), argv.argv(), StartupSnapshot{})
+            .core().storage.agentAutostart;
+    };
+    check(!asked(plain) && asked(on) == true && asked(off) == false,
+          "--guest-agent= is a word; without it nothing was asked");
+    check(guestAgentRequest({"--guest-agent=0", "rom"}) ==
+                  std::vector<std::string>({"--guest-agent=1", "rom"}) &&
+              withoutGuestAgentRequest({"--guest-agent=1", "rom"}) ==
+                  std::vector<std::string>({"rom"}) &&
+              withoutGuestAgentRequest({"--guest-agent=0", "rom"}).size() == 2,
+          "the request serves one relaunch; a refusal stays on the line");
+}
+
 void portableProfiles(const fs::path& root) {
     const auto dir=root/"Portable sessions";
     const auto pmu=dir/"pmu.bin";writeFile(pmu,std::string(6144,'\0'));
@@ -492,6 +526,7 @@ int main() {
     precedence(root);
     capture(root);
     portableProfiles(root);
+    guestAgentConsent(root);
     std::error_code ignored;
     fs::remove_all(root, ignored);
     std::printf("%s (%d failure%s)\n", failures ? "FAIL" : "PASS", failures,

@@ -136,6 +136,9 @@ struct DiskBaysHost {
     std::function<ScsiAgentSnapshot()>                   agentReport;
     std::function<void(int id)>                          agentMount;
     std::function<void(int id)>                          agentUnmount;
+    // Put the agent into the startup disk's Startup Items at the next boot,
+    // and relaunch. Null = the runner has no boot disk to write to.
+    std::function<void()>                                installAgent;
 
     // --- Machine control ---
     std::function<void()> hardReset;            // power cycle; ROM re-probes

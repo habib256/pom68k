@@ -43,7 +43,7 @@ int runV8Gui(Mem& mem, Cpu& cpu, Video& video, AudioHost& audioHost,
     if (hddPath.empty()) hddPath = services.locate("hdv/boot.vhd");
     if (hddPath.empty()) hddPath = services.locate("hdv/HD20SC.vhd");
     bool hddOk = !hddPath.empty() && mem.attachScsi(hddPath, true);
-    if (hddOk) pom68k::gui::installAgentStartupItem(mem.scsiDisk(), services);
+    if (hddOk) pom68k::gui::installAgentStartupItem(mem.scsiDisk(), hddPath, services);
     if (hddOk)
         std::printf("SCSI HD 0: %s (write-back)\n", hddPath.c_str());
     else
@@ -136,6 +136,7 @@ int runV8Gui(Mem& mem, Cpu& cpu, Video& video, AudioHost& audioHost,
                                    const std::vector<std::string>& extras) {
         ctx.services.requestRelaunch(ctx.window, ctx.romName, boot, extras);
     };
+    ctx.diskHost.installAgent = [&ctx] { ctx.services.relaunchWithGuestAgent(); };
     services.shell().bindMachineControls(machine, [&ctx] {
         const auto status = ctx.machine.status();
         ImGui::Text("%s @ %.4f MHz (Moira%s)  PC=%08X  clock=%lld",

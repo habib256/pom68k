@@ -9,6 +9,7 @@
 
 #include <cstdio>
 #include <filesystem>
+#include <optional>
 #include <string>
 
 namespace pom68k {
@@ -50,6 +51,26 @@ inline bool isReferenceFixturePath(const std::string& source) {
     const std::filesystem::path parent =
         std::filesystem::path(source).parent_path();
     return parent.filename() == "ref" && isMediaRoot(parent.parent_path());
+}
+
+// Whether a writable open of `source` lands on a copy POM68K made of a
+// reference fixture: the fixture itself (routed below), or its work/ clone
+// named directly. Anything else is the user's own image.
+inline bool isReferenceWorkCopy(const std::string& source) {
+    namespace fs = std::filesystem;
+    if (isReferenceFixturePath(source)) return true;
+    const fs::path src(source);
+    const fs::path parent = src.parent_path();
+    if (parent.filename() != "work" || !isMediaRoot(parent.parent_path())) return false;
+    std::error_code ec;
+    return fs::is_regular_file(parent.parent_path() / "ref" / src.filename(), ec) && !ec;
+}
+
+// Whether the host may put the guest agent into this boot volume at launch.
+// `asked` is CoreStorageConfig::agentAutostart; unasked, only POM68K's own
+// copies qualify (issue #2). Gate: session_config_test.
+inline bool mayInstallAgent(const std::optional<bool>& asked, const std::string& bootPath) {
+    return asked.value_or(isReferenceWorkCopy(bootPath));
 }
 
 inline WritableFixture writableFixture(const std::string& source) {
