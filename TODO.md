@@ -60,7 +60,7 @@ le 68040 sur `direct040` (les gates JIT admis s'enregistrent). Bascule et
 Tout le reste (jalons produit, vitesse hors CPU, NeoST, dépôt) est après les
 deux phases, hors du chemin principal.
 
-**Reprendre ici (état au 2026-12-28, sur le M4 ; avant, 2026-12-23 sur l'hôte x86-64).**
+**Reprendre ici (état au 2026-12-30, sur le M4 ; avant, 2026-12-23 sur l'hôte x86-64).**
 Le 2026-12-25 (`CHANGELOG.md` 2026-12-25) : JIT 68030 ouvert, étape S6a
 faite (chemin mémoire, correctif 25 : −34 % et −37 % sur `jit_bench_lcii`
 sous l'interpréteur). S6b version 1 faite (`CHANGELOG.md`
@@ -83,8 +83,10 @@ x86-64**, `native030` : le banc des neuf cartes (`POM68K_BENCH_COMPARE` sur
 `jit_lockstep_board_test`) avant tout `auto` (une ligne, `kAutoFamilies`
 dans `JitBackendNative030.inl`) ; les locksteps sont verts sous Rosetta,
 où le banc LC II prend 38 % de moins que l'interpréteur, ce qui ne vaut pas
-mesure ; (2) sur les PowerBook, la moitié des sorties sont des échéances (8 cycles
-machine) : la suite y reprend, le gain restant est là. Aucun gate ne tient
+mesure ; (2) la IIfx garde un lot fixe de 64 cycles et ne gagne presque rien :
+donner aux firmwares de ses deux IOP une annonce de leur prochaine écriture
+visible, comme `M740::reach()` (`CHANGELOG.md` 2026-12-30, qui a fait
+toutes les autres cartes : −19 à −73 % sur onze bancs). Aucun gate ne tient
 les conditions `dataCycle.completed` et `fcSource` de `pomNative030Ready()`.
 Le 2026-12-24 (`CHANGELOG.md` 2026-12-24) : la jambe AArch64 due est faite
 et verte (locksteps et palier `m040` sous `native040`, palier

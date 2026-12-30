@@ -75,9 +75,7 @@ public:
     // CPU cycles until the next quadrature edge — the mouse flips SCC DCD
     // and VIA port lines spontaneously, so it owes a bound. With nothing
     // queued it cannot move on its own; a host delta arriving later is
-    // served at the next deadline, which the wrapper caps at the historical
-    // batch, so the added latency is bounded by that batch and not by this
-    // infinity.
+    // served at the next deadline.
     int cyclesToNextEvent() const {
         if (dx_ == 0 && dy_ == 0) return 0x7fffffff;
         const int left = kStepCycles - phase_;

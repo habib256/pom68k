@@ -53,6 +53,11 @@ public:
     // (branches/skips cost 2).
     int run(int cycles);
 
+    // The least cycles the core still spends before an instruction that may
+    // write port B starts, along any path from here: until then nothing it
+    // does shows on those pins, whatever it reads. 0: the next one may.
+    int cyclesToPortB() const { return toPortB_.empty() ? 0 : toPortB_[pc_ & progMask_]; }
+
     // Debug / test accessors.
     uint8_t  w() const { return w_; }
     uint16_t pc() const { return pc_; }
@@ -79,6 +84,7 @@ private:
     };
     static constexpr uint8_t kStatusHi = uint8_t(~0x07);   // NMOS: unused bits read/forced 1
 
+    void     mapPortB();                     // toPortB_, from the program
     uint8_t  readReg(uint8_t f);
     void     writeReg(uint8_t f, uint8_t v);
     void     setZ(uint8_t v) { if (v) status_ &= ~ST_Z; else status_ |= ST_Z; }
@@ -87,6 +93,7 @@ private:
 
     std::vector<uint16_t> prog_;             // program memory, 12-bit words
     uint16_t progMask_ = 0;                  // size-1 (power-of-two wrap)
+    std::vector<uint16_t> toPortB_;          // cyclesToPortB(), per address
     std::vector<uint8_t>  ram_;              // 32 file registers
 
     uint8_t  w_ = 0;

@@ -406,6 +406,12 @@ void DisplayCard824::write32(uint32_t slotOff, uint32_t v) {
 }
 
 // ── Frame clock and VBL (:516-539) ──────────────────────────────────────
+int64_t DisplayCard824::cyclesToNextEvent() const {
+    if (latchMask_) return 1;                    // half a register, taken by tick()
+    if (frameCycles_ <= 0) return INT64_MAX;
+    return (framePos_ < activeCycles_ ? activeCycles_ : frameCycles_) - framePos_;
+}
+
 void DisplayCard824::tick(int cpuCycles) {
     flushLatch();
     if (frameCycles_ <= 0) return;

@@ -212,6 +212,19 @@
 > (An)+,(Am)+ and A-line traps are in its runs, DBcc's two exits in both
 > families'; the shared IR has RTD and MOVE16. Quadra 605 bench −7.1 % at
 > 3 000 frames, −22.0 % at 8 000 (`CHANGELOG.md` 2026-12-29 (third)).
+>
+> **Waiting (2026-12-30).** What was left on most boards was not the
+> processor: a boot waits in loops on a device register, and the devices were
+> ticked every few cycles. The boards now run to their devices' next event
+> (`EventBounds.h`), and `pomPollSkip()` (`JitPollSkip.h`) makes a wait
+> loop's turns in one step. It acts only after five equal turns, stops before
+> the deadline, the slice's end, the counter's last turn and the clock the
+> board gives (`PollHold.h`: `pollHold()` answers 0 for a register it does
+> not know), and leaves the clock, the counter and the ATC counters as the
+> interpreter's. A register whose read waits for the E clock must answer 0:
+> its turns do not all cost the same. 19 to 73 % off the bench of eleven
+> boards, 8 % off the LC II's. Gate: `jit_poll_skip_test`
+> (`CHANGELOG.md` 2026-12-30).
 
 A **second execution engine**, living beside the Moira interpreter and never
 in front of it. It is the default on the fully proved 68040 family **and,

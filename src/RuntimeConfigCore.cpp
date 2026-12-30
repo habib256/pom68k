@@ -54,10 +54,6 @@ pom68k::CoreConfig parseCoreStartup(
     if (values.present(startup_option::Jit030CacrFlush))
         options.cpu.cacr030Flush =
             values.boolean(startup_option::Jit030CacrFlush, false);
-    options.cpu.macIiEventDriven =
-        values.boolean(startup_option::MacIiEvent, false);
-    options.cpu.duoEventDriven =
-        values.boolean(startup_option::DuoEvent, false);
 
     if (const auto noFpu = values.text(startup_option::Q605NoFpu))
         options.cpu.q605Fpu = (!noFpu->empty() &&

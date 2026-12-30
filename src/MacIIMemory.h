@@ -5,6 +5,8 @@
 // I/O @$50xxxxxx, NuBus. Source: MAME macii.cpp / m68kmmu.h (2026-07-20).
 
 #pragma once
+#include "EventBounds.h"
+#include "PollHold.h"
 #include "DeviceSnapshot.h"
 #include "BusPort.h"
 #include "CoreConfig.h"
@@ -180,10 +182,8 @@ public:
     // CPU cycles until the earliest moment any device here can change
     // observable state on its own. Conservative by contract: a bound that is
     // too small only costs time, one that is too large moves emulated time.
-    // Devices with no bound of their own (IWM, the drives, NuBus cards) are
-    // covered by the wrapper's cap at the historical batch, so this can only
-    // ever refine the old fixed cadence, never coarsen it.
     int cyclesToNextEvent() const;
+    void forgetEvents() { events_.forgetAll(); }   // the host may have moved one
 
     Via6522& via1() { return via1_; }
     Via6522& via2() { return via2_; }
@@ -209,6 +209,17 @@ public:
     AdbVia& adbVia() { return adbVia_; }
     AscV8& asc() { return asc_; }
     Ncr5380& scsi() { return scsi_; }
+    // A wait loop's register (PollHold.h)
+    int pollHold(uint32_t a) const {
+        uint32_t off = 0;
+        if (!isIo(a, off)) return 0;
+        // (The ADB byte model counts by the tick() it is given: no two are made one.)
+        return off >= 0x14000 && !adbVia_.lle() ? 0 : pom68k::pollHoldIo(off, scsi_, asc_, true);
+    }
+    void pollSkipped(uint32_t a, uint32_t reads) {
+        uint32_t off = 0;
+        if (isIo(a, off)) pom68k::pollSkippedIo(off, scsi_, reads);
+    }
     ScsiDisk& scsiDisk() { return scsiDisks_[0]; }
     // The DaynaPort SCSI/Link, if POM68K_DAYNAPORT put one on the bus
     // (DaynaPortBus.h); AtalkHub wires it to the in-process NAT.
@@ -377,6 +388,7 @@ public:
             // no write guard can express (V8Memory pattern) — say so, or
             // the engine replays blocks recorded against the previous
             // session's memory.
+            events_.forgetAll();
             jitMapChanged();
             updateCdis();                    // VIA2 PB0 was just restored
         }
@@ -392,6 +404,10 @@ private:
     // Save-state tag of the slot-9 card: 0 none, 1 Toby, 2 Display Card 8•24.
     std::uint8_t slotCard() const { return toby_ ? 1 : card824_ ? 2 : 0; }
     bool isIo(uint32_t addr, uint32_t& off) const;
+    // An access that may move a device's next event: they are asked again,
+    // and the CPU's deadline placed again, once it is over.
+    struct Rearm { MacIIMemory& m; ~Rearm(); };
+    void scsiLine();
     void viaSync();
     uint16_t viaAccess(Via6522& via, uint32_t addr, bool write, uint16_t v,
                        bool isVia1);
@@ -449,6 +465,7 @@ private:
     SonyDrive externalDrive_;
     Scc8530 scc_;
     MacMouse mouse_;
+    pom68k::EventBounds events_;     // derived: never saved
     Cpu020* cpu_ = nullptr;
     jit::CodeGuard* jitGuard_ = nullptr;     // not serialized: machine wiring
 

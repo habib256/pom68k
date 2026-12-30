@@ -149,6 +149,7 @@ void SonoraMemory::reset() {
     mode_ = nullptr;
     viaAcc_ = tickAcc_ = swimAcc_ = 0;
     framePos_ = frameCycles_ = vblStart_ = 0;
+    events_.forgetAll();
     vblState_ = false;
     // VIA1 port A reads $80 (sonora.cpp:212-215 — no V8-style machine ID;
     // the model comes from the $5FFFFFFC longword). Port B: PB3 = MCU
@@ -191,9 +192,17 @@ void SonoraMemory::viaSync() {
     if (target > c) cpu_->stall(int(target - c));
 }
 
+SonoraMemory::Rearm::~Rearm() {
+    m.events_.forget(source);
+    if (m.cpu_) m.cpu_->schedulePeriphDeadline();
+}
+
 uint8_t SonoraMemory::viaAccess8(uint32_t addr, bool write, uint8_t v) {
-    if (cpu_) cpu_->flushTicks();
+    const Rearm rearm{*this, Events::Via};   // a timer or the shift register may start
+    // The stall first, then the flush: the access is served on the E edge
+    // the stall lands on, so the VIA stands there (V8Memory::viaAccess8).
     viaSync();
+    if (cpu_) cpu_->flushTicks();
     int reg = (addr >> 9) & 0x0F;            // $200 stride (sonora.cpp:319-345)
     if (write) {
         via_.write(reg, v);
@@ -239,6 +248,7 @@ uint8_t SonoraMemory::vctrlRead(int reg) {
     case 4: case 5: case 6: case 7: {
         // Beam position from the frame phase (hpos/vpos, mv_sonora
         // vctrl_r cases 4-7).
+        if (cpu_) cpu_->flushTicks();
         if (!mode_ || !frameCycles_) return 0;
         int64_t dots = framePos_ * mode_->dot / cpuHz_;
         int hpos = int(dots % mode_->htot), vpos = int(dots / mode_->htot);
@@ -256,6 +266,8 @@ uint8_t SonoraMemory::vctrlRead(int reg) {
 void SonoraMemory::vctrlWrite(int reg, uint8_t v) {
     switch (reg) {
     case 0: {
+        const Rearm rearm{*this, Events::Vbl};   // another frame starts
+        if (cpu_) cpu_->flushTicks();
         vidMode_ = v & 0x9F;
         const Modeline* m = modeline(vidMode_);
         if (m != mode_) {
@@ -398,9 +410,10 @@ uint8_t SonoraMemory::read8(uint32_t addr) {
     if (sub >= 0xF28000 && sub < 0xF28008) return vctrlRead(sub & 7);
     if ((sub & 0x3FFFF) < 0x2000)            // VIA1, mirror $FC0000
         return viaAccess8(sub, false, 0);
-    if (cpu_) cpu_->flushTicks();
     const uint32_t low = sub & 0xFFFFF;      // device windows mirror $F00000
     if (low >= 0x04000 && low < 0x06000) {   // SCC, dc_ab decode
+        const Rearm rearm{*this, Events::Scc};
+        if (cpu_) cpu_->flushTicks();
         int ch = (low >> 1) & 1;
         uint8_t d = ((low >> 2) & 1) ? scc_.readData(ch) : scc_.readCtl(ch);
         sccIrqLine(scc_.irqAsserted());
@@ -415,9 +428,14 @@ uint8_t SonoraMemory::read8(uint32_t addr) {
         scsiDrq(scsi_.drqActive());
         return d;
     }
-    if (low >= 0x14000 && low < 0x16000) return asc_.read(low - 0x14000);
+    if (low >= 0x14000 && low < 0x16000) {
+        if (cpu_) cpu_->flushTicks();
+        return asc_.read(low - 0x14000);
+    }
     if (low >= 0x16000 && low < 0x18000) {   // SWIM2, +5 wait states
         if (cpu_) cpu_->stall(5);
+        if (cpu_) cpu_->flushTicks();        // the cells and the drive stand at the access
+        const Rearm rearm{*this, Events::Asc};   // (the cell engine is asked each time)
         return swim_.read((low >> 9) & 0xF);
     }
     if (low >= 0x26000 && low < 0x28000) {
@@ -452,9 +470,10 @@ void SonoraMemory::write8(uint32_t addr, uint8_t v) {
     if (sub >= 0xF24000 && sub < 0xF24004) { dacWrite(sub & 3, v); return; }
     if (sub >= 0xF28000 && sub < 0xF28008) { vctrlWrite(sub & 7, v); return; }
     if ((sub & 0x3FFFF) < 0x2000) { viaAccess8(sub, true, v); return; }
-    if (cpu_) cpu_->flushTicks();
     const uint32_t low = sub & 0xFFFFF;
     if (low >= 0x04000 && low < 0x06000) {
+        const Rearm rearm{*this, Events::Scc};
+        if (cpu_) cpu_->flushTicks();
         int ch = (low >> 1) & 1;
         if ((low >> 2) & 1) scc_.writeData(ch, v);
         else scc_.writeCtl(ch, v);
@@ -470,9 +489,16 @@ void SonoraMemory::write8(uint32_t addr, uint8_t v) {
         scsiDrq(scsi_.drqActive());
         return;
     }
-    if (low >= 0x14000 && low < 0x16000) { asc_.write(low - 0x14000, v); return; }
+    if (low >= 0x14000 && low < 0x16000) {
+        const Rearm rearm{*this, Events::Asc};   // a reset restarts the drain
+        if (cpu_) cpu_->flushTicks();
+        asc_.write(low - 0x14000, v);
+        return;
+    }
     if (low >= 0x16000 && low < 0x18000) {
         if (cpu_) cpu_->stall(5);
+        if (cpu_) cpu_->flushTicks();        // the cells and the drive stand at the access
+        const Rearm rearm{*this, Events::Asc};   // (the cell engine is asked each time)
         swim_.write((low >> 9) & 0xF, v);
         return;
     }
@@ -515,6 +541,7 @@ uint16_t SonoraMemory::read16(uint32_t addr) {
     if (addr < 0x51000000) {
         const uint32_t low = addr & 0xFFFFF;
         if (low >= 0x04000 && low < 0x06000) {
+            const Rearm rearm{*this, Events::Scc};
             if (cpu_) cpu_->flushTicks();
             int ch = (low >> 1) & 1;
             uint8_t d = ((low >> 2) & 1) ? scc_.readData(ch) : scc_.readCtl(ch);
@@ -551,6 +578,7 @@ void SonoraMemory::write16(uint32_t addr, uint16_t v) {
     if (addr >= 0x50000000 && addr < 0x51000000) {
         const uint32_t low = addr & 0xFFFFF;
         if (low >= 0x04000 && low < 0x06000) {
+            const Rearm rearm{*this, Events::Scc};
             if (cpu_) cpu_->flushTicks();
             int ch = (low >> 1) & 1;
             uint8_t b = uint8_t(v >> 8);
@@ -577,22 +605,48 @@ uint8_t SonoraMemory::peek8(uint32_t addr) const {
     return 0xFF;
 }
 
+// The nearest of the devices' own events, each in the arithmetic tick()
+// advances it with. The firmware MCU is asked every time (it moves with
+// every tick), and so is the cell engine of the floppy controller. Not here: the 5380 and
+// the pseudo-VIA have no timed event, the drives and the CD transport none
+// but through an access. The HLE of the MCU keeps its batch of 32 cycles.
+int SonoraMemory::cyclesToNextEvent() const {
+    int best = egretLleOn_ ? egretLle_.cyclesToNextEvent() : 32;
+    events_.take(Events::Via, best, [&] {
+        return Events::cyclesFor(via_.cyclesToNextEvent(), viaAcc_, kViaHz, cpuHz_);
+    });
+    events_.take(Events::Ca1, best, [&] { return (cpuHz_ * 20 - tickAcc_ + 1202) / 1203; });
+    if (frameCycles_) events_.take(Events::Vbl, best, [&] {
+        return (vblState_ ? frameCycles_ : vblStart_) - framePos_;
+    });
+    events_.take(Events::Asc, best, [&] { return int64_t(asc_.cyclesToNextEvent()); });
+    if (const int64_t n = Events::cyclesFor(swim_.cyclesToNextEvent(), swimAcc_, 15667200, cpuHz_); n < best)
+        best = int(n);
+    events_.take(Events::Scc, best, [&] {
+        const int n = scc_.cyclesToNextEvent();
+        return n == Events::kNone ? Events::kNever : int64_t(n);
+    });
+    return std::max(best, 1);
+}
+
 void SonoraMemory::tick(int cpuCycles) {
     // CD-DA transport: a play started with PLAY AUDIO moves on MACHINE time,
     // 75 sectors a second, and every sector the head passes goes out on the
     // drive's own audio lead (ScsiDisk::advanceAudioCycles, CdAudioSink.h).
     cdPump_.advance(scsiDisks_, cpuCycles, cpuHz());
+    events_.advance(cpuCycles);
 
     // VIA1 timers at 783.36 kHz (25 MHz / 31.914 — Bresenham).
     viaAcc_ += int64_t(cpuCycles) * kViaHz;
     int viaCycles = int(viaAcc_ / cpuHz_);
     viaAcc_ -= int64_t(viaCycles) * cpuHz_;
-    if (viaCycles && via_.tick(viaCycles)) updateIrq();
+    if (viaCycles && via_.tick(viaCycles)) { events_.forget(Events::Via); updateIrq(); }
 
     // Free-running 60.15 Hz tick timer → CA1 (sonora.cpp:206-210).
     tickAcc_ += int64_t(cpuCycles) * 1203;
     if (tickAcc_ >= cpuHz_ * 20) {
         tickAcc_ -= cpuHz_ * 20;
+        events_.forget(Events::Ca1);
         via_.raiseCa1();
     }
 
@@ -609,6 +663,7 @@ void SonoraMemory::tick(int cpuCycles) {
         bool vbl = framePos_ >= vblStart_;
         if (vbl != vblState_) {
             vblState_ = vbl;
+            events_.forget(Events::Vbl);
             pvia_.slotIrq(PseudoVia::VBL, vbl);
         }
     }

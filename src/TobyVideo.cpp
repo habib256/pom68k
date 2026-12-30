@@ -234,6 +234,12 @@ void TobyVideo::vblPulse() {
     }
 }
 
+// The end of the visible lines and the end of the frame, tick()'s two edges
+int64_t TobyVideo::cyclesToNextEvent() const {
+    const int64_t active = vtotal_ ? frameCycles_ * vres_ / int(vtotal_) : frameCycles_ * 480 / 525;
+    return (framePos_ < active ? active : frameCycles_) - framePos_;
+}
+
 void TobyVideo::tick(int cpuCycles) {
     // Frame clock derived from the guest-programmed CRTC (calcScreenParams:
     // htotal × vtotal pixel-crystal ticks converted to CPU cycles). Before

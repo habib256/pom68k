@@ -6,6 +6,7 @@
 #include "SaveState.h"
 #include <cstdint>
 #include <functional>
+#include <vector>
 
 class M740 {
 public:
@@ -24,6 +25,21 @@ public:
     uint16_t interruptVector() const;
     int64_t cycleCount() const { return total_; }
     bool waiting() const { return wait_; }
+    // ── When the firmware may next write a register ──
+    // For a program in `rom` (mapped at `base`, vectors included), the
+    // fewest cycles from each of its addresses to the start of an instruction
+    // that may write one of [first, last]: the shortest way through branches,
+    // calls and returns, every address taken for an instruction and every
+    // return for a return to any call. An index, a pointer, the stack pointer
+    // or the T flag that may lead there counts as the write itself.
+    struct Reach {
+        std::vector<uint16_t> from;     // by address - base
+        uint16_t handler=0;             // from any instant, through an interrupt
+        uint16_t base=0;
+    };
+    static Reach reach(const uint8_t* rom,size_t size,uint16_t base,uint8_t first,uint8_t last,
+                       unsigned sources=5);   // interrupts that can come, from INT1 on
+    int cyclesTo(const Reach& to) const; // from now; 0: the next instruction may
     bool illegalOpcode() const { return illegal_; }
     template<class Ar> void visit(Ar& ar) { ar(r,total_,irq_,wait_,illegal_); }
 private:

@@ -635,6 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-30 — The boards run to their devices' next event, and the JIT makes a wait loop's turns in one step: 35 to 73 % off the bench of ten boards; the Mac II family and the Duo leave their fixed batch](#2026-12-30-device-deadlines)
 - [2026-12-29 (third) — A `native040` run goes on after a device's deadline: Quadra 605 bench −22 %; RTD, MOVE16, A-line traps and DBcc's exits join the runs](#2026-12-29-deadline-resume)
 - [2026-12-29 (second) — `native030` and `native040` keep what still left their runs: LC II bench −38 %, Quadra 605 bench −17 % in a day; x86-64 goes from run to run, and the Universal macOS package has both](#2026-12-29-jit-leftovers)
 - [2026-12-29 — The file browsers list past a dangling link, so `/Volumes` shows on macOS; the guest agent is written into a user's disk only on request, and quits where POM68K is not running](#2026-12-29-issues-1-2)
@@ -1540,6 +1541,87 @@ Newest first.
 - **2026-07-14** — [M4.5: SingleStepTests/680x0 — 1 000 058 / 1 000 060](#2026-07-14--m45-singlesteptests680x0--1-000-058--1-000-060)
 - **2026-07-14** — [M4 complete: cycle-accurate boot hardware](#2026-07-14--m4-complete-cycle-accurate-boot-hardware)
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
+
+---
+
+<a id="2026-12-30-device-deadlines"></a>
+## 2026-12-30 — the boards run to their devices' next event, and the JIT makes a wait loop's turns in one step: 35 to 73 % off the bench of ten boards; the Mac II family and the Duo leave their fixed batch
+
+After yesterday the profile of every board but the LC II and the Quadra 605
+was no longer the processor. A boot spends its time in loops that wait for the
+53C80 or the sound chip, and the devices were ticked every few cycles because
+one of them (a microcontroller, a 32-cycle guard, a VIA counted by its own
+clock) might move.
+
+**What changed.**
+
+- **Each device's next event is kept as a time** (`EventBounds.h`), asked
+  again only once it has passed or an access may have moved it (each board's
+  `Rearm`). IIsi, IIci, LC III, IIvx, the PowerBooks, the Mac II family, the
+  Centris and the Duo have it. The Mac II family and the Duo leave their
+  fixed batches of 64 and 128 cycles, and `POM68K_MACII_EVENT` and
+  `POM68K_DUO_EVENT`, their opt-ins since 2026-08-13, are gone.
+- **The microcontrollers say when they may next be seen.** For the PIC1654S
+  (`cyclesToPortB()`) and the PowerBooks' M740 (`reach()`) it is the
+  shortest way through the program to a write of the port that matters,
+  computed once when the firmware is loaded. The Duo's 68HC05 runs ahead of
+  its budget through instructions nothing outside observes, 512 cycles at
+  most.
+- **`JitPollSkip.h`**: after five identical turns of a loop that reads one
+  device register, tests it and branches back, the engine makes the turns up
+  to the next deadline, the slice's end, the counter's end or the instant the
+  board says the register may change (`PollHold.h`). The clock, the counter
+  and the ATC counters end as the interpreter's. The 68030 boards hold the
+  53C80 and the sound chip, the 68040 ones the sound chip, the Quadra 700 its
+  SCC too, the IIfx the 53C80 without its data and pseudo-DMA registers. A
+  VIA is never held: its accesses wait for the E clock and their cost varies.
+- An access to the 53C80 no longer ticks the devices: it moves on an access
+  alone.
+
+**Speed**, M4, LTO and native tuning, 3 000 frames, against `91967bff`; the
+interpreter's fingerprint and the JIT's are equal on each:
+
+| Board | JIT before | JIT now | | Interpreter now |
+|---|---:|---:|---:|---:|
+| IIci | 5.46 s | 3.54 s | −35 % | 7.15 s |
+| LC III | 5.50 s | 3.56 s | −35 % | 7.37 s |
+| IIvx | 5.58 s | 3.23 s | −42 % | 7.17 s |
+| PowerBook 170 | 6.94 s | 4.22 s | −39 % | 7.91 s |
+| PowerBook 180 | 7.13 s | 4.26 s | −40 % | 7.84 s |
+| Duo 230 | 1.83 s | 0.86 s | −53 % | 2.42 s |
+| Duo 280 | 1.09 s | 0.63 s | −42 % | 1.53 s |
+| SE/30 | 1.36 s | 0.98 s | −28 % | 2.58 s |
+| Centris 650 | 1.78 s | 0.48 s | −73 % | 3.14 s |
+| Quadra 700 | 1.82 s | 1.01 s | −45 % | 4.03 s |
+| Quadra 630 | 0.57 s | 0.46 s | −19 % | 3.05 s |
+| IIfx | 1.93 s | 1.90 s | −2 % | 2.43 s |
+| LC II, 9 000 frames | 6.70 s | 6.18 s | −8 % | 19.13 s |
+| Quadra 605, 8 000 | 4.91 s | 4.90 s | 0 % | |
+
+These are boots, where waiting is a large share; a program that computes
+gains nothing from the skipped turns. The IIfx keeps its batch of 64 cycles:
+its two IOPs always run and announce nothing yet.
+
+**What moved in emulated time.** On the boards converted an interrupt is now
+seen on the cycle its device raises it, where it waited for the end of the
+batch or, on the Centris, for the VIA's next tick. The fingerprints of those
+boards are new; those of the LC II and the Quadra 605 are not.
+
+**Proof.** `event_bounds_test`: two copies of a board, one ticked in one
+step to the announced event, the other cycle by cycle, with device accesses
+at random; the interrupt level holds until the event and the saved states are
+equal a cycle before it and on it. It found that the Mac II's VIA2 line,
+refreshed by a tick alone, outlived the access that cleared it, and that its
+mouse phase depended on the step. `mcu_bounds_test` runs random programs on
+the PIC and the M740 (no write before its announcement) and slices the
+68HC05 two ways. `jit_poll_skip_test` runs eight wait loops and three that
+must be refused on both processors, against the interpreter, with deadlines
+and interrupts anywhere; of four mutations of the skip it finds two (the
+deadline passed, the counter passed), and misses the counter's register read
+by the turn and a tick on the deadline itself, which nothing covers yet. The board locksteps, memory compared, are equal over
+10 billion cycles on ten boards and 2.5 on the SE/30 and the IIfx. Tier
+`m040|m030|etalon|jit` on the M4: 510 executed, 0 failed, one skipped (no
+pressed disc under `cd/`).
 
 ---
 

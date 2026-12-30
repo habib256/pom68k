@@ -138,6 +138,7 @@ void RbvMemory::recalcFrame() {
     vblStart_ = int64_t(htot) * vres * cpuHz_ / dot;
     frameTotalLines_ = int(vtot);
     framePos_ = 0;
+    events_.forgetAll();
     if (vblState_) {
         vblState_ = false;
         pvia_.slotIrq(PseudoVia::VBL, false);
@@ -239,9 +240,17 @@ void RbvMemory::refreshVia1PortB() {
     via_.setInB(in);
 }
 
+RbvMemory::Rearm::~Rearm() {
+    m.events_.forget(source);
+    if (m.cpu_) m.cpu_->schedulePeriphDeadline();
+}
+
 uint8_t RbvMemory::viaAccess8(uint32_t addr, bool write, uint8_t v) {
-    if (cpu_) cpu_->flushTicks();
+    const Rearm rearm{*this, Events::Via};   // a timer or the shift register may start
+    // The stall first, then the flush: the access is served on the E edge
+    // the stall lands on, so the VIA stands there (V8Memory::viaAccess8).
     viaSync();
+    if (cpu_) cpu_->flushTicks();
     if (iici_ && cpu_) adbVia_.syncTo(cpu_->machineClock());
     int reg = (addr >> 9) & 0x0F;            // $200 stride
     if (write) {
@@ -340,9 +349,10 @@ uint8_t RbvMemory::read8(uint32_t addr) {
     const uint32_t sub = addr & 0xFFFFFF;
     if ((sub & 0x3FFFF) < 0x2000)            // VIA1 at +$00000 and +$40000
         return viaAccess8(sub, false, 0);
-    if (cpu_) cpu_->flushTicks();
     const uint32_t low = sub & 0xFFFFF;
     if (low >= 0x04000 && low < 0x06000) {   // SCC, dc_ab decode
+        const Rearm rearm{*this, Events::Scc};
+        if (cpu_) cpu_->flushTicks();
         int ch = (low >> 1) & 1;
         uint8_t d = ((low >> 2) & 1) ? scc_.readData(ch) : scc_.readCtl(ch);
         sccIrqLine(scc_.irqAsserted());
@@ -357,9 +367,14 @@ uint8_t RbvMemory::read8(uint32_t addr) {
         scsiDrq(scsi_.drqActive());
         return d;
     }
-    if (low >= 0x14000 && low < 0x16000) return asc_.read(low - 0x14000);
+    if (low >= 0x14000 && low < 0x16000) {
+        if (cpu_) cpu_->flushTicks();
+        return asc_.read(low - 0x14000);
+    }
     if (low >= 0x16000 && low < 0x18000) {   // SWIM1, +5 wait states
         if (cpu_) cpu_->stall(5);
+        if (cpu_) cpu_->flushTicks();        // the cells and the drive stand at the access
+        const Rearm rearm{*this, Events::Asc};   // (the cell engine is asked each time)
         swim_.setSel((via_.portA() & 0x20) != 0);
         return swim_.read((low >> 9) & 0xF);
     }
@@ -389,9 +404,10 @@ void RbvMemory::write8(uint32_t addr, uint8_t v) {
 
     const uint32_t sub = addr & 0xFFFFFF;
     if ((sub & 0x3FFFF) < 0x2000) { viaAccess8(sub, true, v); return; }
-    if (cpu_) cpu_->flushTicks();
     const uint32_t low = sub & 0xFFFFF;
     if (low >= 0x04000 && low < 0x06000) {
+        const Rearm rearm{*this, Events::Scc};
+        if (cpu_) cpu_->flushTicks();
         int ch = (low >> 1) & 1;
         if ((low >> 2) & 1) scc_.writeData(ch, v);
         else scc_.writeCtl(ch, v);
@@ -407,9 +423,16 @@ void RbvMemory::write8(uint32_t addr, uint8_t v) {
         scsiDrq(scsi_.drqActive());
         return;
     }
-    if (low >= 0x14000 && low < 0x16000) { asc_.write(low - 0x14000, v); return; }
+    if (low >= 0x14000 && low < 0x16000) {
+        const Rearm rearm{*this, Events::Asc};   // a reset restarts the drain
+        if (cpu_) cpu_->flushTicks();
+        asc_.write(low - 0x14000, v);
+        return;
+    }
     if (low >= 0x16000 && low < 0x18000) {
         if (cpu_) cpu_->stall(5);
+        if (cpu_) cpu_->flushTicks();        // the cells and the drive stand at the access
+        const Rearm rearm{*this, Events::Asc};   // (the cell engine is asked each time)
         swim_.setSel((via_.portA() & 0x20) != 0);
         swim_.write((low >> 9) & 0xF, v);
         return;
@@ -452,6 +475,7 @@ uint16_t RbvMemory::read16(uint32_t addr) {
     if (addr < 0x51000000) {
         const uint32_t low = addr & 0xFFFFF;
         if (low >= 0x04000 && low < 0x06000) {
+            const Rearm rearm{*this, Events::Scc};
             if (cpu_) cpu_->flushTicks();
             int ch = (low >> 1) & 1;
             uint8_t d = ((low >> 2) & 1) ? scc_.readData(ch) : scc_.readCtl(ch);
@@ -483,6 +507,7 @@ void RbvMemory::write16(uint32_t addr, uint16_t v) {
     if (addr >= 0x50000000 && addr < 0x51000000) {
         const uint32_t low = addr & 0xFFFFF;
         if (low >= 0x04000 && low < 0x06000) {
+            const Rearm rearm{*this, Events::Scc};
             if (cpu_) cpu_->flushTicks();
             int ch = (low >> 1) & 1;
             uint8_t b = uint8_t(v >> 8);
@@ -505,22 +530,52 @@ uint8_t RbvMemory::peek8(uint32_t addr) const {
     return 0x00;
 }
 
+// The nearest of the devices' own events, each in the arithmetic tick()
+// advances it with. The firmware MCU is asked every time (it moves with
+// every tick), and so is the cell engine of the floppy controller. Not here: the 5380 and
+// the pseudo-VIA have no timed event, the drives and the CD transport none
+// but through an access. The HLE of the MCU keeps its batch of 32 cycles.
+int RbvMemory::cyclesToNextEvent() const {
+    int best = iici_ ? (adbVia_.lle() ? adbVia_.cyclesToNextEvent() : 32)
+                     : (egretLleOn_ ? egretLle_.cyclesToNextEvent() : 32);
+    events_.take(Events::Via, best, [&] {
+        return Events::cyclesFor(via_.cyclesToNextEvent(), viaAcc_, kViaHz, cpuHz_);
+    });
+    events_.take(Events::Ca1, best, [&] { return (cpuHz_ * 20 - tickAcc_ + 1202) / 1203; });
+    if (frameCycles_) events_.take(Events::Vbl, best, [&] {
+        return (vblState_ ? frameCycles_ : vblStart_) - framePos_;
+    });
+    if (iici_) events_.take(Events::Second, best, [&] { return cpuHz_ - secAcc_; });
+    events_.take(Events::Asc, best, [&] {
+        return Events::cyclesFor(asc_.cyclesToNextEvent(), c15Acc_, 15667200, cpuHz_);
+    });
+    if (const int64_t n = Events::cyclesFor(swim_.cyclesToNextEvent(), c15Acc_, 15667200, cpuHz_); n < best)
+        best = int(n);
+    events_.take(Events::Scc, best, [&] {
+        const int n = scc_.cyclesToNextEvent();
+        return n == Events::kNone ? Events::kNever : int64_t(n);
+    });
+    return std::max(best, 1);
+}
+
 void RbvMemory::tick(int cpuCycles) {
     // CD-DA transport: a play started with PLAY AUDIO moves on MACHINE time,
     // 75 sectors a second, and every sector the head passes goes out on the
     // drive's own audio lead (ScsiDisk::advanceAudioCycles, CdAudioSink.h).
     cdPump_.advance(scsiDisks_, cpuCycles, cpuHz());
+    events_.advance(cpuCycles);
 
     // VIA1 timers at 783.36 kHz (Bresenham on cpuHz_).
     viaAcc_ += int64_t(cpuCycles) * kViaHz;
     int viaCycles = int(viaAcc_ / cpuHz_);
     viaAcc_ -= int64_t(viaCycles) * cpuHz_;
-    if (viaCycles && via_.tick(viaCycles)) updateIrq();
+    if (viaCycles && via_.tick(viaCycles)) { events_.forget(Events::Via); updateIrq(); }
 
     // Free-running 60.15 Hz tick timer → CA1 (rbv.cpp mac_6015_tick).
     tickAcc_ += int64_t(cpuCycles) * 1203;
     if (tickAcc_ >= cpuHz_ * 20) {
         tickAcc_ -= cpuHz_ * 20;
+        events_.forget(Events::Ca1);
         via_.raiseCa1();
     }
 
@@ -535,6 +590,7 @@ void RbvMemory::tick(int cpuCycles) {
         bool vbl = framePos_ >= vblStart_;
         if (vbl != vblState_) {
             vblState_ = vbl;
+            events_.forget(Events::Vbl);
             pvia_.slotIrq(PseudoVia::VBL, vbl);
         }
     }
@@ -550,6 +606,7 @@ void RbvMemory::tick(int cpuCycles) {
         secAcc_ += cpuCycles;
         if (secAcc_ >= cpuHz_) {
             secAcc_ -= cpuHz_;
+            events_.forget(Events::Second);
             rtc_.tickSecond();
             via_.raiseCa2();
             updateIrq();

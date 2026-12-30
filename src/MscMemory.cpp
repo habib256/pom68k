@@ -226,6 +226,7 @@ bool MscMemory::loadRom(const std::vector<uint8_t>& data) {
 
 void MscMemory::reset() {
     overlay_ = true;
+    events_.forgetAll();
     jitMapChanged();             // as Q605Memory::reset(): the overlay is a map move
     sccIrq_ = false;
     scc_.reset();
@@ -279,9 +280,15 @@ void MscMemory::viaSync() {
     if (target > c) cpu_->stall(int(target - c));
 }
 
+MscMemory::Rearm::~Rearm() {
+    m.events_.forgetAll();
+    if (m.cpu_) m.cpu_->schedulePeriphDeadline();
+}
+
 uint8_t MscMemory::viaAccess8(uint32_t addr, bool write, uint8_t v) {
-    if (cpu_) cpu_->flushTicks();
-    viaSync();
+    const Rearm rearm{*this};
+    viaSync();                               // to the access's own E edge...
+    if (cpu_) cpu_->flushTicks();            // ...where the devices stand too
     int reg = (addr >> 9) & 0x0F;            // $200 stride (msc via_r)
     if (write) {
         via_.write(reg, v);
@@ -377,13 +384,7 @@ uint8_t MscMemory::read8(uint32_t addr) {
     if (onIoAccess) onIoAccess(addr, false, 0);
     if (low < 0x2000)                        // VIA1
         return viaAccess8(low, false, 0);
-    if (cpu_) cpu_->flushTicks();
-    if (low >= 0x04000 && low < 0x06000) {   // SCC, dc_ab decode
-        int ch = (low >> 1) & 1;
-        uint8_t d = ((low >> 2) & 1) ? scc_.readData(ch) : scc_.readCtl(ch);
-        sccIrqLine(scc_.irqAsserted());
-        return d;
-    }
+    // The 5380 has no time of its own: it moves on an access alone.
     if ((low >= 0x06000 && low < 0x08000) ||
         (low >= 0x12000 && low < 0x14000)) return scsiDma_();
     if (low >= 0x10000 && low < 0x12000) {   // NCR 5380, $10 stride
@@ -393,9 +394,17 @@ uint8_t MscMemory::read8(uint32_t addr) {
         scsiDrq(scsi_.drqActive());
         return d;
     }
+    const Rearm rearm{*this};
+    if (cpu_) cpu_->flushTicks();
+    if (low >= 0x04000 && low < 0x06000) {   // SCC, dc_ab decode
+        int ch = (low >> 1) & 1;
+        uint8_t d = ((low >> 2) & 1) ? scc_.readData(ch) : scc_.readCtl(ch);
+        sccIrqLine(scc_.irqAsserted());
+        return d;
+    }
     if (low >= 0x14000 && low < 0x16000) return asc_.read(low - 0x14000);
     if (isPb150() && low >= 0x16000 && low < 0x18000) {
-        if (cpu_) cpu_->stall(5);
+        if (cpu_) { cpu_->stall(5); cpu_->flushTicks(); }
         return pb150_.swim.read((low >> 9) & 15);
     }
     if (isPb150() && low >= 0x1A000 && low < 0x1A100)
@@ -409,6 +418,7 @@ uint8_t MscMemory::read8(uint32_t addr) {
     if (low >= 0x26000 && low < 0x28000) {
         // msc.cpp via2_r does 4× via_sync before the pseudo-VIA read.
         viaSync(); viaSync(); viaSync(); viaSync();
+        if (cpu_) cpu_->flushTicks();
         uint8_t d = pvia_.read(low - 0x26000);
         updateIrq();
         return d;
@@ -436,14 +446,6 @@ void MscMemory::write8(uint32_t addr, uint8_t v) {
     const uint32_t low = addr & 0xFFFFF;
     if (onIoAccess) onIoAccess(addr, true, v);
     if (low < 0x2000) { viaAccess8(low, true, v); return; }
-    if (cpu_) cpu_->flushTicks();
-    if (low >= 0x04000 && low < 0x06000) {
-        int ch = (low >> 1) & 1;
-        if ((low >> 2) & 1) scc_.writeData(ch, v);
-        else scc_.writeCtl(ch, v);
-        sccIrqLine(scc_.irqAsserted());
-        return;
-    }
     if ((low >= 0x06000 && low < 0x08000) ||
         (low >= 0x12000 && low < 0x14000)) { scsiDmaW_(v); return; }
     if (low >= 0x10000 && low < 0x12000) {
@@ -451,6 +453,15 @@ void MscMemory::write8(uint32_t addr, uint8_t v) {
         if (reg == 0 && (low & 0xFFF) >= 0x100) { scsiDmaW_(v); return; }
         scsi_.write(reg, v);
         scsiDrq(scsi_.drqActive());
+        return;
+    }
+    const Rearm rearm{*this};
+    if (cpu_) cpu_->flushTicks();
+    if (low >= 0x04000 && low < 0x06000) {
+        int ch = (low >> 1) & 1;
+        if ((low >> 2) & 1) scc_.writeData(ch, v);
+        else scc_.writeCtl(ch, v);
+        sccIrqLine(scc_.irqAsserted());
         return;
     }
     if (low >= 0x14000 && low < 0x16000) {
@@ -461,7 +472,7 @@ void MscMemory::write8(uint32_t addr, uint8_t v) {
         return;
     }
     if (isPb150() && low >= 0x16000 && low < 0x18000) {
-        if (cpu_) cpu_->stall(5);
+        if (cpu_) { cpu_->stall(5); cpu_->flushTicks(); }
         pb150_.swim.write((low >> 9) & 15, v);
         return;
     }
@@ -481,6 +492,7 @@ void MscMemory::write8(uint32_t addr, uint8_t v) {
     }
     if (low >= 0x26000 && low < 0x28000) {
         viaSync(); viaSync(); viaSync(); viaSync();
+        if (cpu_) cpu_->flushTicks();
         pvia_.write(low - 0x26000, v);
         updateIrq();
         return;
@@ -530,6 +542,7 @@ uint16_t MscMemory::read16(uint32_t addr) {
             return uint16_t(d << 8);
         }
         if (low >= 0x04000 && low < 0x06000) {   // scc_r: (r<<8)|r
+            const Rearm rearm{*this};
             if (cpu_) cpu_->flushTicks();
             int ch = (low >> 1) & 1;
             uint8_t d = ((low >> 2) & 1) ? scc_.readData(ch) : scc_.readCtl(ch);
@@ -581,6 +594,7 @@ void MscMemory::write16(uint32_t addr, uint16_t v) {
             return;
         }
         if (low >= 0x04000 && low < 0x06000) {   // scc_w: data >> 8
+            const Rearm rearm{*this};
             if (cpu_) cpu_->flushTicks();
             int ch = (low >> 1) & 1;
             uint8_t b = uint8_t(v >> 8);
@@ -615,42 +629,32 @@ uint8_t MscMemory::peek8(uint32_t addr) const {
     return 0xFF;
 }
 
+// The nearest of the devices' own events. Not here: the 5380 and the drives,
+// which move on an access alone, and the CD transport.
 int MscMemory::cyclesToNextEvent() const {
-    int best = 0x7fffffff;
-    auto tighten = [&best](int64_t cycles) {
-        if (cycles < 1) cycles = 1;
-        if (cycles < best) best = int(cycles);
+    using Events = pom68k::EventBounds;
+    // The PG&E's 68HC05, stopped before its next register access
+    int best = pmu_.cyclesToNextEvent();
+    // Device cycles on `hz`, `acc` already banked, in machine cycles
+    auto bridge = [this](int n, int64_t acc, int64_t hz) -> int64_t {
+        return n == Events::kNone ? Events::kNever : (int64_t(n) * cpuHz_ - acc + hz - 1) / hz;
     };
-    // Bridge a device-domain bound (cycles on `deviceHz`, with `acc` already
-    // banked in the fractional accumulator) back to machine cycles.
-    auto bridge = [&](int deviceCycles, int64_t acc, int64_t deviceHz) {
-        if (deviceCycles == 0x7fffffff) return;
-        const int64_t need = int64_t(deviceCycles) * cpuHz_ - acc;
-        tighten(need <= 0 ? 1 : (need + deviceHz - 1) / deviceHz);
-    };
-
-    // The PMU's own 68HC05 — the binding source on this board.
-    tighten(pmu_.cyclesToNextEvent());
-    // VIA1 timers and shift register, on the 783.36 kHz φ2.
-    bridge(via_.cyclesToNextEvent(), viaAcc_, kViaHz);
-    // Sound drain and the SCC's live countdowns, both C15M-paced for the
-    // ASC and machine-paced for the SCC (see tick()).
-    bridge(asc_.cyclesToNextEvent(), c15Acc_, kC15M);
-    if (isPb150()) bridge(pb150_.swim.cyclesToNextEvent(), c15Acc_, kC15M);
-    tighten(scc_.cyclesToNextEvent());
-    // The board's two frame timers: 60.15 Hz into CA1, and the LCD VBL edge.
-    tighten((cpuHz_ * 20 - tickAcc_ + 1202) / 1203);
-    const int64_t frame = cpuHz_ / 60;
+    events_.take(Events::Via, best, [&] { return bridge(via_.cyclesToNextEvent(), viaAcc_, kViaHz); });
+    events_.take(Events::Asc, best, [&] { return bridge(asc_.cyclesToNextEvent(), c15Acc_, kC15M); });
+    events_.take(Events::Scc, best, [&] {
+        const int n = scc_.cyclesToNextEvent();
+        return n == Events::kNone ? Events::kNever : int64_t(n);
+    });
+    events_.take(Events::Ca1, best, [&] { return (cpuHz_ * 20 - tickAcc_ + 1202) / 1203; });
+    if (isPb150()) best = int(std::min<int64_t>(best, bridge(pb150_.swim.cyclesToNextEvent(), c15Acc_, kC15M)));
+    const int64_t frame = cpuHz_ / 60;       // the panel's blanking, both edges
     const int64_t vblAt = screenHeight() == 480 ? frame * 480 / 525 : frame * 400 / 445;
-    tighten(framePos_ < vblAt ? vblAt - framePos_ : frame - framePos_);
-
-    // NOT bounded: the SCSI controller and the drives — pure state between
-    // accesses, and every access forces a flush. The wrapper's cap at the
-    // historical batch holds them to their former cadence regardless.
+    best = int(std::min<int64_t>(best, framePos_ < vblAt ? vblAt - framePos_ : frame - framePos_));
     return std::max(best, 1);
 }
 
 void MscMemory::tick(int cpuCycles) {
+    events_.advance(cpuCycles);
     // CD-DA transport: a play started with PLAY AUDIO moves on MACHINE time,
     // 75 sectors a second, and every sector the head passes goes out on the
     // drive's own audio lead (ScsiDisk::advanceAudioCycles, CdAudioSink.h).

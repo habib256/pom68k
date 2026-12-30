@@ -15,7 +15,6 @@ Cpu020::Cpu020(MacIIMemory& mem, const jit::ResolvedConfig& jitConfig,
     setFPUModel(withFpu ? (is030 ? MoiraFpu::M68882
                                  : MoiraFpu::M68881)
                         : MoiraFpu::NONE);
-    eventDriven_ = cpuConfig.macIiEventDriven;
     if (cpuConfig.cacr030Flush)
         cacrFlushPolicy_ = *cpuConfig.cacr030Flush ? 1 : 0;
     // The JIT is paced by the wrapper's own deadline, whichever policy below
@@ -52,6 +51,8 @@ void Cpu020::didChangeCACR(moira::u32 value) {
 }
 
 void Cpu020::runCycles(moira::i64 n) {
+    mem_.forgetEvents();                     // the host may have moved a device since
+    schedulePeriphDeadline();
     const moira::i64 target = getClock() + n;
     if (jit_.enabled()) jit_.executeUntil(target); else executeUntil(target);
     flushTicks();
@@ -75,37 +76,6 @@ moira::u16 Cpu020::read16OnReset(moira::u32 addr) const {
     case 6: return 0x002A;
     default: return mem_.read16(addr);
     }
-}
-
-// min(next observable device bound, the historical batch). The cap is what
-// makes this safe to land: every device without a deadline API keeps exactly
-// its former cadence, so the change can only ever wake the fan-out EARLIER
-// than the old fixed batch, never later. There is no cache boost on this
-// wrapper, so the core clock IS the machine clock and no scaling is needed —
-// unlike Cpu030/Cpu040, where the deadline has to be converted.
-void Cpu020::schedulePeriphDeadline() {
-    // OPT-IN, and the measurement is why (2026-08-13, macii_boot_etalon,
-    // two pairs on one binary): deadline 65.28/66.37 s against the fixed
-    // batch's 57.18/56.49 s — a repeated **+14.2 %/+17.5 %**, with the
-    // etalon's three observables (menu bar 0.10, desktop 0.49, 1159 SCSI
-    // commands) IDENTICAL either way. The deadline is strictly more correct
-    // — IRQ jitter falls from ≤ 4.1 µs to zero — but on the only workload
-    // this tree can measure, that exactness is not observable while the cost
-    // is. The eight converted platforms took the same trade for almost
-    // nothing because they were replacing a far coarser batch (Q605: 256,
-    // and exact-1 cost +76 % there); this board's batch was already 64 and
-    // its binding source, the PIC1654S at 460.8 kHz, is only ~2× finer, so
-    // there is no slack to recover — only the per-entry fan-out cost.
-    // Precedent: the Q605 ASC event scheduler was withdrawn ENTIRELY on a
-    // throughput regression despite seven green gates (CHANGELOG.md).
-    // → Turn it on by default the day a gate can SEE the difference (a
-    //   jitter-sensitive beyond-boot gate), or a guest symptom appears.
-    if (!eventDriven_) { periphDeadline_ = clock + kPeriphBatch; return; }
-
-    moira::i64 d = mem_.cyclesToNextEvent();
-    if (d < 1) d = 1;
-    if (d > kPeriphBatch) d = kPeriphBatch;
-    periphDeadline_ = clock + d;
 }
 
 void Cpu020::flushTicks() {

@@ -10,6 +10,7 @@
 
 #include "JitEngine.h"
 #include "JitCpuSeam.h"
+#include "JitPollSkip.h"
 
 namespace jit {
 
@@ -48,12 +49,22 @@ void Engine::refreshDirectCharge() {
 void Engine::runDirectWindow(int64_t clockTarget) {
     uint32_t n = 0, direct = 0;
     cpu_.pomDirectTarget = clockTarget;
+    const bool polls = cpu_.pomBatchDeadline && cpu_.pomPollHold;
+    cpu_.pomPoll.head = 1;
     while (cpu_.getClock() < clockTarget) {
         if (!cpu_.pomJitIdle() && !cpu_.pomSettleIrqCheck()) { stats_.bump(Exit::CpuFlags); break; }
         if (!histo_.empty()) [[unlikely]] histo_[cpu_.getIRD()]++;
-        if (const int k = directStep_(cpu_)) { direct += uint32_t(k); continue; }
+        if (const int k = directStep_(cpu_)) {
+            direct += uint32_t(k);
+            if (cpu_.pomDeviceLoad) {
+                cpu_.pomDeviceLoad = false;
+                if (polls) direct += cpu_.pomPollSkip(n + direct, clockTarget);
+            }
+            continue;
+        }
         cpu_.pomDirectExecute();
         n++;
+        if (polls) n += cpu_.pomPollSkip(n + direct, clockTarget);
     }
     if (n) { stats_.add(stats_.instrs, n); stats_.add(stats_.windowInstrs, n); }
     if (direct) stats_.add(stats_.instrs, direct);

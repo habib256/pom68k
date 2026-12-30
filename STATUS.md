@@ -17,7 +17,7 @@ carry `tools/gate_execution_census.py`'s executed/soft-skipped pair: quote the
 pair, never the green total alone — a soft-skipped gate exited 0 and proved
 nothing about the behaviour it names.
 
-## Union across hosts — 753 gates
+## Union across hosts — 756 gates
 
 | `ctest -L` | selects |
 |---|---|
@@ -26,12 +26,12 @@ nothing about the behaviour it names.
 | `etalon-core` | 16 |
 | `gui` | 3 |
 | `interp-only` | 9 |
-| `jit` | 153 |
+| `jit` | 154 |
 | `jit-fast` | 8 |
-| `m030` | 222 |
-| `m040` | 114 |
+| `m030` | 225 |
+| `m040` | 116 |
 | `smoke` | 9 |
-| `unit` | 327 |
+| `unit` | 330 |
 | `wasm` | 46 |
 
 `-L` is a regex over each label: `jit` also selects `jit-fast`, `etalon`
@@ -40,49 +40,49 @@ scheduling slots are per-host manifest facts and live in the sections below.
 
 ## Registered on aarch64
 
-726 gates registered; 27 union gates cannot register here: `cache040_test`, `callm_rtm_test`, `jit_asset_free_lockstep_test`, `jit_backend_parity_test`, `jit_copyback_bsr_040_test`, `jit_copyback_pair_040_control_test`, `jit_copyback_pair_040_test`, `jit_copyback_write_040_control_test`, `jit_copyback_write_040_test`, `jit_lockstep_030_a64_alignment_test`, `jit_lockstep_030_a64_experimental_test`, `jit_lockstep_030_x64_alignment_test`, `jit_lockstep_030_x64_experimental_test`, `jit_lockstep_030_x64_packed_ccr_test`, `jit_lockstep_a64_coarse_test`, `jit_lockstep_x64_fine_test`, `jit_lockstep_x64_test`, `jit_program_fuzz_040_dcache_cacr_test`, `jit_program_fuzz_040_dcache_replay_test`, `jit_program_fuzz_040_dcache_test`, `jit_program_fuzz_040_ext2_test`, `jit_program_fuzz_040_mmu_dcache_test`, `jit_program_fuzz_040_mmutt_test`, `jit_restart_write_030_test`, `jit_store_guard_a64_test`, `mmu040_atc_test`, `moira_interp_callm_rtm_test`.
+729 gates registered; 27 union gates cannot register here: `cache040_test`, `callm_rtm_test`, `jit_asset_free_lockstep_test`, `jit_backend_parity_test`, `jit_copyback_bsr_040_test`, `jit_copyback_pair_040_control_test`, `jit_copyback_pair_040_test`, `jit_copyback_write_040_control_test`, `jit_copyback_write_040_test`, `jit_lockstep_030_a64_alignment_test`, `jit_lockstep_030_a64_experimental_test`, `jit_lockstep_030_x64_alignment_test`, `jit_lockstep_030_x64_experimental_test`, `jit_lockstep_030_x64_packed_ccr_test`, `jit_lockstep_a64_coarse_test`, `jit_lockstep_x64_fine_test`, `jit_lockstep_x64_test`, `jit_program_fuzz_040_dcache_cacr_test`, `jit_program_fuzz_040_dcache_replay_test`, `jit_program_fuzz_040_dcache_test`, `jit_program_fuzz_040_ext2_test`, `jit_program_fuzz_040_mmu_dcache_test`, `jit_program_fuzz_040_mmutt_test`, `jit_restart_write_030_test`, `jit_store_guard_a64_test`, `mmu040_atc_test`, `moira_interp_callm_rtm_test`.
 
 | dimension | value | gates |
 |---|---|---|
-| assets | none | 226 |
+| assets | none | 229 |
 | assets | optional | 39 |
 | assets | required | 461 |
-| host | any | 700 |
-| host | native | 26 |
-| scope | component | 189 |
-| scope | engine | 110 |
+| host | any | 702 |
+| host | native | 27 |
+| scope | component | 191 |
+| scope | engine | 111 |
 | scope | profile | 423 |
 | scope | repository | 4 |
-| tier | daily | 226 |
+| tier | daily | 229 |
 | tier | full | 484 |
 | tier | platform | 16 |
-| slots_src | assumed | 611 |
+| slots_src | assumed | 614 |
 | slots_src | measured | 115 |
 
-Scheduling cost if every gate ran at once: 954 slots of 256 MiB (`slots_src` says which rows are measured — an `assumed` gate is scheduled as one slot because nobody has measured it here).
+Scheduling cost if every gate ran at once: 957 slots of 256 MiB (`slots_src` says which rows are measured — an `assumed` gate is scheduled as one slot because nobody has measured it here).
 
 ## Registered on x86_64
 
-726 gates registered; 27 union gates cannot register here: `cache040_test`, `callm_rtm_test`, `jit_asset_free_lockstep_test`, `jit_backend_parity_test`, `jit_copyback_bsr_040_test`, `jit_copyback_pair_040_control_test`, `jit_copyback_pair_040_test`, `jit_copyback_write_040_control_test`, `jit_copyback_write_040_test`, `jit_lockstep_030_a64_alignment_test`, `jit_lockstep_030_a64_experimental_test`, `jit_lockstep_030_x64_alignment_test`, `jit_lockstep_030_x64_experimental_test`, `jit_lockstep_030_x64_packed_ccr_test`, `jit_lockstep_a64_coarse_test`, `jit_lockstep_x64_fine_test`, `jit_lockstep_x64_test`, `jit_program_fuzz_040_dcache_cacr_test`, `jit_program_fuzz_040_dcache_replay_test`, `jit_program_fuzz_040_dcache_test`, `jit_program_fuzz_040_ext2_test`, `jit_program_fuzz_040_mmu_dcache_test`, `jit_program_fuzz_040_mmutt_test`, `jit_restart_write_030_test`, `jit_store_guard_a64_test`, `mmu040_atc_test`, `moira_interp_callm_rtm_test`.
+729 gates registered; 27 union gates cannot register here: `cache040_test`, `callm_rtm_test`, `jit_asset_free_lockstep_test`, `jit_backend_parity_test`, `jit_copyback_bsr_040_test`, `jit_copyback_pair_040_control_test`, `jit_copyback_pair_040_test`, `jit_copyback_write_040_control_test`, `jit_copyback_write_040_test`, `jit_lockstep_030_a64_alignment_test`, `jit_lockstep_030_a64_experimental_test`, `jit_lockstep_030_x64_alignment_test`, `jit_lockstep_030_x64_experimental_test`, `jit_lockstep_030_x64_packed_ccr_test`, `jit_lockstep_a64_coarse_test`, `jit_lockstep_x64_fine_test`, `jit_lockstep_x64_test`, `jit_program_fuzz_040_dcache_cacr_test`, `jit_program_fuzz_040_dcache_replay_test`, `jit_program_fuzz_040_dcache_test`, `jit_program_fuzz_040_ext2_test`, `jit_program_fuzz_040_mmu_dcache_test`, `jit_program_fuzz_040_mmutt_test`, `jit_restart_write_030_test`, `jit_store_guard_a64_test`, `mmu040_atc_test`, `moira_interp_callm_rtm_test`.
 
 | dimension | value | gates |
 |---|---|---|
-| assets | none | 226 |
+| assets | none | 229 |
 | assets | optional | 39 |
 | assets | required | 461 |
-| host | any | 700 |
-| host | native | 26 |
-| scope | component | 189 |
-| scope | engine | 110 |
+| host | any | 702 |
+| host | native | 27 |
+| scope | component | 191 |
+| scope | engine | 111 |
 | scope | profile | 423 |
 | scope | repository | 4 |
-| tier | daily | 226 |
+| tier | daily | 229 |
 | tier | full | 484 |
 | tier | platform | 16 |
-| slots_src | assumed | 620 |
+| slots_src | assumed | 623 |
 | slots_src | measured | 106 |
 
-Scheduling cost if every gate ran at once: 1080 slots of 256 MiB (`slots_src` says which rows are measured — an `assumed` gate is scheduled as one slot because nobody has measured it here).
+Scheduling cost if every gate ran at once: 1083 slots of 256 MiB (`slots_src` says which rows are measured — an `assumed` gate is scheduled as one slot because nobody has measured it here).
 
 ## PRODUCT_LLE on aarch64
 

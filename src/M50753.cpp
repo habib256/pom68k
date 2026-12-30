@@ -13,6 +13,7 @@ bool M50753::loadRom(const std::vector<uint8_t>& rom) {
     std::copy(rom.begin(),rom.end(),rom_.begin());
     romIdentity_=14695981039346656037ull;
     for(auto b:rom) {romIdentity_^=b;romIdentity_*=1099511628211ull;}
+    port3_=M740::reach(rom_.data(),rom_.size(),0xe800,0xe8,0xe9,4);
     return true;
 }
 

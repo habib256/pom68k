@@ -47,6 +47,7 @@
 #include "DeclRom.h"
 #include "NuBus.h"
 #include "Ncr5380.h"
+#include "PollHold.h"
 #include "Rtc.h"
 #include "Scc8530.h"
 #include "CdAudioPump.h"
@@ -144,6 +145,15 @@ public:
     Scc8530& scc() { return scc_; }
     Swim1& swim() { return swim_; }
     Ncr5380& scsi() { return scsi_; }
+    // A wait loop's register (PollHold.h): the 5380's own behind the SCSIDMA,
+    // its two data registers apart
+    int pollHold(uint32_t a) const {
+        uint32_t off = 0;
+        if (!isIo(a, off) || off < 0x8000 || off >= 0xA000 || (off & 0x1FF) >= 0x80) return 0;
+        const uint32_t reg = off >> 4 & 7;
+        return reg != 0 && reg != 6 && !scsi_.onAccess ? pom68k::kPollForever : 0;
+    }
+    void pollSkipped(uint32_t, uint32_t reads) { scsi_.reads += long(reads); }
     // The boot disk's image, as the sibling memories expose it (the beyond
     // gate samples the HFS catalog through it).
     ScsiDisk& scsiDisk(int id = 0) { return scsiDisks_[id]; }

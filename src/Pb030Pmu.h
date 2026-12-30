@@ -12,6 +12,15 @@ public:
     bool active() const { return active_; }
     void reset();
     void tick(int cycles);
+    // Host cycles before the firmware may drive port 3: the interrupt pin and
+    // the 68030's reset, all the host takes from here without asking. Every
+    // other pin is read through a VIA access, which ticks up to its cycle.
+    int cyclesToNextEvent() const {
+        if(!active_) return 0x7fffffff;
+        constexpr int64_t mcuHz=983040;
+        const int64_t need=(int64_t(debt_)+1+mcu_.cyclesToPort3())*hostHz_-acc_;
+        return need<=0 ? 1 : int((need+mcuHz-1)/mcuHz);
+    }
     void vblank() { mcu_.setInterrupt(0,true); }
     void setRequest(bool level) { request_=level; }
     bool request() const { return request_; }

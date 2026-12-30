@@ -364,13 +364,14 @@ uint8_t IIfxMemory::read8Decoded(uint32_t addr) {
 
     uint32_t off = 0;
     if (isIo(addr, off)) {
+        // The SCSIDMA and its 5380 move on an access alone: no tick is due
+        if (off >= 0x8000 && off < 0xA000)
+            return scsiDmaRead(off & 0x1FF);
         if (cpu_) cpu_->flushTicks();
         if (off < 0x2000 || (off >= 0x40000 && off < 0x42000))
             return uint8_t(viaAccess(off & 0x1FFF, false, 0) >> 8);
         if (off >= 0x4000 && off < 0x6000)
             return sccPic_.hostRead((off >> 1) & 0x1F);
-        if (off >= 0x8000 && off < 0xA000)
-            return scsiDmaRead(off & 0x1FF);
         if (off >= 0x10000 && off < 0x12000)
             return asc_.read(off - 0x10000);
         if (off >= 0x12000 && off < 0x14000)

@@ -23,10 +23,12 @@
 
 #pragma once
 #include "BusPort.h"
+#include "PollHold.h"
 #include "MoiraSnapshot.h"
 #include "jit/JitEngine.h"
 #include <concepts>
 #include <cstdint>
+#include <limits>
 
 namespace pom68k {
 
@@ -203,6 +205,35 @@ protected:
             static_cast<Derived*>(cpu)->flushTicks();
         });
         jit_.setSyncTapsIdle([](void*) { return true; }, this);
+        hookPollLoops();
+    }
+
+    // The board's word on the register a wait loop reads (PollHold.h), for
+    // jit/JitPollSkip.h. A read that ticked the devices did so at each turn:
+    // the last of the turns made in one step ticks them where it would have.
+    void hookPollLoops() {
+        if constexpr (requires(Memory& m) { m.pollHold(0u); m.pollSkipped(0u, 0u); }) {
+            this->pomPeriphClock = &lastPeriphClock_;
+            this->pomPollHold = [](moira::Moira* cpu) -> moira::i64 {
+                auto& c = *static_cast<Derived*>(cpu);
+                const int cycles = c.mem_.pollHold(c.pomBusAddr);
+                if (cycles == kPollForever) return std::numeric_limits<moira::i64>::max();
+                return c.lastPeriphClock_ + moira::i64(cycles - 1) * coreRatio(c);
+            };
+            this->pomPollSkipped = [](moira::Moira* cpu, moira::u32 turns, moira::i64 by, bool ticked) {
+                auto& c = *static_cast<Derived*>(cpu);
+                c.mem_.pollSkipped(c.pomBusAddr, turns);
+                const moira::i64 at = c.clock + by;
+                if (ticked) { c.clock = c.lastPeriphClock_ + by; c.flushTicks(); }
+                c.clock = at;
+            };
+        }
+    }
+    // Core clocks in a machine cycle; 1 where a wrapper keeps no ratio
+    static moira::i64 coreRatio(const Derived& c) {
+        if constexpr (requires { c.boost_; }) return c.boost_;
+        else if constexpr (requires { c.cacheBoost_; }) return c.cacheBoost_;
+        else return 1;
     }
 
     Derived&       self()       { return static_cast<Derived&>(*this); }

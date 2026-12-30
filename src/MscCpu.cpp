@@ -2,6 +2,7 @@
 // VERHILLE Arnaud — Copyright (C) 2026 — GPLv3 (see LICENSE)
 
 #include "MscCpu.h"
+#include <algorithm>
 #include <cstdlib>
 
 MscCpu::MscCpu(MscMemory& mem, const jit::ResolvedConfig& jitConfig,
@@ -22,7 +23,6 @@ MscCpu::MscCpu(MscMemory& mem, const jit::ResolvedConfig& jitConfig,
     if (cpuConfig.cacheBoost) cacheBoost_ = *cpuConfig.cacheBoost;
     boost_ = cacheBoost_;
     floppyGate_ = cpuConfig.floppyBoostGate.value_or(true);
-    eventDriven_ = cpuConfig.duoEventDriven;
     if (cpuConfig.cacr030Flush)
         cacrFlushPolicy_ = *cpuConfig.cacr030Flush ? 1 : 0;
 }
@@ -54,6 +54,8 @@ void MscCpu::runCycles(moira::i64 n) {
     // PMU wake (port G bit 5 falling) requested a CPU reset — apply it at
     // this safe boundary, never from inside a memory callback.
     if (mem_.consumeWakeReset()) reset();
+    mem_.forgetEvents();                     // the host may have moved a device since
+    schedulePeriphDeadline();
     if (mem_.isPb150()) {
         // Like Cpu030: deliver machine time across a floppy gate transition,
         // rather than applying one old throughput ratio to the whole frame.
@@ -82,28 +84,11 @@ void MscCpu::catchUp() {
     flushTicks();
 }
 
-// min(next observable device bound, the historical batch), in CORE cycles:
-// the bound is machine cycles, and this wrapper runs cacheBoost_× faster, so
-// it has to be scaled up — with the fractional remainder already banked in
-// periphAccum_ subtracted, exactly as Cpu030/Cpu040 do. Bus time stays on
-// the machine counter (pom68k-rbv-iisi-icache-egret); this only decides WHEN
-// to enter the fan-out, never how much time the devices are given.
+// At the board's next event, in core cycles from the last flush, where the
+// devices stand; what periphAccum_ holds of a machine cycle counts with it.
 void MscCpu::schedulePeriphDeadline() {
-    // OPT-IN for the same measured reason as the Mac II twin (see the long
-    // note in Cpu020.cpp): duo230_boot_etalon 109.49 s with the deadline
-    // against 100.50 s on the historical batch, **+9.0 %**, same Finder.
-    // The PG&E's 68HC05 binds at ~16 machine cycles against a batch of 128,
-    // so this board pays 8× more fan-out entries for exactness no gate can
-    // currently see — and the Duo's product contract (§ 0·A) is "usable on
-    // a Pi 400", which is the tier least able to afford it.
-    if (!eventDriven_) { periphDeadline_ = clock + kPeriphBatch; return; }
-
-    moira::i64 machine = mem_.cyclesToNextEvent();
-    if (machine < 1) machine = 1;
-    moira::i64 d = machine * boost_ - periphAccum_;
-    if (d < 1) d = 1;
-    if (d > kPeriphBatch) d = kPeriphBatch;
-    periphDeadline_ = clock + d;
+    const moira::i64 d = moira::i64(mem_.cyclesToNextEvent()) * boost_ - periphAccum_;
+    periphDeadline_ = lastPeriphClock_ + std::max<moira::i64>(d, 1);
 }
 
 void MscCpu::flushTicks() {

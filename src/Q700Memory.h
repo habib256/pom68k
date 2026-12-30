@@ -80,6 +80,7 @@
 #include "CdAudioPump.h"
 #include "ScsiDisk.h"
 #include "Asc.h"
+#include "PollHold.h"
 #include "Swim1.h"
 #include "Dafb.h"
 #include "SonyDrive.h"
@@ -158,6 +159,18 @@ public:
     Scc8530& scc() { flushScc(); return scc_; }
     int64_t deferredSccCycles() const { return sccDebt_; }
     AscEasc& asc() { return asc_; }
+    // A wait loop's register (PollHold.h). The SCC's control register is
+    // read after the devices' tick: its next change is theirs to announce.
+    int pollHold(uint32_t a) const {
+        if (a - 0x50000000 >= 0x0FFF0000 || onIoAccess) return 0;
+        const uint32_t low = a & 0x3FFFF;
+        if (low >= 0xC000 && low < 0xE000 && !(low & 4) && !eclipse()) return scc_.cyclesToNextEvent();
+        return pom68k::pollHoldSound(low, asc_);
+    }
+    void pollSkipped(uint32_t a, uint32_t reads) {
+        const uint32_t low = a & 0x3FFFF;
+        if (low >= 0xC000 && low < 0xE000) scc_.rr0Reads += long(reads);
+    }
     Swim1& swim() { return swim_; }
     // Eclipse-only front end (unused on the Spike; see the header note).
     ApplePic& sccPic() { return sccPic_; }

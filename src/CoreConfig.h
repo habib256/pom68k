@@ -23,8 +23,6 @@ struct CoreCpuConfig {
     std::optional<int> cacheBoost;
     std::optional<bool> floppyBoostGate;
     std::optional<bool> cacr030Flush;
-    bool macIiEventDriven = false;
-    bool duoEventDriven = false;
 
     Q605FpuMode q605Fpu = Q605FpuMode::Integrated;
     std::optional<int> q605CacheBoost;

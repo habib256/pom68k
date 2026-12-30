@@ -48,6 +48,9 @@ public:
         // re-armed its ROM overlay, so this fetch takes the reset vectors
         // out of ROM.
         if (this->mem_.consumeRestart()) this->reset();
+        // What the host did between two slices (a key, a frame for the SCC)
+        // may have moved a device's event.
+        schedulePeriphDeadline();
 
         if constexpr (!FloppyGate) {
             const moira::i64 target = this->getClock() + n * boost_;
@@ -89,6 +92,15 @@ public:
         if (m) this->mem_.tick(m);
         if constexpr (FloppyGate) pollBoostGate();
         schedulePeriphDeadline();
+    }
+
+    // The deadline, at the board's next event (Memory::cyclesToNextEvent),
+    // measured from the last flush: the devices stand there, not at `clock`.
+    // The board calls this after an access that may have moved one.
+    void schedulePeriphDeadline() {
+        const moira::i64 machine = std::max(1, this->mem_.cyclesToNextEvent());
+        periphDeadline_ = this->lastPeriphClock_ +
+                          std::max<moira::i64>(1, machine * boost_ - periphAccum_);
     }
 
     // The core clock runs at boost_× machine rate (i-cache throughput
@@ -162,20 +174,6 @@ protected:
         boost_ = want;
     }
 
-    void schedulePeriphDeadline() {
-        // min(next observable machine-cycle bound, the historical batch):
-        // the cap keeps every transport without a deadline API (ADB PIC,
-        // IOPs) at exactly its former cadence, so exactness can only
-        // refine, never coarsen (TODO.md § Fidélité matérielle et LLE,
-        // inventory 2026-08-04).
-        moira::i64 machine = this->mem_.cyclesToNextEvent();
-        if (machine < 1) machine = 1;
-        moira::i64 d = machine * boost_ - periphAccum_;
-        if (d > kPeriphBatch) d = kPeriphBatch;
-        if (d < 1) d = 1;
-        periphDeadline_ = this->clock + d;
-    }
-
     // POM68K_JIT_030_CACR_FLUSH: -1 = board default (retired here), 0/1 =
     // forced by the knob — Cpu030's exact contract.
     int cacrFlushPolicy_ = -1;
@@ -184,7 +182,6 @@ protected:
     int cacheBoost_ = 4;
     moira::i64 periphAccum_ = 0;
     moira::i64 periphDeadline_ = 0;
-    static constexpr moira::i64 kPeriphBatch = 128;
 
     // Floppy boost gate — the Cpu030 pattern (rationale + invariants in
     // Cpu030.h; CHANGELOG 2026-08-05 (eighth)).

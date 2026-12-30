@@ -35,7 +35,9 @@
 // Gates: tests/iisi_boot_etalon.cpp, tests/iici_boot_etalon.cpp.
 
 #pragma once
+#include "PollHold.h"
 #include "DeviceSnapshot.h"
+#include "EventBounds.h"
 #include "CoreConfig.h"
 #include "BusPort.h"
 #include "DaynaPortBus.h"
@@ -125,24 +127,27 @@ public:
     int iplLevel() const;            // SCC=4 > RBV pseudo-VIA=2 > VIA1=1
 
     void tick(int cpuCycles);        // VIA timers, 60.15 Hz CA1, VBL, MCU…
-    // Firmware-MCU deadline on the IIsi; the IIci's PIC ADB modem has no
-    // deadline API yet, so the wrapper's batch cap is its bound.
-    int cyclesToNextEvent() const {
-        return (!iici_ && egretLleOn_) ? egretLle_.cyclesToNextEvent()
-                                       : 0x7fffffff;
-    }
+    // Machine cycles until a device next does something by itself.
+    int cyclesToNextEvent() const;
 
-    Via6522& via1() { return via_; }
+    Via6522& via1() { events_.forget(Events::Via); return via_; }   // the caller may arm a timer
     PseudoVia& pseudoVia() { return pvia_; }
     Egret& egret() { return egret_; }
     AdbBus& adb() { return adb_; }
     AdbVia& adbVia() { return adbVia_; }   // IIci PIC1654S ADB modem
     Rtc& rtc() { return rtc_; }            // IIci discrete 343-0042
     Ariel& dac() { return dac_; }    // Bt478 — the Ariel register model
-    AscV8& asc() { return asc_; }
+    AscV8& asc() { events_.forget(Events::Asc); return asc_; }
     int ascAvailable() const { return asc_.available(); }
     int16_t ascPop() { return asc_.pop(); }
     Ncr5380& scsi() { return scsi_; }
+    // A wait loop's register (PollHold.h)
+    // (The ADB byte model counts by the tick() it is given: no two are made one.)
+    int pollHold(uint32_t a) const {
+        const uint32_t low = a >> 24 == 0x50 ? a & 0xFFFFF : 0;
+        return low >= 0x14000 && iici_ && !adbVia_.lle() ? 0 : pom68k::pollHoldIo(low, scsi_, asc_, true);
+    }
+    void pollSkipped(uint32_t a, uint32_t reads) { pom68k::pollSkippedIo(a >> 24 == 0x50 ? a & 0xFFFFF : 0, scsi_, reads); }
     ScsiDisk& scsiDisk() { return scsiDisks_[0]; }
     // The DaynaPort SCSI/Link, if POM68K_DAYNAPORT put one on the bus
     // (DaynaPortBus.h); AtalkHub wires it to the in-process NAT.
@@ -288,7 +293,7 @@ public:
         else if (button == 0) adb_.mouseButton(down);
     }
     bool overlay() const { return overlay_; }
-    Scc8530& scc() { return scc_; }
+    Scc8530& scc() { events_.forget(Events::Scc); return scc_; }   // the caller may arm a countdown
     void sccIrqLine(bool s) { sccIrq_ = s; updateIrq(); }
     void ascIrq(bool s)  { pvia_.ascIrq(s);  updateIrq(); }
     void scsiIrq(bool s) { pvia_.scsiIrq(s); updateIrq(); }
@@ -361,6 +366,7 @@ public:
         ar(viaAcc_, tickAcc_, c15Acc_, secAcc_, framePos_, frameCycles_,
            vblStart_, vblState_, frameTotalLines_, frameCount_,
            restartPending_);
+        events_.forgetAll();                 // derived
         if constexpr (Ar::loading) {
             jitMapChanged();
         }
@@ -369,6 +375,14 @@ public:
 private:
     pom68k::lle::Registry* lle_ = &pom68k::lle::processRegistry();
 
+    using Events = pom68k::EventBounds;
+    // An access that may move a device's next event: it is asked again, and
+    // the CPU's deadline placed again, once the access is over.
+    struct Rearm {
+        RbvMemory& m;
+        Events::Source source;
+        ~Rearm();
+    };
     uint8_t viaAccess8(uint32_t addr, bool write, uint8_t v);
     void viaSync();                  // E-clock stall (maciici.cpp via_sync)
     void recalcFrame();              // VBL geometry from the monitor type
@@ -451,6 +465,7 @@ private:
     int     frameTotalLines_ = 0;    // vtot of the sensed monitor
     uint64_t frameCount_ = 0;        // completed frames (raster beam seq)
     bool vblState_ = false;
+    Events events_;
 
 public:
     // ── CIIN, the 68030's cache inhibit input (boardCiin, MoiraCpu.h) ──

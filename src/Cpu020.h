@@ -35,6 +35,8 @@ public:
     void runCycles(moira::i64 n);
     void stall(int cycles);
     void flushTicks();
+    // At the board's next event, from the last flush, where the devices stand
+    void schedulePeriphDeadline() { periphDeadline_ = lastPeriphClock_ + mem_.cyclesToNextEvent(); }
     // No i-cache throughput overlay on this core, so the core clock IS
     // machine time — the accessor exists so bus/wire models (E-clock, the
     // PIC1654S co-step) read the same idiom on every machine (Moira030Cpu.h).
@@ -57,7 +59,6 @@ public:
 
 private:
     friend pom68k::MoiraCpu<Cpu020, MacIIMemory>;
-    bool eventDriven_ = false;
     int cacrFlushPolicy_ = -1;      // -1 = the board's own answer (didChangeCACR)
     moira::u16 read16OnReset(moira::u32 addr) const override;
     void didChangeCACR(moira::u32 value) override;
@@ -67,8 +68,4 @@ private:
     void catchUp() { if (clock >= periphDeadline_) [[unlikely]] flushTicks(); }
 
     moira::i64 periphDeadline_ = 0;
-    void schedulePeriphDeadline();
-    // Upper bound on the computed deadline. Was the fixed batch until
-    // 2026-08-13.
-    static constexpr int kPeriphBatch = 64;
 };

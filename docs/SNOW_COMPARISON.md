@@ -252,9 +252,8 @@ uses board dividers and explicitly leaves VIA wait states as a TODO. The
 These are concrete contracts, not a general claim of cycle exactness.
 
 POM68K's [deviation inventory](LLE_VS_HLE.md) describes remaining timing
-simplifications rather than hiding them. [Cpu020.cpp](../src/Cpu020.cpp)
-retains a measured fixed-batch default with an event-driven opt-in; other
-boards have their own deadlines. [TODO.md](../TODO.md) names open CPU-rate
+simplifications rather than hiding them. Every board but the IIfx, which
+keeps a fixed batch, runs to its devices' next event. [TODO.md](../TODO.md) names open CPU-rate
 calibration, VIA T1/IACK and SCC synchronization work. New features must use
 machine time and must not accidentally substitute host pacing for device time.
 

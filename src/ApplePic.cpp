@@ -424,6 +424,7 @@ void ApplePic::tick(int clocks)
         budget_ -= used;
 
         dmaPhase_ += used;
+        if (!((dma_[0].control | dma_[1].control) & kDmaEnable)) dmaPhase_ &= 7;   // no channel to serve
         while (dmaPhase_ >= 8) {
             dmaPhase_ -= 8;
             dmaTick();

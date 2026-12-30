@@ -201,7 +201,7 @@ CB1/CB2 instead of the discrete RTC, and a second 53C96 bus
 
 The last 68k desktop board. Fixed-mode Valkyrie framebuffer, Cuda 341S0060,
 68040 @ 33 MHz (both profiles — `Q630Memory.h:77`). The F108 ATA/IDE port
-carries a modelled `AtaDisk` (`Q630Memory.h:144-153`) that the ROM's
+carries a modelled `AtaDisk` (`Q630Memory.h:151-160`) that the ROM's
 own ATA driver boots from; the reference gates boot over SCSI.
 
 | Profile | ROM | Gate |

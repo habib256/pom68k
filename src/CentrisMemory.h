@@ -41,6 +41,7 @@
 #include "CdAudioPump.h"
 #include "ScsiDisk.h"
 #include "Asc.h"
+#include "PollHold.h"
 #include "Swim2.h"
 #include "Dafb.h"
 #include "SonyDrive.h"
@@ -125,6 +126,12 @@ public:
     Scc8530& scc() { flushScc(); return scc_; }
     int64_t deferredSccCycles() const { return sccDebt_; }
     AscIosb& asc() { return asc_; }
+    // A wait loop's register (PollHold.h)
+    int pollHold(uint32_t a) const {
+        return a - 0x50000000 < 0x10000000 && !onIoAccess && a - 0x50000000 < 0x0FFF0000
+            ? pom68k::pollHoldSound(a & 0x0F0FFFFF, asc_) : 0;
+    }
+    void pollSkipped(uint32_t, uint32_t) {}
     Swim2& swim() { return swim_; }
     SonyDrive& internalDrive() { return drive0_; }
     SonyDrive& externalDrive() { return drive1_; }
@@ -314,6 +321,8 @@ private:
     void     dafbRegWrite(uint32_t off, uint32_t v);
 
     std::vector<uint8_t> ram_, rom_, vram_;
+    struct Rearm { CentrisMemory& m; ~Rearm(); };
+    void tightenScsiDeadline();
     Via6522 via1_;
     Rtc rtc_;                       // discrete 343-0042 on VIA1 PB0-2/CA2
     AdbBus adb_;

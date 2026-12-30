@@ -3,6 +3,7 @@
 // Reference/provenance: M740.h and docs/PB030_BRINGUP.md.
 #include "M740.h"
 #include "M740Table.h"
+#include <algorithm>
 
 uint16_t M740::word() {
     const uint8_t lo=fetch();
@@ -275,6 +276,114 @@ int M740::step() {
     }
     total_+=cycles_;
     return cycles_;
+}
+
+M740::Reach M740::reach(const uint8_t* rom,size_t size,uint16_t base,uint8_t first,uint8_t last,
+                         unsigned sources) {
+    constexpr uint16_t kFar=0x3fff;
+    // The fewest cycles of each opcode: measured, a branch not taken
+    int cost[256];
+    for(int code=0;code<256;++code) {
+        cost[code]=0x3fff;
+        for(const int seen:{0,0xff}) for(const int flags:{0,int(N|V|Z|C)}) {
+            M740 probe;
+            probe.read8=[code,seen](uint16_t a){return uint8_t(a==0x4000?code:a<0x100?seen:0);};
+            probe.write8=[](uint16_t,uint8_t){};
+            probe.r.pc=0x4000;probe.r.a=uint8_t(seen);probe.r.p=uint8_t(B|I|flags);
+            cost[code]=std::min(cost[code],probe.step());
+        }
+    }
+    struct Node { uint16_t cost; int next[2]; enum:uint8_t{Plain,Event,After,Return} kind; };
+    std::vector<Node> nodes(size);
+    std::vector<int> returns;
+    auto at=[&](int a){return rom[size_t(a-base)];};
+    const int end=int(base)+int(size);
+    auto inside=[&](int a){return a>=base && a<end ? a:-1;};
+    for(int pc=base;pc<end;++pc) {
+        const auto [op,mode]=table_[at(pc)];
+        const uint8_t b1=pc+1<end?at(pc+1):0,b2=pc+2<end?at(pc+2):0;
+        const uint16_t w=uint16_t(b1|(b2<<8));
+        int len=1;
+        switch(mode) {
+        case Mode::imm:case Mode::zpg:case Mode::zpx:case Mode::zpy:case Mode::idx:case Mode::idy:
+        case Mode::zpi:case Mode::spg:case Mode::rel:case Mode::bar:len=2;break;
+        case Mode::aba:case Mode::abx:case Mode::aby:case Mode::adr:case Mode::ind:case Mode::imz:
+        case Mode::bzr:len=3;break;
+        default:break;
+        }
+        Node& n=nodes[size_t(pc-base)];
+        n={uint16_t(cost[at(pc)]),{inside(pc+len),-1},Node::Plain};
+        if(pc+len>end) {n.kind=Node::Event;continue;}
+        auto hits=[&](int a){return a>=first && a<=last;};
+        bool stores=false;
+        switch(op) {
+        case Op::sta:case Op::stx:case Op::sty:case Op::shx:case Op::shy:stores=true;break;
+        case Op::asl:case Op::lsr:case Op::rol:case Op::ror:case Op::inc:case Op::dec:case Op::seb:
+        case Op::clb:case Op::com:case Op::rrf:stores=mode!=Mode::acc;break;
+        case Op::ldm:if(hits(b2)) n.kind=Node::Event;break;
+        case Op::set:case Op::txs:n.kind=Node::Event;break;
+        case Op::plp:case Op::rti:n.kind=Node::After;break;   // the flags, or anywhere
+        case Op::rts:n.kind=Node::Return;break;
+        case Op::kil:n.next[0]=n.next[1]=-1;n.cost=kFar;break;
+        case Op::brk:n.next[0]=inside(0xfffc)>=0?inside(at(0xfffc)|(at(0xfffd)<<8)):-1;
+            if(n.next[0]<0) n.kind=Node::After;
+            break;
+        case Op::jsr:case Op::jmp:
+            if(op==Op::jsr && inside(pc+len)>=0) returns.push_back(pc+len);
+            n.next[0]=mode==Mode::adr?inside(w):mode==Mode::spg?inside(0xff00|b1):-1;
+            if(n.next[0]<0) n.kind=Node::After;                // a pointer, or RAM
+            break;
+        case Op::bbs:case Op::bbc:case Op::bra:case Op::bpl:case Op::bmi:case Op::bvc:case Op::bvs:
+        case Op::bcc:case Op::bcs:case Op::bne:case Op::beq:
+            n.next[1]=inside(pc+len+int8_t(mode==Mode::bzr?b2:b1));
+            if(n.next[1]<0) n.kind=Node::After;
+            if(op==Op::bra) n.next[0]=-1;
+            break;
+        default:break;
+        }
+        if(stores) switch(mode) {
+        case Mode::zpg:if(hits(b1)) n.kind=Node::Event;break;
+        case Mode::aba:if(hits(w)) n.kind=Node::Event;break;
+        case Mode::abx:case Mode::aby:if(w<=last && w+255>=first) n.kind=Node::Event;break;
+        default:n.kind=Node::Event;break;
+        }
+        if(n.kind==Node::Plain && op!=Op::kil && n.next[0]<0 && n.next[1]<0) n.kind=Node::After;
+    }
+    Reach result;
+    result.base=base;
+    result.from.assign(size,kFar);
+    // To the fixed point: every pass lets a way grow by at least one
+    // instruction, from the write back
+    for(bool moved=true;moved;) {
+        moved=false;
+        int home=kFar;                                        // the nearest return
+        for(int a:returns) home=std::min(home,int(result.from[size_t(a-base)]));
+        for(size_t i=size;i-->0;) {
+            const Node& n=nodes[i];
+            int best=kFar;
+            if(n.kind==Node::Event) best=0;
+            else if(n.kind==Node::After) best=n.cost;
+            else if(n.kind==Node::Return) best=n.cost+home;
+            else for(int a:n.next) if(a>=0) best=std::min(best,n.cost+int(result.from[size_t(a-base)]));
+            if(best<result.from[i]) {result.from[i]=uint16_t(best);moved=true;}
+        }
+    }
+    int handler=kFar;
+    for(unsigned source=0;source<sources;++source) {
+        const int v=0xfffa-2*int(source),a=inside(v)<0?-1:inside(at(v)|(at(v+1)<<8));
+        // (an RTI alone goes on where the program was, that much later)
+        if(a>=0 && table_[at(a)].op==Op::rti) continue;
+        handler=std::min(handler,a<0?0:int(result.from[size_t(a-base)]));
+    }
+    result.handler=uint16_t(std::min<int>(kFar,handler+7));   // interrupt()
+    return result;
+}
+
+int M740::cyclesTo(const Reach& to) const {
+    if(illegal_) return 0x3fff;
+    if((r.p&T) || r.sp>=0xc0) return 0;
+    const size_t i=size_t(uint16_t(r.pc-to.base));
+    return r.pc<to.base || i>=to.from.size() ? 0 : std::min(to.from[i],to.handler);
 }
 
 int M740::run(int cycles) {

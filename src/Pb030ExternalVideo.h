@@ -60,6 +60,12 @@ public:
     }
     bool irq() const {return connected() && pending_ && (slotMask_&0x40) && (mainMask_&2);}
     bool blank() const {return beam_>=864u*480;}
+    // Cycles until the beam leaves the picture, which raises the interrupt
+    int64_t cyclesToBlank(int64_t hz) const {
+        constexpr uint64_t total=864u*525,start=864u*480;
+        const auto until=int64_t(beam_<start?start-beam_:total-beam_+start);
+        return (until*hz-pixelAcc_+30240000-1)/30240000;
+    }
     void tick(int cycles,int64_t hz) {
         if(!connected()) return;
         pixelAcc_+=int64_t(cycles)*30240000;

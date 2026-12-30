@@ -33,7 +33,7 @@ bool Pb030Memory::attachScsi(const std::string& path,bool writeBack,int id) {
     scsi_.attach(&disks_[id],id);return true;
 }
 void Pb030Memory::reset() {
-    overlay_=true;resetPending_=resetOverlayPending_=false;
+    overlay_=true;resetPending_=resetOverlayPending_=false;events_.forgetAll();
     viaAcc_=tickAcc_=c15Acc_=secAcc_=0;niagraVideo_.reset();color_.reset();externalVideo_.reset();
     via_.reset();via_.setInA(0x93);via_.setInB(8|rtc_.dataBit());
     pvia_.reset();rtc_.reset();asc_.reset();scsi_.reset();scc_.reset();
@@ -62,9 +62,14 @@ void Pb030Memory::viaSync() {
     const auto end=(cycle*2+3)*cpuHz_/(2*kViaHz)+1;
     if(end>now) cpu_->stall(int(end-now));
 }
+Pb030Memory::Rearm::~Rearm() {
+    m.events_.forgetAll();
+    if(m.cpu_) m.cpu_->schedulePeriphDeadline();
+}
 uint8_t Pb030Memory::viaAccess(uint32_t a,bool write,uint8_t v) {
+    const Rearm rearm{*this};
+    viaSync();                               // to the access's own E edge
     if(cpu_) cpu_->flushTicks();
-    viaSync();
     const int reg=(a>>9)&15;
     if(write) {
         via_.write(reg,v);
@@ -189,8 +194,17 @@ void Pb030Memory::write16(uint32_t a,uint16_t v) {
 }
 uint8_t Pb030Memory::ioRead(uint32_t a) {
     if(a<0x2000) return viaAccess(a,false);
+    if(a>=0x10000 && a<0x12000) {            // the 53C80 has no time of its own
+        if(a&1) return 0;
+        const int reg=(a>>4)&7;
+        if(reg==6 && (a&0xfff)>=0x260) return dmaRead();
+        const auto v=scsi_.read(reg);scsiLines();return v;
+    }
+    if(a<0x4000) viaSync();
     if(cpu_) cpu_->flushTicks();
-    if(a<0x4000) {viaSync();auto v=pvia_.read(a-0x2000);
+    if(a>=0x14000 && a<0x16000) return asc_.read(a-0x14000);
+    const Rearm rearm{*this};
+    if(a<0x4000) {auto v=pvia_.read(a-0x2000);
         if(((a>>9)&15)==13 && externalVideo_.irq()) v|=0x82;
         updateIrq();return v;}
     if(a<0x6000) {
@@ -198,13 +212,6 @@ uint8_t Pb030Memory::ioRead(uint32_t a) {
         const auto v=(a&4)?scc_.readData(ch):scc_.readCtl(ch);updateIrq();return v;
     }
     if(a<0x8000 || (a>=0x12060 && a<0x12064)) return dmaRead();
-    if(a>=0x10000 && a<0x12000) {
-        if(a&1) return 0;
-        const int reg=(a>>4)&7;
-        if(reg==6 && (a&0xfff)>=0x260) return dmaRead();
-        const auto v=scsi_.read(reg);scsiLines();return v;
-    }
-    if(a>=0x14000 && a<0x16000) return asc_.read(a-0x14000);
     if(a>=0x16000 && a<0x18000) {
         if(a&1) return 0;
         if(cpu_) cpu_->stall(5);
@@ -220,8 +227,10 @@ uint8_t Pb030Memory::ioRead(uint32_t a) {
 }
 void Pb030Memory::ioWrite(uint32_t a,uint8_t v) {
     if(a<0x2000) {viaAccess(a,true,v);return;}
+    if(a<0x4000) viaSync();
     if(cpu_) cpu_->flushTicks();
-    if(a<0x4000) {viaSync();pvia_.write(a-0x2000,v);updateIrq();return;}
+    const Rearm rearm{*this};
+    if(a<0x4000) {pvia_.write(a-0x2000,v);updateIrq();return;}
     if(a<0x6000) {
         const int ch=(a>>1)&1;
         if(a&4) scc_.writeData(ch,v);else scc_.writeCtl(ch,v);updateIrq();return;
@@ -246,7 +255,26 @@ void Pb030Memory::ioWrite(uint32_t a,uint8_t v) {
         resetPending_=true;
     }
 }
+// The nearest of the devices' own events, each in the arithmetic tick()
+// advances it with. Not here: the 53C80 and the drives have none but through
+// an access, and the color panel's beam raises nothing.
+int Pb030Memory::cyclesToNextEvent() const {
+    using Events=pom68k::EventBounds;
+    int best=pmu_.cyclesToNextEvent();
+    events_.take(Events::Via,best,[&]{return Events::cyclesFor(via_.cyclesToNextEvent(),viaAcc_,kViaHz,cpuHz_);});
+    events_.take(Events::Ca1,best,[&]{return (cpuHz_*20-tickAcc_+1202)/1203;});
+    if(externalVideo_.connected()) events_.take(Events::Vbl,best,[&]{return externalVideo_.cyclesToBlank(cpuHz_);});
+    events_.take(Events::Second,best,[&]{return cpuHz_-secAcc_;});
+    events_.take(Events::Asc,best,[&]{return int64_t(asc_.cyclesToNextEvent());});
+    if(const auto n=Events::cyclesFor(swim_.cyclesToNextEvent(),c15Acc_,15667200,cpuHz_);n<best) best=int(n);
+    events_.take(Events::Scc,best,[&]{
+        const int n=scc_.cyclesToNextEvent();
+        return n==Events::kNone?Events::kNever:int64_t(n);
+    });
+    return std::max(best,1);
+}
 void Pb030Memory::tick(int cycles) {
+    events_.advance(cycles);
     externalVideo_.tick(cycles,cpuHz_);
     if(colorHeight_) color_.tick(cycles,cpuHz_);
     cdPump_.advance(disks_,cycles,cpuHz_);

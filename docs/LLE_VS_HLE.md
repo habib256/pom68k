@@ -228,11 +228,11 @@ caught it.
   sub-480-line mode still fires once per frame. (The old `vtotal_ > 480`
   guard that pinned such modes to the legacy 60 Hz / 525-line shape is
   gone — `Dafb.cpp:403-408`.)
-- **V8 frame geometry is pinned to the 12" modeline** (`V8Memory.h:600`, `:574-580`:
+- **V8 frame geometry is pinned to the 12" modeline** (`V8Memory.h:605`, `:574-580`:
   `montype_` defaults to 2, 512×384, and the frame constants are computed
   from that dot clock) whatever the monitor sense says. MAME pins the 13"
   instead, and of the four gate arrays only **RBV** re-derives the frame
-  from the sense (`RbvMemory::recalcFrame`, `RbvMemory.h:315`,
+  from the sense (`RbvMemory::recalcFrame`, `RbvMemory.h:321`,
   `RbvMemory.cpp:129`). A
   *different* choice from MAME's, not a lesser one — neither is
   sense-driven. → **Reopen now that** the V8 monitor sense is selectable
@@ -299,64 +299,33 @@ Twelve wrappers, one per platform: `Cpu68k` (the compacts, cycle-exact
 
 *Gaps*:
 
-- **Peripheral event timing** — **eight of the twelve platforms are on the
-  device-derived deadline** (verified 2026-08-12: `periphDeadline_` +
-  `schedulePeriphDeadline()` in `Cpu030` (V8), `Cpu040` (Q605),
-  `SonoraCpu`, `VaspCpu`, `RbvCpu`, `CentrisCpu`, `Q630Cpu`, `Q700Cpu` —
-  each `catchUp()` is `if (clock < periphDeadline_) return;`). Their
-  `kPeriphBatch` constant survives only as the **upper bound** on a
-  computed deadline, and on `Cpu030` also as the explicit non-conformant
-  cadence of the Egret/Cuda HLE fallback (`Cpu030.h:236-238`).
+- **Peripheral event timing** — **every board but the IIfx runs on the
+  device-derived deadline**: `schedulePeriphDeadline()` places it at the
+  board's `cyclesToNextEvent()`, each device's next event kept as an absolute
+  time (`EventBounds.h`), and an access that may move one places it again.
+  An interrupt a device raises by itself is therefore seen at the machine
+  cycle it falls on. Two things are held:
+  `event_bounds_test` (one step to the event and single cycles leave the same
+  board, and the interrupt level holds until it) and `mcu_bounds_test` (what
+  the PIC1654S, M740 and 68HC05 firmwares announce is never late).
 
-  Still on a batch by default, three wrappers — but the story changed on
-  **2026-08-13**: two of them now HAVE the deadline, measured, and it is
-  **opt-in because it costs more than it demonstrably buys**.
+  | what bounds the step | until |
+  |---|---|
+  | the microcontroller boards (ADB transceiver, PMU, PG&E) | the way to the firmware's next write that can be seen (`cyclesToPortB()`, `M740::reach()`), or, for the PG&E, the firmware run ahead to it |
+  | Egret/Cuda | the 68HC05's next port write |
+  | the ADB transceiver's byte model, without the firmware dump | a fixed 32 to 64 cycles: it keeps a cadence, not a time |
 
-  | wrapper | platform | default | jitter at its clock | deadline available |
-  |---|---|---|---|---|
-  | `Cpu020` (`Cpu020.h:68`) | Mac II / IIx / IIcx / SE/30 | batch 64 | ≤ 4.1 µs @ 15.67 MHz | `POM68K_MACII_EVENT=1` |
-  | `IIfxCpu` (`IIfxCpu.h:49`) | Mac IIfx | batch 64 | ≤ 1.6 µs @ 40 MHz | **no — refused, see below** |
-  | `MscCpu` (`MscCpu.h:57`) | PowerBook Duo 230 | batch 128 | ≤ 3.9 µs @ 33 MHz | `POM68K_DUO_EVENT=1` |
+  Until 2026-12-30 the Mac II family and the Duo kept a fixed batch (64 and
+  128 cycles) and their deadline was opt-in, because it cost +14 % to +17 %
+  and +9 %: it asked every device at every step. With the events kept and the
+  firmwares announcing themselves it is the faster of the two, and the
+  opt-ins are gone (`CHANGELOG.md`, 2026-12-30).
 
-  **The measurement, which is the whole finding** (one binary, the knob
-  flipped between runs, same image):
-
-  | gate | deadline | historical batch | cost |
-  |---|---|---|---|
-  | `macii_boot_etalon` pair 1 | 65.28 s | 57.18 s | **+14.2 %** |
-  | `macii_boot_etalon` pair 2 | 66.37 s | 56.49 s | **+17.5 %** |
-  | `duo230_boot_etalon` | 109.49 s | 100.50 s | **+9.0 %** |
-
-  All four runs reach the Finder and the Mac II etalon's three observables
-  (menu bar 0.10, desktop 0.49, 1159 SCSI commands) are **identical either
-  way**. So the deadline is strictly more correct — jitter → 0 — and on the
-  only workload this tree can measure, that correctness is **not
-  observable** while its cost is, repeatedly.
-
-  Why the other eight took the same trade for almost nothing: they were
-  replacing a far coarser batch. On the Q605 the baseline was 256 and exact-1
-  cost **+76 %**; the deadline landed near the coarse baseline *and* was
-  exact, so it was close to free. These two boards start from an already fine
-  batch (64 / 128) whose binding source is only ~2× / 8× finer, so there is no
-  slack to recover — only the per-entry fan-out cost. The governing precedent
-  is the Q605 **ASC** event scheduler: seven green gates, a throughput
-  regression, and it was withdrawn entirely (`CHANGELOG.md`).
-  → **Turn either on by default** the day a gate can SEE the difference (a
-  jitter-sensitive beyond-boot gate) or a guest symptom appears. The
-  mechanism, its bounds and its save-state field are in place, so that day
-  costs one character.
-
-  **The IIfx is refused, and this was verified rather than assumed
-  (2026-08-13).** `ApplePic::tick` steps one 65C02 instruction per loop
-  iteration with no idle state — the IOP firmware always runs — so
-  `ApplePic::cyclesToNextEvent()` never reaches past the rest of the
-  current 65C02 instruction — a handful of clocks, 1 at an instruction
-  boundary — whatever the machine is doing (`ApplePic.h:89`). A deadline
-  there would collapse to a flush per cycle and
-  replace a 64-cycle batch with the worst case, for exactness a device that
-  is itself a CPU cannot offer anyway. The `TODO.md` claim ("two IOPs always
-  executing → the fan-out is intrinsic") is **correct**; this is the check,
-  so nobody re-derives it.
+  **The IIfx keeps a batch of 64** (`IIfxCpu.h`, ≤ 1.6 µs at 40 MHz):
+  `ApplePic::tick` steps two 65C02s that always run, and
+  `ApplePic::cyclesToNextEvent()` never reaches past the current
+  instruction. A deadline there would collapse to a flush per instruction,
+  unless the IOP firmwares are given a reach as the other three are.
 
   The 68000 compacts are **not** on a batch at all: `Cpu68k::sync()` runs
   before every bus access and calls `catchUp()` unconditionally
@@ -1177,7 +1146,7 @@ real process. See `STATUS.md` for recorded runs and `TODO.md` for the
 remaining host-specific validation work.
 
 **One HLE-only hack survives inside the byte-model fallback.**
-`MacIIMemory.cpp:387-393`: on VIA1 ORB writes, if ACR shift-in is armed and
+`MacIIMemory.cpp:407-413`: on VIA1 ORB writes, if ACR shift-in is armed and
 soft-flag bit 5 at `ADBBase($CF8)+$15D` is set, call
 `Via6522::armShiftComplete()`. Required for the HLE ADB POST wait (Slot Manager
 clocks SR after slot select). **Poisonous under LLE** — `$CF8` is ADBBase and
@@ -1390,16 +1359,12 @@ correctness it buys:
    programmed by the Cuda. What is left is **VRAM arbitration/timing**,
    DAFB's VBL line hard-coded at 480 (as in MAME), and the V8 frame
    geometry pinned to the 12" modeline.
-2. **Peripheral-tick batching** (§ 1.2) — **as closed as it is worth being,
-   2026-08-13.** Eight platforms run the deadline by default; `Cpu020` (Mac
-   II family) and `MscCpu` (Duo) now HAVE it but ship **off**, because it
-   measured **+14-17 %** and **+9 %** for exactness no gate can see; the
-   `IIfxCpu` is refused on evidence (its IOPs execute continuously, so their
-   bound is always 1); the compacts tick per bus access. What is left is not
-   plumbing but **a gate that can see IRQ jitter** — until one exists,
-   flipping either default is unverifiable work by this section's own
-   caveat. *(The VIA E-clock ratio came off this list on 2026-08-02:
-   `src/ViaEClock.h` is exact rational arithmetic.)*
+2. **Peripheral-tick batching** (§ 1.2) — **closed 2026-12-30, the IIfx
+   apart**: every other board runs to its devices' next event, the Mac II
+   family and the Duo included. The `IIfxCpu` keeps 64 cycles until its IOP
+   firmwares announce their next visible write. *(The VIA E-clock ratio came
+   off this list on 2026-08-02: `src/ViaEClock.h` is exact rational
+   arithmetic.)*
 3. ~~**No 040 copyback/snooping**~~ — **closed 2026-08-16** (§ 1.2).
    `POM68K_040_DCACHE` now covers architectural cache data, copyback,
    snooping and hit/fill/push timing; only pin-level bus waveforms remain

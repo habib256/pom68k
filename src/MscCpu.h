@@ -28,6 +28,7 @@ public:
     void runCycles(moira::i64 n);
     void stall(int cycles);          // REAL machine cycles (bus time)
     void flushTicks();
+    void schedulePeriphDeadline();
 
     moira::i64 machineClock() const { return machineBase_ + (clock - clockBase_) / boost_; }
 
@@ -45,14 +46,12 @@ public:
 
 private:
     friend pom68k::MoiraCpu<MscCpu, MscMemory>;
-    bool eventDriven_ = false;
     void didChangeCACR(moira::u32 value) override;
 
     // POM68K_JIT_030_CACR_FLUSH: -1 = board default (retired here), 0/1 =
     // forced by the knob — Cpu030's exact contract.
     int cacrFlushPolicy_ = -1;
     void catchUp();
-    void schedulePeriphDeadline();
     void pollFloppyGate();
 
     int cacheBoost_ = 4;
@@ -61,5 +60,4 @@ private:
     moira::i64 machineBase_ = 0, clockBase_ = 0;
     moira::i64 periphAccum_ = 0;
     moira::i64 periphDeadline_ = 0;
-    static constexpr moira::i64 kPeriphBatch = 128;
 };

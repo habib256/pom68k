@@ -121,6 +121,7 @@ bool MacIIMemory::installSe30Video(const std::string& vromPath) {
 
 void MacIIMemory::reset() {
     overlay_ = true;
+    events_.forgetAll();
     jitMapChanged();             // as Q605Memory::reset(): the overlay is a map move
     // MAME m_glue_ram_size starts 0; overlay-clear calls via2_out_a(0x3f)
     // which stores (0x3f & 0xc0) == 0 → bank B at 1 MiB.
@@ -299,14 +300,27 @@ bool MacIIMemory::isIo(uint32_t addr, uint32_t& off) const {
     return true;
 }
 
+MacIIMemory::Rearm::~Rearm() {
+    // An access may also have cleared what held VIA2's line
+    m.via2Irq_ = m.via2_.irqAsserted();
+    m.updateIrq();
+    m.events_.forgetAll();
+    if (m.cpu_) m.cpu_->schedulePeriphDeadline();
+}
+
+// MAME scsi_irq → VIA2 CB2 active-low (write_cb2(state ^ 1)). The 5380 moves
+// its line on an access alone.
+void MacIIMemory::scsiLine() {
+    via2_.setCb2(!scsi_.irqAsserted());
+    via2Irq_ = via2_.irqAsserted();
+    updateIrq();
+}
+
 uint16_t MacIIMemory::viaAccess(Via6522& via, uint32_t addr, bool write, uint16_t v,
                                 bool isVia1) {
-    // read8Decoded/write8Decoded flush here, but read16/write16 route straight
-    // in — so a move.w/move.l from VIA space sampled the timers and IFR up to
-    // kPeriphBatch cycles stale. V8Memory::viaAccess8 opens with the same line
-    // for exactly this reason; byte and word accesses must see one timeline.
-    if (cpu_) cpu_->flushTicks();
-    viaSync();
+    const Rearm rearm{*this};
+    viaSync();                               // to the access's own E edge...
+    if (cpu_) cpu_->flushTicks();            // ...where the devices stand too
     // LLE ADB: run the PIC1654S up to this exact cycle before the ROM touches
     // VIA1 (SR/ACR/ORB carry the ADB byte handshake). This gives the PIC/ROM
     // bit-level interleaving instead of a whole sequence per periph batch.
@@ -447,12 +461,15 @@ uint8_t MacIIMemory::scsiDma(bool /*berIfNoDrq*/) {
     // Manager probes PDMA without DRQ. Soft-fail: the blind longword
     // loops terminate on byte count; BSR.DRQ is still polled in software.
     if (!scsi_.drqActive()) return 0xFF;
-    return scsi_.dmaRead();
+    const uint8_t d = scsi_.dmaRead();
+    scsiLine();
+    return d;
 }
 
 void MacIIMemory::scsiDmaW(uint8_t v, bool /*berIfNoDrq*/) {
     if (!scsi_.drqActive()) return;
     scsi_.dmaWrite(v);
+    scsiLine();
 }
 
 void MacIIMemory::updateHmmuFromVia2() {
@@ -574,7 +591,6 @@ uint8_t MacIIMemory::read8Decoded(uint32_t addr) {
 
     uint32_t ioOff = 0;
     if (isIo(addr, ioOff)) {
-        if (cpu_) cpu_->flushTicks();
         if (ioOff < 0x2000 || (ioOff >= 0x40000 && ioOff < 0x42000)) {
             uint32_t voff = ioOff & 0x1FFF;
             uint16_t w = viaAccess(via1_, voff, false, 0, true);
@@ -585,6 +601,8 @@ uint8_t MacIIMemory::read8Decoded(uint32_t addr) {
             return uint8_t(w >> 8);
         }
         if (ioOff < 0x6000) {
+            const Rearm rearm{*this};
+            if (cpu_) cpu_->flushTicks();
             int ch = (ioOff >> 1) & 1;
             uint8_t d = ((ioOff >> 2) & 1) ? scc_.readData(ch) : scc_.readCtl(ch);
             sccIrq_ = scc_.irqAsserted();
@@ -602,12 +620,18 @@ uint8_t MacIIMemory::read8Decoded(uint32_t addr) {
             int reg = (rel >> 4) & 7;
             // pseudo-DMA read: word offset $130 → byte $260 into the window
             if (reg == 6 && (rel & ~3u) == 0x260) return scsiDma();
-            return scsi_.read(reg);
+            const uint8_t d = scsi_.read(reg);
+            if (reg == Ncr5380::R_RPI) scsiLine();
+            return d;
         }
-        if (ioOff >= 0x14000 && ioOff < 0x16000)
+        if (ioOff >= 0x14000 && ioOff < 0x16000) {
+            const Rearm rearm{*this};
+            if (cpu_) cpu_->flushTicks();
             return asc_.read(ioOff - 0x14000);
+        }
         if (ioOff >= 0x16000 && ioOff < 0x18000) {
-            if (cpu_) cpu_->stall(5);
+            const Rearm rearm{*this};
+            if (cpu_) { cpu_->stall(5); cpu_->flushTicks(); }
             return swim_.read((ioOff >> 9) & 0xF);
         }
         return 0xFF;                             // open bus (map probe)
@@ -669,7 +693,6 @@ void MacIIMemory::write8Decoded(uint32_t addr, uint8_t v) {
 
     uint32_t ioOff = 0;
     if (isIo(addr, ioOff)) {
-        if (cpu_) cpu_->flushTicks();
         if (ioOff < 0x2000 || (ioOff >= 0x40000 && ioOff < 0x42000)) {
             viaAccess(via1_, ioOff & 0x1FFF, true, v, true);
             return;
@@ -679,6 +702,8 @@ void MacIIMemory::write8Decoded(uint32_t addr, uint8_t v) {
             return;
         }
         if (ioOff < 0x6000) {
+            const Rearm rearm{*this};
+            if (cpu_) cpu_->flushTicks();
             int ch = (ioOff >> 1) & 1;
             if ((ioOff >> 2) & 1) scc_.writeData(ch, v);
             else scc_.writeCtl(ch, v);
@@ -698,13 +723,17 @@ void MacIIMemory::write8Decoded(uint32_t addr, uint8_t v) {
             // pseudo-DMA write: word offset $100 → byte $200 into the window
             if (reg == 0 && rel == 0x200) { scsiDmaW(v); return; }
             scsi_.write(reg, v);
+            scsiLine();
             return;
         }
         if (ioOff >= 0x14000 && ioOff < 0x16000) {
+            const Rearm rearm{*this};
+            if (cpu_) cpu_->flushTicks();
             asc_.write(ioOff - 0x14000, v); return;
         }
         if (ioOff >= 0x16000 && ioOff < 0x18000) {
-            if (cpu_) cpu_->stall(5);
+            const Rearm rearm{*this};
+            if (cpu_) { cpu_->stall(5); cpu_->flushTicks(); }
             swim_.write((ioOff >> 9) & 0xF, v);
             return;
         }
@@ -757,56 +786,38 @@ uint8_t MacIIMemory::peek8(uint32_t addr) const {
     return 0xFF;
 }
 
+// The nearest of the devices' own events. Not here: the 5380 and the Sony
+// drives, which move on an access alone, and the CD transport.
 int MacIIMemory::cyclesToNextEvent() const {
-    int best = 0x7fffffff;
-    auto tighten = [&best](int64_t cycles) {
-        if (cycles < 1) cycles = 1;
-        if (cycles < best) best = int(cycles);
-    };
-
-    // The two 6522s run on the board's φ2 = C15M / 20 (an exact integer
-    // ratio here, unlike the 040 boards' fractional accumulator). Their own
-    // bound is in E ticks, so bridge it: N E ticks land N*20 - viaPhase_
-    // CPU cycles from now.
-    const int viaTicks = std::min(via1_.cyclesToNextEvent(),
-                                  via2_.cyclesToNextEvent());
-    if (viaTicks != 0x7fffffff)
-        tighten(int64_t(viaTicks) * 20 - viaPhase_);
-
-    // The ADB transceiver, LLE ONLY: the PIC1654S's own 460.8 kHz clock,
-    // which is the binding source on this board (~34 CPU cycles). The HLE
-    // byte model deliberately does NOT get a say — its bound is a flat 1
-    // whenever no transaction timer is armed, meaning "I might act at any
-    // moment", and honouring that would collapse the deadline to a flush per
-    // cycle. The fallback keeps its historical batch instead, which is both
-    // its former cadence and the rule the other platforms follow
-    // (TODO § Fidélité: "the explicit HLE fallback keeps its historical
-    // batch").
-    if (adbVia_.lle()) tighten(adbVia_.cyclesToNextEvent());
-
-    // Sound drain, and the SCC's live countdowns (infinite when idle).
-    tighten(asc_.cyclesToNextEvent());
-    tighten(scc_.cyclesToNextEvent());
-
-    // The mouse flips SCC DCD and VIA port lines between accesses.
-    tighten(mouse_.cyclesToNextEvent());
-
-    // The two board timers: the 60 Hz VBL into VIA1 CA1, and the RTC's
-    // one-second tick into CA2.
-    tighten(kCpuHz / 60 - tickAcc_);
-    tighten(kCpuHz - secAcc_);
-
-    // NOT bounded here, deliberately: the IWM and the Sony drives (pure
-    // state — spin angle and nibble position — which no line reflects until
-    // a register is read, and a read forces a flush), and NuBus cards (the
-    // Toby's VBL reaches the CPU through a slot IRQ, but no card in the tree
-    // raises one between accesses today). Both are held to the old cadence
-    // by the wrapper's batch cap; give them a real bound the day one of them
-    // gains a spontaneous line.
+    using Events = pom68k::EventBounds;
+    // The ADB transceiver's PIC1654S. The HLE byte model keeps its former
+    // batch: its own bound is 1 whenever no transaction timer is armed.
+    int best = adbVia_.lle() ? adbVia_.cyclesToNextEvent() : 64;
+    // Both 6522s on φ2 = C15M / 20, an exact ratio here
+    events_.take(Events::Via, best, [&] {
+        const int n = std::min(via1_.cyclesToNextEvent(), via2_.cyclesToNextEvent());
+        return n == Events::kNone ? Events::kNever : int64_t(n) * 20 - viaPhase_;
+    });
+    events_.take(Events::Ca1, best, [&] { return int64_t(kCpuHz / 60 - tickAcc_); });
+    events_.take(Events::Second, best, [&] { return int64_t(kCpuHz - secAcc_); });
+    events_.take(Events::Asc, best, [&] { return int64_t(asc_.cyclesToNextEvent()); });
+    events_.take(Events::Scc, best, [&] {
+        const int n = scc_.cyclesToNextEvent();
+        return n == Events::kNone ? Events::kNever : int64_t(n);
+    });
+    // The quadrature mouse (its phase starts over at each step's time)
+    best = std::min({best, mouse_.cyclesToPhaseWrap(), swim_.cyclesToNextEvent()});
+    // A card's edge. (A register write that brings it nearer is seen at the
+    // deadline already set, a sound sample away at most.)
+    best = int(std::min<int64_t>(best, nubus_.cyclesToNextEvent()));
+    // tick() raises CB1 again under a sound interrupt left asserted
+    if (asc_.irqAsserted() && (via2_.ierRaw() & Via6522::CB1) && !(via2_.ifrRaw() & Via6522::CB1))
+        best = std::min(best, 64);
     return std::max(best, 1);
 }
 
 void MacIIMemory::tick(int cpuCycles) {
+    events_.advance(cpuCycles);
     // CD-DA transport: a play started with PLAY AUDIO moves on MACHINE time,
     // 75 sectors a second, and every sector the head passes goes out on the
     // drive's own audio lead (ScsiDisk::advanceAudioCycles, CdAudioSink.h).

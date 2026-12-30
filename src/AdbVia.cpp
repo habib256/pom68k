@@ -306,7 +306,9 @@ void AdbVia::tick(int cpuCycles) {
 int AdbVia::cyclesToNextEvent() const {
     if (!via_ || !adb_) return 0x7fffffff;
     if (lle_) {
-        const int64_t need = cpuHz_ - picAcc_;
+        // The PIC's inputs move only at an access, which brings it up to the
+        // clock first (syncTo): alone it shows itself through port B.
+        const int64_t need = int64_t(pic_.cyclesToPortB() + 1) * cpuHz_ - picAcc_;
         if (need <= 0) return 1;
         return int(std::max<int64_t>(1, (need + kPicHz - 1) / kPicHz));
     }

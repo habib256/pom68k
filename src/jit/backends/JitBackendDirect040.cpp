@@ -942,6 +942,7 @@ private:
         // An access the probe refuses (a device register, a transparent
         // translation, an ATC miss) is Moira's read(), faults included.
         if (!p && !cpu.pomDirectSlowOk()) return false;
+        if (!p) cpu.pomDeviceLoad = true;
         const uint32_t step = stepOf(d.an, d.size);
         auto body = [&](auto via) {
             cpu.pomDirectBegin();

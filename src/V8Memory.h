@@ -15,6 +15,7 @@
 // Gates: tests/v8_ramsize.cpp, tests/pseudovia_test.cpp.
 
 #pragma once
+#include "PollHold.h"
 #include "DeviceSnapshot.h"
 #include "CoreConfig.h"
 #include "BusPort.h"
@@ -195,6 +196,9 @@ public:
         return hasOriginalDfac() ? dfac_.process(sample) : sample;
     }
     Ncr5380& scsi() { return scsi_; }
+    // A wait loop's register (PollHold.h)
+    int pollHold(uint32_t a) const { return pom68k::pollHoldIo((a & addrMask_) >> 20 == 0xF ? a & 0xFFFFF : 0, scsi_, asc_, false); }
+    void pollSkipped(uint32_t a, uint32_t reads) { pom68k::pollSkippedIo((a & addrMask_) >> 20 == 0xF ? a & 0xFFFFF : 0, scsi_, reads); }
     ScsiDisk& scsiDisk() { return scsiDisks_[0]; }
     // The DaynaPort SCSI/Link, if POM68K_DAYNAPORT put one on the bus
     // (DaynaPortBus.h); AtalkHub wires it to the in-process NAT.

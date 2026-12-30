@@ -2,6 +2,7 @@
 // VERHILLE Arnaud — Copyright (C) 2026 — GPLv3 (see LICENSE)
 
 #include "PgePmu.h"
+#include <algorithm>
 #include "Via6522.h"
 #include <cstdio>
 #include <cstdlib>
@@ -542,8 +543,9 @@ void PgePmu::wirePorts() {
 int PgePmu::cyclesToNextEvent() const {
     const int64_t need = (int64_t(mcuDebt_) + 1) * cpuHz_ - mcuAcc_;
     if (need <= 0) return 1;
-    const int64_t cycles = (need + kMcuHz - 1) / kMcuHz;
-    return int(cycles > 0 ? cycles : 1);
+    const int64_t mcu = (need + kMcuHz - 1) / kMcuHz;
+    const int64_t latch = (cpuHz_ - tbAcc_ + 59) / 60;       // tbLatch()
+    return int(std::max<int64_t>(1, std::min(mcu, latch)));
 }
 
 void PgePmu::tick(int cpuCycles) {
@@ -560,11 +562,10 @@ void PgePmu::tick(int cpuCycles) {
     mcuAcc_ += int64_t(cpuCycles) * kMcuHz;
     int mcuCyc = int(mcuAcc_ / cpuHz_);
     mcuAcc_ -= int64_t(mcuCyc) * cpuHz_;
+    // It also runs ahead to its next register access; run() is entered even
+    // when the debt covers the slice, so that how far ahead it stands does
+    // not depend on the slicing (CudaLle::tick).
     mcuCyc -= mcuDebt_;
-    if (mcuCyc > 0) {
-        int used = mcu_->run(mcuCyc);
-        mcuDebt_ = used > mcuCyc ? used - mcuCyc : 0;
-    } else {
-        mcuDebt_ = -mcuCyc;
-    }
+    const int used = mcu_->run(mcuCyc);
+    mcuDebt_ = used > mcuCyc ? used - mcuCyc : 0;
 }

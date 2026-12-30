@@ -178,9 +178,16 @@ void CentrisMemory::refreshVia1PortB() {
     via1_.setInB(in);
 }
 
+// An access that may move a device's next event places the CPU's deadline
+// again on its way out.
+CentrisMemory::Rearm::~Rearm() { if (m.cpu_) m.cpu_->schedulePeriphDeadline(); }
+
 uint8_t CentrisMemory::viaAccess8(uint32_t addr, bool write, uint8_t v) {
-    if (cpu_) cpu_->flushTicks();
+    // Stall to the E edge first, then flush: the VIA stands at the edge the
+    // access is served on (Q605Memory::viaAccess8).
+    const Rearm rearm{*this};
     viaSync();
+    if (cpu_) cpu_->flushTicks();
     // Run the PIC1654S up to this exact cycle before the ROM touches VIA1.
     if (cpu_) adbVia_.syncTo(cpu_->machineClock());
     int reg = (addr >> 9) & 0x0F;
@@ -208,9 +215,9 @@ uint8_t CentrisMemory::viaAccess8(uint32_t addr, bool write, uint8_t v) {
 }
 
 uint8_t CentrisMemory::via2Access8(uint32_t addr, bool write, uint8_t v) {
-    if (cpu_) cpu_->flushTicks();
-    flushScsi();
     viaSync();
+    if (cpu_) cpu_->flushTicks();                // after the stall (viaAccess8)
+    flushScsi();
     int reg = (addr >> 9) & 0x0F;
     if (write) {
         switch (reg) {
@@ -261,6 +268,7 @@ uint8_t CentrisMemory::dafbRead8(uint32_t addr) {
 }
 
 void CentrisMemory::dafbWrite8(uint32_t addr, uint8_t v) {
+    const Rearm rearm{*this};
     if (onIoAccess) onIoAccess(0xF9800000 + (addr & 0x3FF), true, v);
     if ((addr & 0x300) == 0x300) {
         dafbCell_.clockgenWrite8(addr & 0x3FF, v);
@@ -301,7 +309,9 @@ uint8_t CentrisMemory::ioRead8(uint32_t addr) {
     }
     if (base >= 0x0C000 && base < 0x0E000) {
         ++diagScc;      // SCC
+        const Rearm rearm{*this};                 // a countdown may be armed
         if (!diagNoSync) viaSync();
+        if (cpu_) cpu_->flushTicks();
         flushScc();
         int ch = (base >> 1) & 1;
         uint8_t d = ((base >> 2) & 1) ? scc_.readData(ch) : scc_.readCtl(ch);
@@ -321,6 +331,7 @@ uint8_t CentrisMemory::ioRead8(uint32_t addr) {
         if (cpu_) cpu_->stall(scsiReadCycles_);
         uint8_t d = scsi_.read((base >> 4) & 0xF);
         scsiPoll_();
+        tightenScsiDeadline();
         return d;
     }
     if (base >= 0x10100 && base < 0x10104) {      // TurboSCSI pseudo-DMA
@@ -328,14 +339,15 @@ uint8_t CentrisMemory::ioRead8(uint32_t addr) {
         return scsiDmaRead_();
     }
     if ((sub & ~0xF00000u) >= 0x14000 && (sub & ~0xF00000u) < 0x15000)
-        return asc_.read(addr & 0xFFF);
+        { const Rearm rearm{*this}; return asc_.read(addr & 0xFFF); }
     if ((sub & ~0xF00000u) >= 0x18000 && (sub & ~0xF00000u) < 0x1A000) {
         uint32_t reg = ((sub & 0x1FFF) >> 8) & 0x1F;
         uint32_t byteInWord = sub & 1;
         return uint8_t(iosbRegs_[reg] >> (8 * (1 - byteInWord)));
     }
     if ((sub & ~0xF00000u) >= 0x1E000 && (sub & ~0xF00000u) < 0x20000) {
-        if (cpu_) cpu_->stall(5);
+        const Rearm rearm{*this};                 // a read can advance the engine
+        if (cpu_) { cpu_->stall(5); cpu_->flushTicks(); }
         syncSwimFromCpu();
         return (addr & 1) ? 0 : swim_.read((sub >> 9) & 0x0F);
     }
@@ -356,7 +368,9 @@ void CentrisMemory::ioWrite8(uint32_t addr, uint8_t v) {
     }
     if (base >= 0x0C000 && base < 0x0E000) {
         ++diagScc;
-        if (!diagNoSync)         viaSync();
+        const Rearm rearm{*this};                 // a countdown may be armed
+        if (!diagNoSync) viaSync();
+        if (cpu_) cpu_->flushTicks();
         flushScc();
         int ch = (base >> 1) & 1;
         if ((base >> 2) & 1) scc_.writeData(ch, v);
@@ -377,6 +391,7 @@ void CentrisMemory::ioWrite8(uint32_t addr, uint8_t v) {
         if (cpu_) cpu_->stall(scsiWriteCycles_);
         scsi_.write((base >> 4) & 0xF, v);
         scsiPoll_();
+        tightenScsiDeadline();
         return;
     }
     if (base >= 0x10100 && base < 0x10104) {
@@ -385,6 +400,7 @@ void CentrisMemory::ioWrite8(uint32_t addr, uint8_t v) {
         return;
     }
     if ((sub & ~0xF00000u) >= 0x14000 && (sub & ~0xF00000u) < 0x15000) {
+        const Rearm rearm{*this};                 // a reset restarts the drain
         asc_.write(addr & 0xFFF, v);
         return;
     }
@@ -400,7 +416,8 @@ void CentrisMemory::ioWrite8(uint32_t addr, uint8_t v) {
         return;
     }
     if ((sub & ~0xF00000u) >= 0x1E000 && (sub & ~0xF00000u) < 0x20000) {
-        if (cpu_) cpu_->stall(5);
+        const Rearm rearm{*this};                 // ACTION / a write pulse
+        if (cpu_) { cpu_->stall(5); cpu_->flushTicks(); }
         syncSwimFromCpu();
         swim_.write((sub >> 9) & 0x0F, v);
         return;
@@ -413,6 +430,7 @@ uint8_t CentrisMemory::scsiDmaRead_() {
     if (!scsi_.drq()) busError(0x50010100, false);
     uint8_t d = scsi_.dmaRead();
     scsiPoll_();
+    tightenScsiDeadline();
     return d;
 }
 
@@ -421,6 +439,12 @@ void CentrisMemory::scsiDmaWrite_(uint8_t v) {
     if (!scsi_.drq()) busError(0x50010100, true);
     scsi_.dmaWrite(v);
     scsiPoll_();
+    tightenScsiDeadline();
+}
+
+// As Q605Memory::tightenScsiDeadline: a latency the access armed
+void CentrisMemory::tightenScsiDeadline() {
+    if (cpu_) cpu_->tightenPeriphDeadline(scsi_.cyclesToNextEvent());
 }
 
 void CentrisMemory::scsiPoll_() {
@@ -688,7 +712,11 @@ void CentrisMemory::tick(int cpuCycles) {
 
 int CentrisMemory::cyclesToNextEvent() const {
     int best = adbVia_.cyclesToNextEvent();
-    best = std::min(best, viaEClock_.cyclesToNext(cpuHz_));
+    // The VIA's own bound (T1/T2 underflow, shift completion) in E ticks,
+    // bridged through the accumulator tick() advances it with, as on the
+    // other 68040 boards.
+    best = std::min(best, via_eclock::bridge(via1_.cyclesToNextEvent(),
+                                             viaEClock_.acc, cpuHz_));
     auto debtBound = [](int next, int64_t debt) {
         if (next == 0x7fffffff) return next;
         return int(std::max<int64_t>(1, int64_t(next) - debt));

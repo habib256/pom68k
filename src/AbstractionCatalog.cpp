@@ -86,10 +86,9 @@ const std::vector<Entry>& catalogue() {
      .subsystem = "68020 / 68030 / 68040 cores (Moira)",
      .level = Level::LleSimplified,
      .modelled = "Instruction-exact cores; peripherals advance on a "
-                 "device-derived deadline (8 boards) or a fixed batch "
-                 "(Mac II family, IIfx, Duo).",
-     .whyNot = "Not bus-cycle exact: IRQ jitter up to a few microseconds "
-               "where a batch remains, and no gate can see it yet.",
+                 "device-derived deadline, or a fixed batch on the IIfx.",
+     .whyNot = "Not bus-cycle exact; on the IIfx, IRQ jitter up to 1.6 "
+               "microseconds, and no gate can see it yet.",
      .files = "src/Cpu020.h src/Cpu030.h src/Cpu040.h src/IIfxCpu.h "
               "src/RbvCpu.h src/SonoraCpu.h src/VaspCpu.h src/CentrisCpu.h "
               "src/Q700Cpu.h src/Q630Cpu.h src/MscCpu.h src/Pb030Cpu.h "

@@ -2354,9 +2354,7 @@ defaulted policy parameter. Only the Q605 pair was documented before 2026-07-31:
 | `POM68K_JIT_040_LINE_WRITE` | `=0` disables native sole-access copyback write hits (including BSR return-address pushes) while retaining native line reads; exact-path attribution control, default on when the architectural cache is active |
 | `POM68K_JIT_040_LINE_PAIR` | `=0` disables the atomic two-proof native path for hot longword MOVE pairs (`$2F38`/`$21DF`) while leaving independent line reads/writes enabled; attribution control, default on |
 | `POM68K_JIT_040_LINE_STATS` | `=1` emits separate diagnostic native read/write hit counters; the cache-on native locksteps require both enabled paths to be exercised |
-| `POM68K_PERIPH_STATS` | count the peripheral catch-up path (Cpu040; Cpu030 keeps the same counters behind `setPeriphStats`, split by the door each flush came through — sync, stall, chunk, board — and the two fixed-cycle rigs print them under `POM68K_BENCH_PERIPH_STATS=1`): catchUp/flushTicks/mem.tick calls + cycles per call, printed at exit. The old `POM68K_PERIPH_BATCH` knob is GONE — fixed batching was replaced by event deadlines on eight platforms (2026-08-03/04, `CHANGELOG.md` § *Event deadlines*) |
-| `POM68K_MACII_EVENT` | `=1` arms the peripheral event deadline on the Mac II family (`Cpu020`: Mac II, IIx, IIcx, SE/30) instead of the fixed 64-cycle batch. **Opt-in on purpose**: measured 2026-08-13 at **+14.2 %/+17.5 %** on `macii_boot_etalon` over two pairs, with the etalon's observables identical either way — strictly more correct (IRQ jitter → 0), invisible to every gate we have. `docs/LLE_VS_HLE.md` § 1.2 |
-| `POM68K_DUO_EVENT` | `=1` arms the same on the PowerBook Duo (`MscCpu`, batch 128). **+9.0 %** on `duo230_boot_etalon`, same Finder; the PG&E's 68HC05 binds at ~16 machine cycles, so this board pays 8× the fan-out entries. Opt-in for the same reason |
+| `POM68K_PERIPH_STATS` | count the peripheral catch-up path (Cpu040; Cpu030 keeps the same counters behind `setPeriphStats`, split by the door each flush came through — sync, stall, chunk, board — and the two fixed-cycle rigs print them under `POM68K_BENCH_PERIPH_STATS=1`): catchUp/flushTicks/mem.tick calls + cycles per call, printed at exit. The old `POM68K_PERIPH_BATCH` knob is GONE — fixed batching was replaced by event deadlines, on every board but the IIfx (`docs/LLE_VS_HLE.md` § 1.2) |
 | `POM68K_NOFPU` | no 68881/68882. Captured by `ProcessEnvironment`, parsed by `RuntimeConfig` and injected into the V8, Toby and Sonora-family composition units (`PlatformV8.cpp`, `PlatformToby.cpp`, `PlatformSonora.cpp`). The 68040 families have their own `*_LC040`/`*_NOFPU` knobs above |
 | `POM68K_Q605_EVENT_SCC` / `_SCSI` | per-device event-deadline splits on the MEMCjr board (`RuntimeConfig`, parsed `!= '0'`, then injected into `Q605Memory`) — same family as the `*_EVENT` pair above |
 
@@ -2445,7 +2443,7 @@ instead of the Apple-branded Seagate the guest's own disk tools expect —
 [§3.3](#33-scsi-ncr-5380)), `POM68K_DAYNAPORT` (`<id>` = put a DaynaPort
 SCSI/Link at that SCSI ID on every machine's bus; a value outside 2-6 — or a
 non-numeric one — lands on the default ID 3 (ID 1 is refused too), `0` or
-unset = no card (`decodeDaynaPortId`, `RuntimeConfigCore.cpp:180-184`, attached
+unset = no card (`decodeDaynaPortId`, `RuntimeConfigCore.cpp:177-181`, attached
 through `configureScsiBus`; the relaunch argument `--daynaport=<id>` is read by
 the same decoder and overrides the variable — `RuntimeConfigRelaunch.cpp`) —
 [§3.3bis](#33bis-what-else-can-live-on-the-bus-scsitarget--daynaport)),

@@ -20,6 +20,10 @@ public:
     int run(int cycles);
     uint8_t read(uint16_t a);
     void write(uint16_t a,uint8_t v);
+    // MCU cycles before an instruction that may write port 3 (its latch or
+    // its direction) starts, from the firmware's own paths (M740::reach)
+    // (INT2 apart, which no board here drives and whose vector is empty)
+    int cyclesToPort3() const { return intCtrl_&2 ? 0 : cpu_.cyclesTo(port3_); }
     void setInterrupt(unsigned input,bool asserted); // external INT1 / INT2
     void setPullups(unsigned port,uint8_t bits);
     M740& cpu() { return cpu_; }
@@ -38,6 +42,7 @@ public:
     }
 private:
     M740 cpu_;
+    M740::Reach port3_;            // of the ROM: not state
     uint32_t oscillatorHz_;
     uint64_t romIdentity_=0;
     std::array<uint8_t,kRomSize> rom_{};

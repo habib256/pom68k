@@ -98,6 +98,7 @@ public:
     void write16(uint32_t slotOff, uint16_t v) override;
     void write32(uint32_t slotOff, uint32_t v) override;
     void tick(int cpuCycles) override;
+    int64_t cyclesToNextEvent() const override;
 
     // ── NuBusDisplay ────────────────────────────────────────────────────
     void raster(std::vector<uint32_t>& out) override;

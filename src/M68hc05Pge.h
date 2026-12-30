@@ -88,6 +88,11 @@ public:
     bool loadBootRom(const std::vector<uint8_t>& data);   // 512 B @ $FE00
     void reset();
 
+    // Up to `budget` MCU cycles, and on from there through the instructions
+    // nothing outside can observe (nextIsInternal), at most kRunAhead cycles:
+    // the core then stands before the next one that touches a register, and
+    // the board needs no tick until that one is due (M68hc05::run).
+    static constexpr int kRunAhead = 512;
     int run(int budget);                             // MCU cycles
     void setIrqLine(bool asserted);                  // external /IRQ
     // MAME's spin_until_time on the PMU side (msc.cpp pmu_ack_w: 20 µs
@@ -186,6 +191,7 @@ private:
     uint8_t pop8() { sp_++; return read8(0x0040 | sp_); }
     void pushState();
     int  serviceInterrupts();
+    bool nextIsInternal() const;
 
     void setNZ(uint8_t v) {
         cc_ = uint8_t((cc_ & ~(CC_N | CC_Z)) | (v & 0x80 ? CC_N : 0) | (v ? 0 : CC_Z));

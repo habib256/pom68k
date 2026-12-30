@@ -30,6 +30,7 @@ public:
     void write16(uint32_t slotOff, uint16_t v) override;
     void write32(uint32_t slotOff, uint32_t v) override;
     void tick(int cpuCycles) override;
+    int64_t cyclesToNextEvent() const override;
 
     const std::array<uint8_t, 16>& regs() const { return regs_; }
     bool vblDisabled() const { return vblDisable_; }

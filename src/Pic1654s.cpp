@@ -6,6 +6,7 @@
 // See header for the 0x1654-specific quirks reproduced here.
 
 #include "Pic1654s.h"
+#include <algorithm>
 
 bool Pic1654s::loadRom(const uint8_t* data, size_t bytes, bool bigEndian) {
     if (!data || bytes < 2 || (bytes & 1)) return false;
@@ -19,8 +20,51 @@ bool Pic1654s::loadRom(const uint8_t* data, size_t bytes, bool bigEndian) {
         prog_[i] = w & 0x0FFF;
     }
     progMask_ = uint16_t(sz - 1);
+    mapPortB();
     reset();
     return true;
+}
+
+// Shortest paths to a port B write over the program's flow, relaxed until
+// nothing moves. An indirect operand may be the port; a write to PCL may go
+// anywhere; RETLW goes after any CALL.
+void Pic1654s::mapPortB() {
+    toPortB_.assign(prog_.size(), 0);
+    if (progMask_ > 0x1FF) return;           // the page bits would choose: no claim
+    constexpr int kFar = 0x4000;
+    std::vector<int> d(prog_.size(), kFar);
+    auto at = [&](int pc) { return d[size_t(pc) & progMask_]; };
+    for (bool moved = true; moved;) {
+        moved = false;
+        int afterCall = kFar;
+        for (size_t pc = 0; pc < prog_.size(); pc++)
+            if ((prog_[pc] & 0x0F00) == 0x0900) afterCall = std::min(afterCall, at(int(pc) + 1));
+        for (size_t i = 0; i < prog_.size(); i++) {
+            const int pc = int(i);
+            const uint16_t op = prog_[i];
+            const uint8_t f = op & 0x1F;
+            int n;
+            if (op & 0x0800) {
+                switch (op & 0x0F00) {
+                case 0x0800: n = 2 + afterCall; break;                 // RETLW
+                case 0x0900: n = 2 + at(op & 0xFF); break;             // CALL
+                case 0x0A00: case 0x0B00: n = 2 + at(op & 0x1FF); break;   // GOTO
+                default: n = 1 + at(pc + 1);
+                }
+            } else {
+                const bool bits = (op & 0x0C00) == 0x0400;
+                const bool writes = bits ? !(op & 0x0200) : (op & 0x20) != 0;
+                const bool skips = bits ? (op & 0x0200) != 0
+                                        : (op & 0x03C0) == 0x02C0 || (op & 0x03C0) == 0x03C0;
+                if (writes && (f == F_PORTB || f == F_INDF)) n = 0;
+                else if (writes && f == F_PCL) n = 1;
+                else n = 1 + (skips ? std::min(at(pc + 1), 1 + at(pc + 2)) : at(pc + 1));
+            }
+            n = std::min(n, kFar);
+            if (n < d[i]) { d[i] = n; moved = true; }
+        }
+    }
+    for (size_t i = 0; i < d.size(); i++) toPortB_[i] = uint16_t(d[i]);
 }
 
 void Pic1654s::reset() {

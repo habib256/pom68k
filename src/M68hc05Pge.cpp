@@ -769,10 +769,46 @@ int M68hc05Pge::execOne() {
     return cyc;
 }
 
+// The next step reads and writes nothing below $40, where the ports, the SPI,
+// the ADB cell and the trackball stand: RAM, SRAM and the core's own
+// registers only. Not while a byte is on the SPI wire (its edges are the
+// host's CB1), nor over an interrupt taken (its handler's first instruction
+// goes with it: one stop more, no harm).
+bool M68hc05Pge::nextIsInternal() const {
+    if (spiBit_ > 0) return false;
+    if (spin_ > 0) return true;
+    const bool taken = pending_ && !(cc_ & CC_I);
+    if (taken) return false;
+    if (waiting_) return true;
+    auto peek = [this](uint16_t a) -> unsigned {     // read8() of the program's memory
+        if (a >= 0x8000) {
+            if ((option_ & 0x80) && a >= 0xFE00) return bootRom_[a - 0xFE00];
+            return (cscr_ & 0x20) && !(option_ & 0x40) ? sram_[a - 0x8000] : 0xFF;
+        }
+        return a >= 0x40 && a <= 0x3FF ? ram_[a - 0x40] : 0x100;
+    };
+    const unsigned op = peek(pc_), p1 = peek(uint16_t(pc_ + 1));
+    if (op > 0xFF || p1 > 0xFF) return false;
+    unsigned ea;
+    switch (op >> 4) {
+        case 0x2: case 0x4: case 0x5: case 0x8: case 0x9: case 0xA: return true;   // no operand in memory but the stack's
+        case 0x0: case 0x1: case 0x3: case 0xB: ea = p1; break;                    // direct
+        case 0x6: case 0xE: ea = x_ + p1; break;                                   // 8-bit offset, X
+        case 0x7: case 0xF: ea = x_; break;                                        // X
+        default: {                                                                 // C, D: extended, 16-bit offset, X
+            const unsigned p2 = peek(uint16_t(pc_ + 2));
+            if (p2 > 0xFF) return false;
+            ea = uint16_t((p1 << 8 | p2) + (op >> 4 == 0xD ? x_ : 0));
+        }
+    }
+    if (op >= 0xB0 && ((op & 0x0F) == 0x0C || (op & 0x0F) == 0x0D)) return true;   // JMP, JSR
+    return ea >= 0x40;
+}
+
 int M68hc05Pge::run(int budget) {
-    if (!romLoaded_ || illegal_) return budget;
+    if (!romLoaded_ || illegal_) return budget > 0 ? budget : 0;
     int used = 0;
-    while (used < budget) {
+    while (used < budget || (used - budget < kRunAhead && nextIsInternal())) {
         int cyc = serviceInterrupts();
         if (spin_ > 0) {                             // MAME spin_until_time
             cyc += 4;

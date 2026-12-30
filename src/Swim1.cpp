@@ -406,7 +406,8 @@ int Swim1::cyclesToNextEvent() const {
     // (256 is one GCR byte time on a C15M board, which looks alarming next
     // to the step-6 cell engine and is not: every register access flushes
     // the chip forward first — measured, `Iwm.h`.)
-    if (!ismMode_) return 256;
+    // Nothing turning, counting or being written: any batch is the same.
+    if (!ismMode_) return iwm_.batchable() ? 0x7fffffff : 256;
     if (!(mode_ & 0x08)) return 0x7fffffff;
     if (mode_ & 0x10) {
         if (halfWait_) return int((halfWait_ + 1) / 2);

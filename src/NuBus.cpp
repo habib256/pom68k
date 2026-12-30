@@ -2,6 +2,7 @@
 // VERHILLE Arnaud — Copyright (C) 2026 — GPLv3 (see LICENSE)
 
 #include "NuBus.h"
+#include <algorithm>
 #include <cstring>
 
 uint32_t NuBus::slotBase(int slot) const {
@@ -130,6 +131,13 @@ void NuBus::setSlotIrq(int slot, bool active) {
     if (slots_[slot].irq == active) return;
     slots_[slot].irq = active;
     if (irqCb_) irqCb_(slot, active);
+}
+
+int64_t NuBus::cyclesToNextEvent() const {
+    int64_t best = INT64_MAX;
+    for (int s = kFirstSlot; s <= kLastSlot; s++)
+        if (slots_[s].dev) best = std::min(best, slots_[s].dev->cyclesToNextEvent());
+    return best;
 }
 
 void NuBus::tick(int cpuCycles) {

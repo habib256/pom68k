@@ -35,6 +35,8 @@ public:
     virtual void write16(uint32_t slotOff, uint16_t v) = 0;
     virtual void write32(uint32_t slotOff, uint32_t v) = 0;
     virtual void tick(int /*cpuCycles*/) {}
+    // Cycles until tick() next moves something the machine can see
+    virtual int64_t cyclesToNextEvent() const { return INT64_MAX; }
 };
 
 class NuBus {
@@ -73,6 +75,7 @@ public:
 
     void setSlotIrq(int slot, bool active);
     void tick(int cpuCycles);
+    int64_t cyclesToNextEvent() const;
     const std::vector<uint8_t>& declRom(int slot) const;
 
     // ── Save states (SaveState.h contract) ──────────────────────────────

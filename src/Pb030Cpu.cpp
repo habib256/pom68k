@@ -10,12 +10,12 @@ Pb030Cpu::Pb030Cpu(Pb030Memory& mem,const jit::ResolvedConfig& jit,
     nominalBoost_=config.cacheBoost.value_or(4);boost_=nominalBoost_;
     floppyGate_=config.floppyBoostGate.value_or(true);
     if(config.cacr030Flush) cacrFlushPolicy_=*config.cacr030Flush?1:0;
-    setDeadline();hookPeriphDeadline(periphDeadline_);
+    schedulePeriphDeadline();hookPeriphDeadline(periphDeadline_);
 }
 
 void Pb030Cpu::hardReset() {
     flushTicks();mem_.reset();machineBase_=machineClock();clockBase_=clock;
-    boost_=nominalBoost_;lastPeriphClock_=clock;remainder_=0;setDeadline();
+    boost_=nominalBoost_;lastPeriphClock_=clock;remainder_=0;schedulePeriphDeadline();
     jit_.flushAll();reset();
 }
 void Pb030Cpu::didChangeCACR(moira::u32 v) {
@@ -33,6 +33,8 @@ void Pb030Cpu::didChangeCACR(moira::u32 v) {
 }
 void Pb030Cpu::runCycles(moira::i64 cycles) {
     const auto end=machineClock()+cycles;
+    mem_.forgetEvents();                     // the host may have moved a device since
+    schedulePeriphDeadline();
     while(machineClock()<end && !isHalted()) {
         // Reset is driven by the independently powered PMU. Never reset
         // that MCU or the device graph in response to its host reset pin.
@@ -65,14 +67,13 @@ void Pb030Cpu::stall(int cycles) {
     if(cycles>0) { clock+=moira::i64(cycles)*boost_;flushTicks(); }
 }
 void Pb030Cpu::catchUp() {
-    // At most eight machine cycles between deliveries. VIA accesses also
-    // settle the PMU before sampling a handshake line.
+    // The devices' next event. An access to one ticks them up to its cycle.
     if(clock>=periphDeadline_) flushTicks();
 }
 void Pb030Cpu::flushTicks() {
     const auto delta=clock-lastPeriphClock_;
     if(delta<=0) return;
-    lastPeriphClock_=clock;setDeadline();remainder_+=delta;
+    lastPeriphClock_=clock;remainder_+=delta;
     const int machine=int(remainder_/boost_);remainder_-=moira::i64(machine)*boost_;
     if(machine) mem_.tick(machine);
     const int want=floppyGate_ && mem_.floppyStreaming()?1:nominalBoost_;
@@ -80,7 +81,7 @@ void Pb030Cpu::flushTicks() {
         machineBase_+=(clock-clockBase_)/boost_;clockBase_=clock;
         remainder_=remainder_*want/boost_;boost_=want;
     }
-    setDeadline();
+    schedulePeriphDeadline();
 }
 
 // Like the LC II, this ROM tests the external FPU's response register

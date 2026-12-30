@@ -179,6 +179,7 @@ protected:
         this->jit_.setSyncTapsIdle([](void* self) {
             return static_cast<Derived*>(static_cast<Moira040Cpu*>(self))->syncTapsIdle();
         }, static_cast<Moira040Cpu*>(this));
+        this->hookPollLoops();
     }
 
     // The CPU identity: the full 68040 with its integrated FPU, or the

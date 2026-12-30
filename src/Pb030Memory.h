@@ -1,6 +1,8 @@
 // POM68K — Jaws/Misc GLU board, PowerBook 140/170 (GPLv3).
 // Map/pins: MAME macpwrbk030.cpp; milestone contract: docs/PB030_BRINGUP.md.
 #pragma once
+#include "EventBounds.h"
+#include "PollHold.h"
 #include "CoreConfig.h"
 #include "BusPort.h"
 #include "Pb030Pmu.h"
@@ -71,6 +73,8 @@ public:
     void write16(uint32_t a,uint16_t v);
     uint8_t peek8(uint32_t a) const;
     void tick(int cycles);
+    int cyclesToNextEvent() const;           // for the CPU wrapper's deadline
+    void forgetEvents() { events_.forgetAll(); }   // the host may have moved one
     int64_t cpuHz() const { return cpuHz_; }
     void setCpu(Pb030Cpu* cpu) { cpu_=cpu; }
     bool cpuHeld() const { return pmu_.cpuHeld(); }
@@ -107,6 +111,9 @@ public:
     PseudoVia& pseudoVia() { return pvia_; }
     Rtc& rtc() { return rtc_; }
     Ncr5380& scsi() { return scsi_; }
+    // A wait loop's register (PollHold.h)
+    int pollHold(uint32_t a) const { return pom68k::pollHoldIo(a >> 24 == 0x50 ? a & 0xFFFFF : 0, scsi_, asc_, true); }
+    void pollSkipped(uint32_t a, uint32_t reads) { pom68k::pollSkippedIo(a >> 24 == 0x50 ? a & 0xFFFFF : 0, scsi_, reads); }
     ScsiDisk& scsiDisk(int id=0) { return disks_[id]; }
     bool attachScsi(const std::string& path,bool writeBack=false,int id=0);
     Swim1& swim() { return swim_; }
@@ -157,7 +164,7 @@ public:
                 else {externalVideo_.setMonitor(false);externalVideo_.reset();}
             } else ar(externalVideo_);
         }
-        if constexpr(Ar::loading) { mapChanged();updateIrq(); }
+        if constexpr(Ar::loading) { events_.forgetAll();mapChanged();updateIrq(); }
     }
 private:
     std::vector<uint8_t> ram_,rom_,vram_,extVram_;
@@ -182,8 +189,12 @@ private:
     pom68k::lle::Registry* lle_;
     Pb030Cpu* cpu_=nullptr;
     jit::CodeGuard* guard_=nullptr;
+    pom68k::EventBounds events_;             // derived: never saved
     bool overlay_=true,resetPending_=false,resetOverlayPending_=false;
     int64_t viaAcc_=0,tickAcc_=0,c15Acc_=0,secAcc_=0;
+    // An access that may move a device's next event: they are asked again,
+    // and the CPU's deadline placed again, once it is over.
+    struct Rearm { Pb030Memory& m;~Rearm(); };
     void busError() const;
     void viaSync();
     uint8_t viaAccess(uint32_t a,bool write,uint8_t v=0);

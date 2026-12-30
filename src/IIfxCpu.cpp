@@ -11,9 +11,8 @@ IIfxCpu::IIfxCpu(IIfxMemory& mem, const jit::ResolvedConfig& jitConfig,
     : MoiraCpu(mem, jit::kGuest68030, jitConfig) {
     setModel(moira::CPUModel::M68030);
     setFPUModel(withFpu ? MoiraFpu::M68882 : MoiraFpu::NONE);
-    // Fixed batch, like the Mac II family: the IIfx is one of the four
-    // platforms still on kPeriphBatch rather than a device-derived
-    // deadline (TODO.md § Fidélité matérielle et LLE).
+    // A fixed batch, alone among the boards: its two IOPs always run
+    // (docs/LLE_VS_HLE.md § 1.2).
     hookPeriphDeadline(periphDeadline_);
 }
 

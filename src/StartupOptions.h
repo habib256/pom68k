@@ -134,10 +134,6 @@ concept IntegerStartupOption =
       startup_policy::NumericBoolean)                                        \
     X(Jit030CacrFlush, "POM68K_JIT_030_CACR_FLUSH", StartupDomain::Core,   \
       startup_policy::NumericBoolean)                                        \
-    X(MacIiEvent, "POM68K_MACII_EVENT", StartupDomain::Core,               \
-      startup_policy::NumericBoolean)                                        \
-    X(DuoEvent, "POM68K_DUO_EVENT", StartupDomain::Core,                   \
-      startup_policy::NumericBoolean)                                        \
     X(Q605CacheBoost, "POM68K_Q605_CACHE_BOOST", StartupDomain::Core,      \
       startup_policy::autoBounded(1, 64))                                    \
     X(CentrisFpu, "POM68K_CENTRIS_FPU", StartupDomain::Core,               \

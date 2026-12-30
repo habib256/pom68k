@@ -301,6 +301,22 @@ public:
         reg.prev_pc0 = reg.pc0;
         reg.pc0 = reg.pc - 2;
     }
+    // ── The turns of a wait loop made in one step (JitPollSkip.h) ──
+    // Set by a wrapper whose board answers (MoiraCpu::hookPollLoops): the
+    // clock until which the register read last holds, what the skipped turns
+    // leave besides the CPU's registers, and the devices' last tick.
+    i64 (*pomPollHold)(moira::Moira*) = nullptr;
+    void (*pomPollSkipped)(moira::Moira*, u32 turns, i64 by, bool ticked) = nullptr;
+    const i64* pomPeriphClock = nullptr;
+    struct PomPoll {          // the CPU as the last turn's read left it
+        u32 head = 1, next = 0, done = 0, length = 0, r[16] = {};
+        u16 sr = 0;
+        u8 seen = 0, ipl = 0, icounter = 0, dcounter = 0;
+        struct Time { i64 clock = 0, periph = 0; int accumulated = 0, stalled = 0; } at[4];   // newest first
+    } pomPoll;
+    bool pomDeviceLoad = false;                  // a direct step was a load outside plain memory
+    uint32_t pomPollSkip(uint32_t done, int64_t clockTarget);
+    bool pomPollWord(u32 a, u16& w);
     // Set by the engine at every direct window (Engine::runDirectWindow):
     // the wrapper's next device deadline and its handler, when the wrapper
     // says no tap listens to its sync() (Engine::setSyncTapsIdle); null

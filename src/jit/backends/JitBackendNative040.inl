@@ -428,6 +428,7 @@ private:
             if (!k) {
                 if constexpr (kStats) opsLeft_[size_t(d.op)]++;
                 if (!d.run(cpu, d)) return done;
+                if (cpu.pomDeviceLoad) return done + 1;   // a wait loop's read? (JitPollSkip.h)
                 k = 1;
             }
             done += k;

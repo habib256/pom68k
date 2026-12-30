@@ -33,6 +33,8 @@
 // tests/msc_parity_test.cpp. Blueprint: docs/DUO_BRINGUP.md.
 
 #pragma once
+#include "EventBounds.h"
+#include "PollHold.h"
 #include "DeviceSnapshot.h"
 #include "CoreConfig.h"
 #include "BusPort.h"
@@ -130,6 +132,7 @@ public:
     // MCU-cycle bridge (~16 cycles at 33 MHz). Conservative by contract —
     // waking early only costs time, waking late moves emulated time.
     int cyclesToNextEvent() const;
+    void forgetEvents() { events_.forgetAll(); }   // the host may have moved one
 
     Via6522& via1() { return via_; }
     PseudoVia& pseudoVia() { return pvia_; }
@@ -137,6 +140,9 @@ public:
     int ascAvailable() const { return asc_.available(); }
     int16_t ascPop() { return asc_.pop(); }
     Ncr5380& scsi() { return scsi_; }
+    // A wait loop's register (PollHold.h)
+    int pollHold(uint32_t a) const { return pom68k::pollHoldIo(a >> 24 == 0x50 ? a & 0xFFFFF : 0, scsi_, asc_, true); }
+    void pollSkipped(uint32_t a, uint32_t reads) { pom68k::pollSkippedIo(a >> 24 == 0x50 ? a & 0xFFFFF : 0, scsi_, reads); }
     ScsiDisk& scsiDisk() { return scsiDisks_[0]; }
     // The CD-audio lead. The Duo has no internal optical bay, but its Dock
     // and its external SCSI port both take one, and a CD plays on machine
@@ -323,12 +329,16 @@ public:
         // New profile only: preserve the byte layout of existing GSC states.
         if (hasCsc()) ar(csc_);
         if (isPb150()) ar(pb150_);
-        if constexpr (Ar::loading) jitMapChanged();   // overlay_, ram_ and totalRam_ replaced
+        if constexpr (Ar::loading) { events_.forgetAll(); jitMapChanged(); }   // overlay_, ram_ and totalRam_ replaced
     }
 
 private:
     pom68k::lle::Registry* lle_ = &pom68k::lle::processRegistry();
 
+    // An access that may move a device's next event: they are asked again,
+    // and the CPU's deadline placed again, once it is over.
+    struct Rearm { MscMemory& m; ~Rearm(); };
+    pom68k::EventBounds events_;     // derived: never saved
     uint8_t viaAccess8(uint32_t addr, bool write, uint8_t v);
     void viaSync();                  // E-clock stall (msc.cpp via_sync)
     uint8_t scsiDma_();

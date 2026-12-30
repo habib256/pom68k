@@ -177,11 +177,6 @@ target_link_libraries(q605_event_scheduler_test PRIVATE pom68k_core)
 add_test(NAME q605_event_scheduler_test COMMAND q605_event_scheduler_test)
 set_tests_properties(q605_event_scheduler_test PROPERTIES LABELS "m040;unit")
 
-add_executable(quadra_event_scheduler_test tests/quadra_event_scheduler_test.cpp)
-target_link_libraries(quadra_event_scheduler_test PRIVATE pom68k_core)
-add_test(NAME quadra_event_scheduler_test COMMAND quadra_event_scheduler_test)
-set_tests_properties(quadra_event_scheduler_test PROPERTIES LABELS "m040;unit")
-
 # LLE step 9 gate: PrimeTime TurboSCSI wait-state cell (IOSB reg 2)
 # + the 53C96 MAME-derived selection/transfer delay model.
 add_executable(q605_turboscsi_test tests/q605_turboscsi_test.cpp)
@@ -210,6 +205,7 @@ target_link_libraries(r65c02_test PRIVATE pom68k_core)
 add_test(NAME r65c02_test COMMAND r65c02_test
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 include(${CMAKE_CURRENT_LIST_DIR}/Pom68kPmuGates.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/Pom68kEventGates.cmake)
 # Apple PIC IOP gate (docs/IOP_BRINGUP.md M2): a 65C02 program uploaded
 # through the host window proves reset-release, both mailbox interrupt
 # directions, timer one-shot + continuous cadence, 2-channel DMA and
