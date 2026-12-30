@@ -56,6 +56,18 @@
 #define POM_SEAM_INLINE inline
 #endif
 
+// Forced on every compiler, and a byte swap: MSVC spells them otherwise
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <cstdlib>
+#define POM_ALWAYS_INLINE __forceinline
+#define POM_INLINE_LAMBDA
+#define pomSwap32 _byteswap_ulong
+#else
+#define POM_ALWAYS_INLINE __attribute__((always_inline)) inline
+#define POM_INLINE_LAMBDA __attribute__((always_inline))
+#define pomSwap32 __builtin_bswap32
+#endif
+
 #include <cstdint>
 #include <cstring>
 
@@ -611,8 +623,7 @@ public:
     // (`act` false: the value alone, nothing read.)
     // The usual one here: inside a page, each longword in the cache or its
     // page proved before.
-    __attribute__((always_inline)) inline
-    uint64_t pomNative030Read(u32 addr, u32 size, PomPort030* ports, bool act = true) {
+    POM_ALWAYS_INLINE uint64_t pomNative030Read(u32 addr, u32 size, PomPort030* ports, bool act = true) {
         if (const u32 last = addr + size - 1; dCache.active && !((addr ^ last) >> 12) && !(act && dCache.frozen)) [[likely]] {
             const bool super = reg.sr.s;
             const u32 base = addr & ~3u, off = addr & 3;
@@ -624,11 +635,11 @@ public:
             const bool h2 = s2 == s1 ? h1 : valid[s2] && data[PomICache030::kTags / 4 + (s2 >> 2)] == tag2;
             const PomPage030& known = pomReads030[addr >> 12 & (kPomPages030 - 1)];
             if ((h1 && h2) || (known.page == addr >> 12 && pomHolds030(known))) [[likely]] {
-                auto take = [&](bool held, u32 a, u32 slot, u32 t) __attribute__((always_inline)) {
+                auto take = [&](bool held, u32 a, u32 slot, u32 t) POM_INLINE_LAMBDA {
                     if (held) return data[slot];
                     u32 v;
                     std::memcpy(&v, reinterpret_cast<const u8*>(known.delta + a), 4);
-                    v = __builtin_bswap32(v);
+                    v = pomSwap32(v);
                     if (!act) return v;
                     u32& tagAt = data[PomICache030::kTags / 4 + (slot >> 2)];
                     if (tagAt != t) { std::memset(valid + (slot & ~3u), 0, 4); tagAt = t; }
@@ -908,7 +919,7 @@ public:
                 if (valid[slot] && held == tag) v = cached[slot];
                 else {
                     std::memcpy(&v, f.host[i] + (at & 0xFFF), 4);
-                    v = __builtin_bswap32(v);
+                    v = pomSwap32(v);
                     if (held != tag) { std::memset(valid + (slot & ~3u), 0, 4); held = tag; }
                     cached[slot] = v;
                     valid[slot] = 1;
