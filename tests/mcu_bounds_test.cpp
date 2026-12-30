@@ -23,6 +23,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <vector>
+#include <iterator>
+#include <utility>
 
 namespace {
 
