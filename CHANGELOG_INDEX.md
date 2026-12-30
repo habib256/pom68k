@@ -1,6 +1,6 @@
 # CHANGELOG — index by subsystem
 
-**Generated** by `tools/changelog_index.py` from the 976 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
+**Generated** by `tools/changelog_index.py` from the 977 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
 
 `CHANGELOG.md` carries two indexes of its own — [by date](CHANGELOG.md#index-by-date), newest first, and [by topic](CHANGELOG.md#index-by-topic), phrased as the question a reader arrives with. This third one answers a different question: *everything that ever happened to one subsystem*.
 
@@ -9,7 +9,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 | Subsystem | Entries |
 |---|---:|
 | [JIT — the second execution engine](#jit--the-second-execution-engine) | 143 |
-| [CPU cores, MMU, FPU and the WinUAE oracle](#cpu-cores-mmu-fpu-and-the-winuae-oracle) | 203 |
+| [CPU cores, MMU, FPU and the WinUAE oracle](#cpu-cores-mmu-fpu-and-the-winuae-oracle) | 204 |
 | [MCU firmware LLE — Egret, Cuda, PIC, PG&E](#mcu-firmware-lle--egret-cuda-pic-pge) | 38 |
 | [Storage — SCSI, IWM, SWIM, media](#storage--scsi-iwm-swim-media) | 107 |
 | [Video — decoders, the raster beam, DAFB](#video--decoders-the-raster-beam-dafb) | 32 |
@@ -375,6 +375,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 - **2026-12-25 (third)** — [`native030` runs the 68030's register instructions and branches in host code, filling the instruction cache itself: exact against the interpreter, 6.5 % faster on the LC II bench at 3 000 frames and 7.3 % at 9 000](CHANGELOG.md#2026-12-25-native030-runs)
 - **2026-12-26** — [`native030` reads memory: loads through the emulated data cache join its runs, 18.1 % faster than the interpreter on the LC II bench at 3 000 frames and 20.3 % at 9 000; a run that ended eight bytes before the end of the address space left two wrong words in the queue, on the 68040 too](CHANGELOG.md#2026-12-26-native030-loads)
 - **2026-12-28** — [`native030` goes from run to run without leaving its code, runs with the data cache off, and is the default on 68030 Macs on AArch64: 15 to 47 % under the interpreter on nine boards](CHANGELOG.md#2026-12-28-native030-auto)
+- **2026-12-30 (second)** — [what applications do joins the runs: screen memory on the 68030, products, quotients, ADDX and SUBX, a register's bit fields; Speedometer's graphics −39 %](CHANGELOG.md#2026-12-30-applications)
 
 ## MCU firmware LLE — Egret, Cuda, PIC, PG&E
 

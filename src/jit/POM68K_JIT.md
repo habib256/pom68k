@@ -225,6 +225,14 @@
 > its turns do not all cost the same. 19 to 73 % off the bench of eleven
 > boards, 8 % off the LC II's. Gate: `jit_poll_skip_test`
 > (`CHANGELOG.md` 2026-12-30).
+>
+> **Applications (2026-12-30 (second)).** On the 68030 a run reads and writes
+> the pages kept out of the data cache, the framebuffer first
+> (`pomNative030ReadUncached()`, `PomPage030::inhibited`). Both families
+> take ADDX, SUBX, the products and quotients and PEA's indexed forms through
+> `JitBackendNativeAux.inl`, the 68030 a register's bit fields. Speedometer's
+> graphics on the LC II −39 %, its CPU mode +4 % (`CHANGELOG.md` 2026-12-30
+> (second)).
 
 A **second execution engine**, living beside the Moira interpreter and never
 in front of it. It is the default on the fully proved 68040 family **and,

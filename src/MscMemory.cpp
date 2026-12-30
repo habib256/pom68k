@@ -344,6 +344,13 @@ uint8_t* MscMemory::dataSpan(uint32_t phys, uint32_t& len, bool write) {
         len = kRomSize - o;
         return rom_.data() + o;
     }
+    // The GSC's framebuffer: plain bytes, as on the V8 and 68040 boards. The
+    // CSC's goes through its registers (read8, write8).
+    if (!hasCsc() && phys >= 0x60000000 && phys < 0x70000000) {
+        const uint32_t o = phys & (kVramSize - 1);
+        len = kVramSize - o;
+        return vram_.data() + o;
+    }
     return nullptr;
 }
 

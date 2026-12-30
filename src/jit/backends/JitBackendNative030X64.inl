@@ -247,12 +247,19 @@
         if (s.uncached()) return;
         Label& over = *a.fresh();
         Label& done = *a.fresh();
-        if (size > 1) {
-            overLongword(a, size, over);
-            Cold030 c{Cold030::Cache, &over, &done};
-            c.size = size; c.value = v; c.zero = zero;
-            cold030_.push_back(c);
-        }
+        // Where one may allocate, an inhibited page's goes through storeCache(),
+        // as one over two longwords does
+        auto inhibited = [&] {
+            a.movRR(Sz::L, XReg::RDX, kAddr); a.shiftRI(Sz::L, XReg::RDX, 5, 6);
+            a.aluRI(AOp::AND, Sz::L, XReg::RDX, 31 << 6);
+            a.movRI64(XReg::RAX, reinterpret_cast<uint64_t>(stores_.data())); a.aluRR(AOp::ADD, Sz::Q, XReg::RAX, XReg::RDX);
+            a.aluMI(AOp::CMP, Sz::L, x64::mem(XReg::RAX, offsetof(CpuSeam::PomPage030, inhibited)), 0); a.jcc(Cc::NE, over);
+        };
+        if (size == 4 && s.allocate()) inhibited();
+        if (size > 1) overLongword(a, size, over);
+        Cold030 c{Cold030::Cache, &over, &done};
+        c.size = size; c.value = v; c.zero = zero;
+        cold030_.push_back(c);
         dataLine(a);
         tagOfAddr(a);
         dataSlot(a);
@@ -287,6 +294,7 @@
         if (s.allocate()) {
             a.jmp(done);
             a.bind(absent);
+            inhibited();
             a.movMI(Sz::B, x64::mem(T10, 0), 0);          // whatever its tag
         }
         a.bind(done);

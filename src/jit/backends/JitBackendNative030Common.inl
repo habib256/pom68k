@@ -47,6 +47,22 @@
         return n;
     }
 
+    // BFxxx Dn charges before its last fetch, whose penalty is lost: a run
+    // takes it only when no deadline falls there. What its charge may reach
+    // (0: both fetches are to be made, which the emitters leave to Moira), and
+    // whether the one fetch made is the first, charged. (The 68040's: a narrow
+    // port's.)
+    unsigned bitfieldReach(const Run& s, const Fetch& f, const Item& it, bool& charged) const {
+        static constexpr uint8_t kCycles[8] = {6, 8, 12, 8, 12, 18, 12, 10};
+        if constexpr (!G::kICache) return kCycles[it.op >> 8 & 7] + 4u;
+        Fetch probe = f;
+        Need need[3];
+        const unsigned n = plan(s, probe, it.pc0 + 4, 2, need);
+        if (n > 1) return 0;
+        charged = n && need[0].at < it.pc0 + 6;
+        return kCycles[it.op >> 8 & 7] + (charged ? s.cost : 0u);
+    }
+
     static uint32_t readStep(const DirectInstr& d) { return (d.an == 7 && d.size == 1) ? 2u : uint32_t(d.size); }
     // CMP and CMPA of an operand not at an absolute address cost one cycle less
     // than the 68020's table (Moira::cmpEaAdjustment030())
@@ -87,7 +103,10 @@
         hi = ((((it.pc0 + 4) & 0xFFFu) + 2 * it.fetches - 1) | 3u) + 1;
     }
 
-    static void storeCache(CpuSeam* c, uint32_t ea, uint32_t size, uint32_t v) { c->pomNative030Cache(ea, size, v); }
+    // (storePage() has just answered for its page)
+    static void storeCache(CpuSeam* c, uint32_t ea, uint32_t size, uint32_t v) {
+        c->pomNative030Cache(ea, size, v, self(c)->stores_[ea >> 12 & (kStores030 - 1)].inhibited);
+    }
 
     // MOVEM, its list in one 4 KB page: pack = list | size << 16 | load << 20
     // | mode << 24 | An << 28; [code, code + bytes) its own fetches
@@ -130,7 +149,7 @@
             uint32_t v = r[i];
             if (mode == 4 && i == 8 + an) v -= size;
             for (uint32_t k = 0; k < size; k++) p[at - ea + k] = uint8_t(v >> 8 * (size - 1 - k));
-            c->pomNative030Cache(at, size, v);
+            storeCache(c, at, size, v);
             at += size;
         }
         if (mode == 4) r[8 + an] = ea;
@@ -147,12 +166,12 @@
     const uint8_t* codePage(CpuSeam& cpu, uint32_t at, uint32_t& cost) {
         CpuSeam::PomPage030& code = codes_[at >> 12 & (kCodes030 - 1)];
         if (code.page == at >> 12 && cpu.pomHolds030(code)) [[likely]] {
-            cost = code.unused;
+            cost = code.inhibited;
             return reinterpret_cast<const uint8_t*>(code.delta + (at & ~0xFFFu));
         }
         const moira::AtcEntry* entry;
         const uint8_t* page = cpu.pomNative030Page(at, ports_.data(), cost, &entry);
-        if (page) { cpu.pomKeep030(code, at & ~0xFFFu, page, entry); code.unused = cost; }
+        if (page) { cpu.pomKeep030(code, at & ~0xFFFu, page, entry); code.inhibited = cost; }
         return page;
     }
     static uint64_t jumpProof(CpuSeam* c, uint32_t target, uint32_t between) { return target030(c, target, between); }
@@ -168,7 +187,7 @@
         const uint32_t sp = c->pomReg().sp -= 4;
         uint8_t* p = self(c)->span_;
         for (int k = 0; k < 4; k++) p[k] = uint8_t(next >> (24 - 8 * k));
-        c->pomNative030Cache(sp, 4, next);
+        storeCache(c, sp, 4, next);
         return jumpMake(c, 0);
     }
     // An A-line trap taken in supervisor mode, as execException() takes it
@@ -191,7 +210,7 @@
         const uint32_t sr = c->getSR(), sp = r.sp -= 8;
         auto put = [&](uint32_t at, uint32_t v) {
             b->span_[at] = uint8_t(v >> 8); b->span_[at + 1] = uint8_t(v);
-            c->pomNative030Cache(sp + at, 2, v & 0xFFFF);
+            storeCache(c, sp + at, 2, v & 0xFFFF);
         };
         put(6, 4 * 10); put(2, pc0 >> 16); put(4, pc0); put(0, sr);
         c->pomNative030Read((r.vbr & ~1u) + 4 * 10, 4, b->ports_.data());
@@ -276,7 +295,7 @@
         RunRec* const r = s.rec;
         if (s.pc0 != f.pc || !r || !r->code || r->skip) return nullptr;
         const CpuSeam::PomPage030& code = b->codes_[f.pc >> 12 & (kCodes030 - 1)];
-        if (code.page != f.pc >> 12 || !c->pomHolds030(code) || code.unused != r->cost || r->mode != b->cur_->mode ||
+        if (code.page != f.pc >> 12 || !c->pomHolds030(code) || code.inhibited != r->cost || r->mode != b->cur_->mode ||
             (uint32_t(f.words[0]) << 16 | f.words[1]) != r->queue || *c->pomICache.latchData != r->latch) return nullptr;
         Chain& h = b->chain_;
         h.carry += p->count + iters * p->loopLen;

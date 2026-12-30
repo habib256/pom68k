@@ -303,7 +303,7 @@
                 callAbs(a, reinterpret_cast<uint64_t>(&bitfieldHelper));
                 a.movRR(Sz::L, XReg::RAX, XReg::RAX);
                 a.aluRR(AOp::ADD, Sz::Q, kSum, XReg::RAX);
-                a.aluRR(AOp::SUB, Sz::Q, kSum, kPen);   // its last prefetch's narrow-port penalty is not charged (runBitField)
+                if (!G::kICache) a.aluRR(AOp::SUB, Sz::Q, kSum, kPen);   // its last prefetch's narrow-port penalty is not charged (runBitField)
                 return true;
             case Op::LeaG:
                 formEa(a, s, d.mode, d.an, it.firstExt, 4, T11);
@@ -1110,7 +1110,6 @@
             p.pc = it.next + 2; p.ird = word(s, k); p.irc = word(s, k + 1);
             p.pc0Done = it.pc0; p.prevIdx = i - 1; p.f = it.fetches; p.cumF = it.cumF; p.count = unsigned(i) + 1;
             p.fclData = it.fclData;
-            p.iplAfterCharge = it.d.op == Op::BitFieldD;
             p.srSet = it.srSet; p.extra = it.extra;
             p.cumD = dcyc_;
             return p;
@@ -1140,9 +1139,11 @@
             if (d.op != Op::ShiftD && d.op != Op::BitFieldD && !terminator(d.op) && cyclesOf(s, it) < 2) return false;
             a.bind(*bodyL[size_t(i)]);
             if (d.op == Op::Aux) {
-                Label& refuseL = refuse(i);
-                auxCall(a, it, reinterpret_cast<uint64_t>(&auxProof));
-                auxRefused(a, refuseL);
+                if (!certain(*it.aux)) {
+                    Label& refuseL = refuse(i);
+                    auxCall(a, it, reinterpret_cast<uint64_t>(&auxProof));
+                    auxRefused(a, refuseL);
+                }
                 if constexpr (G::kICache) {
                     // MOVE to SR fetches again from the next instruction, the latch flushed
                     const bool refill = it.srSet && !it.aux->sub;
@@ -1161,6 +1162,13 @@
                 charge(a, stubs, d.cycles + (G::kICache ? 0u : unsigned(it.extra)), it.fetches, p);
                 if (i == n - 1) exitStub(p);
                 continue;
+            }
+            bool charged = true;   // BFxxx Dn
+            if (d.op == Op::BitFieldD) {
+                if (const unsigned reach = bitfieldReach(s, fetch, it, charged)) {
+                    a.leaRM(XReg::RAX, x64::mem(kSum, int32_t(reach)));
+                    a.aluRR(AOp::CMP, Sz::Q, XReg::RAX, kLimit); a.jcc(Cc::GE, refuse(i));
+                } else a.jmp(refuse(i));
             }
             // 68030: every fetch of an instruction is proved, then made,
             // before its first effect. A branch's come once it is decided.
@@ -1334,6 +1342,8 @@
             }
             if (!terminator(d.op)) {
                 if (!body(a, s, it)) return false;
+                if constexpr (G::kICache)
+                    if (d.op == Op::BitFieldD && pens[size_t(i)] && !charged) a.aluRR(AOp::SUB, Sz::Q, kSum, kPen);   // (charge() adds it)
                 Post p = linearPost(i);
                 charge(a, stubs, d.cycles, it.fetches, p);
                 if (i == n - 1) exitStub(p);
@@ -1453,7 +1463,6 @@
             else { r.prev = loop ? 2 : 1; r.lastPc0 = items.back().pc0; }
             r.f = p.f; r.cumF = p.cumF; r.count = p.count; r.fclData = p.fclData;
             r.cumD = p.cumD; if (loop) r.loopD = dcyc_;
-            r.iplAfterCharge = p.iplAfterCharge;
             r.srSet = p.srSet; if constexpr (!G::kICache) r.extra = int8_t(p.extra);
             if constexpr (G::kICache) { r.pen = p.pen; r.stale = p.stale; r.latch = longAt(s, p.pc); r.run = s.pc0; }
             if (loop) { r.loopLen = loopLen; r.loopF = loopF; }
@@ -1533,7 +1542,7 @@
         tail(ret0, false, cm_.ret0);
         if constexpr (!G::kICache) {
             entryAt_ = kNoEntry;
-            if (kChain && unsigned(s.words) <= kLinkWords) linkIn040(a, s, *bodyL[0], ret0);
+            if (kChain) linkIn040(a, s, *bodyL[0], ret0);
         }
         return true;
     }

@@ -13,7 +13,10 @@
 // Cycle counts = MAME s_hc_cycles (m6805.cpp:327-345) verbatim.
 
 #include "M68hc05.h"
+#include <algorithm>
 #include <cstring>
+
+static constexpr int64_t kSecond = 2097152;          // cycles (CudaLle::kMcuHz)
 
 // MAME m6805.cpp:327-345 s_hc_cycles — 0 marks an undefined opcode.
 const uint8_t M68hc05::kCycles[256] = {
@@ -41,6 +44,20 @@ bool M68hc05::loadRom(const std::vector<uint8_t>& data) {
     romLoaded_ = true;
     for (unsigned i = 0; i < sizeof(rom_); i++)      // run-ahead verdicts
         aheadClass_[i] = uint8_t(classify(0x0F00 + i, &aheadXoff_[i]));
+    for (unsigned i = 0; i + 8 < sizeof(rom_); i++) {
+        unsigned j = i;
+        Spin s;
+        for (; j < i + 4 && rom_[j] == 0x9D; j++, s.ops++) s.lap = uint8_t(s.lap + kCycles[0x9D]);
+        const uint8_t dec = rom_[j];
+        if ((dec == 0x4A || dec == 0x5A) && rom_[j + 1] == 0x26 && j + 3 + int8_t(rom_[j + 2]) == i) {
+            s.lap = uint8_t(s.lap + kCycles[dec] + kCycles[0x26]);
+            s.ops = uint8_t(s.ops + 2);
+            s.x = dec == 0x5A;
+        } else {
+            s = {};
+        }
+        spins_[i] = s;
+    }
     return true;
 }
 
@@ -73,6 +90,7 @@ uint8_t M68hc05::read8(uint16_t addr) {
     // firmware byte cross the complete peripheral/RAM decoder first.
     if (addr >= 0x0F00) return rom_[addr - 0x0F00];
     if (addr <= 0x0002) {                            // ports (ports_r :107)
+        settle();
         uint8_t in = readPort ? readPort(addr) : 0xFF;
         in &= uint8_t(~ddrs_[addr]);
         in |= ports_[addr] & ddrs_[addr];
@@ -88,6 +106,7 @@ uint8_t M68hc05::read8(uint16_t addr) {
 }
 
 void M68hc05::sendPort(int p, uint8_t data) {
+    settle();
     if (writePort) writePort(p, data);
     portWrites++;
 }
@@ -518,6 +537,27 @@ bool M68hc05::nextIsInternal() const {
     return ((unsigned(x_) + aheadXoff_[i]) & 0x1FFF) > 0x0006;
 }
 
+// The laps of a delay loop that branch back, as many as leave run() where one
+// instruction at a time would have it: `room` cycles at most, no timer's flag
+// among them. The registers, flags and counters are those of the lap's end.
+int M68hc05::spin(int room) {
+    const Spin s = spins_[pc_ - 0x0F00];
+    uint8_t& count = s.x ? x_ : a_;
+    int64_t laps = std::min<int64_t>((count ? count : 256) - 1, room / s.lap);
+    if (progArmed_) laps = std::min(laps, (511 - progTimerAcc_) / s.lap);
+    if (onesecArmed_) laps = std::min(laps, (kSecond - 1 - onesecAcc_) / s.lap);
+    if (laps <= 0) return 0;
+    const int cyc = int(laps) * s.lap;
+    count = uint8_t(count - laps);
+    setNZ(count);
+    instructions += long(laps) * s.ops;
+    cycles_ += cyc;
+    if (progArmed_) progTimerAcc_ += cyc;
+    if (onesecArmed_) onesecAcc_ += cyc;
+    if (onCycles) owed_ += cyc;
+    return cyc;
+}
+
 int M68hc05::run(int budget) {
     if (!romLoaded_ || illegal_) return budget > 0 ? budget : 0;
     int used = 0;
@@ -527,6 +567,8 @@ int M68hc05::run(int budget) {
     // the caller also calls with a budget its debt already covers.
     while (used < budget ||
            (used - budget < runAhead_ && nextIsInternal())) {
+        if (cyclesMayWait && pc_ >= 0x0F00 && spins_[pc_ - 0x0F00].lap && !waiting_ && (!pending_ || (cc_ & CC_I)))
+            if (const int cyc = spin(budget + runAhead_ - 1 - used)) { used += cyc; continue; }
         // Shaped like MAME's execute_run (m6805.cpp:167-183): the interrupt
         // sequence PRECEDES an instruction, it never replaces one — taking a
         // vector and then falling straight through to the next opcode fetch
@@ -542,7 +584,10 @@ int M68hc05::run(int budget) {
         }
         used += cyc;
         cycles_ += cyc;
-        if (onCycles) onCycles(cyc);     // slaved wire advances per instr
+        if (onCycles) {                  // slaved wire advances per instr
+            owed_ += cyc;
+            if (!cyclesMayWait) settle();
+        }
 
         // Programmable timer: overflow flag every 512 cycles (clock/1024 Hz
         // at 2 clocks per cycle — m68hc05e1.cpp pll_w/timer_tick). TOF sets
@@ -566,14 +611,14 @@ int M68hc05::run(int budget) {
             // rate 0/1 the CPI heartbeat fired 8x/4x per second and the guest
             // RTC ran that much fast. MAME arms this timer from wall time and
             // scales only the prog timer.
-            const int64_t cps = 2097152;
             onesecAcc_ += cyc;
-            if (onesecAcc_ >= cps) {
-                onesecAcc_ -= cps;
+            if (onesecAcc_ >= kSecond) {
+                onesecAcc_ -= kSecond;
                 onesec_ |= 0x40;
                 if (onesec_ & 0x10) { pending_ |= INT_CPI; waiting_ = false; }
             }
         }
     }
+    settle();
     return used;
 }

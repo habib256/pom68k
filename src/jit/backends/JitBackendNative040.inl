@@ -269,7 +269,6 @@ private:
         uint8_t words = 0;           // 0 the static ird/irc, 1 read at target, 2 read at the RTS/JSR target
         uint8_t prev = 0;            // 0 prevPc0, 1 the CPU's, 2 lastPc0 after a back edge else the CPU's
         bool fclData = false;
-        bool iplAfterCharge = false; // the instruction samples the IPL after its charge (BFxxx Dn)
         bool srSet = false;          // it wrote SR: the interrupt check it asked for is due
         int8_t extra = 0;            // 68040: what its indexed operand adds to the penalty
         // 68030 (exit030()):
@@ -608,7 +607,7 @@ private:
     Flow flow_;
     uint8_t* span_ = nullptr;           // MOVEM's operand, proved
     static constexpr unsigned kCodes030 = 32;
-    std::array<CpuSeam::PomPage030, kCodes030> codes_{};   // the runs' own pages (`unused`: a miss's cost)
+    std::array<CpuSeam::PomPage030, kCodes030> codes_{};   // the runs' own pages (`inhibited`: a miss's cost)
     static constexpr bool kChain = true;
     // What a chain of runs keeps outside its registers, from tryRun() on.
     // `pend`: the last run's exit, left to be made if the next one retires
@@ -639,6 +638,7 @@ private:
             stores_ = {};
             codes_ = {};
             for (auto& p : cpu.pomReads030) p = {};
+            for (auto& p : cpu.pomBusReads030) p = {};
         }
         const uint8_t mode = cpu.pomNative030Mode();
         if (mode != rec.mode) { drop(rec, s); return nullptr; }
@@ -651,12 +651,12 @@ private:
         uint32_t cost = 0;
         if (code.page == pc0 >> 12 && cpu.pomHolds030(code)) [[likely]] {
             page = reinterpret_cast<const uint8_t*>(code.delta + (pc0 & ~0xFFFu));
-            cost = code.unused;
+            cost = code.inhibited;
         } else if (!rec.pageless || rec.wantPage) {
             const moira::AtcEntry* entry;
             page = cpu.pomNative030Page(pc0, ports_.data(), cost, &entry);
             rec.wantPage = page != nullptr;
-            if (page) { cpu.pomKeep030(code, pc0 & ~0xFFFu, page, entry); code.unused = cost; }
+            if (page) { cpu.pomKeep030(code, pc0 & ~0xFFFu, page, entry); code.inhibited = cost; }
         }
         if ((uint32_t(cpu.getIRD()) << 16 | cpu.getIRC()) != rec.queue ||
             *cpu.pomICache.latchAddr != ((pc0 + 2) & ~3u) || *cpu.pomICache.latchData != rec.latch) {
@@ -722,7 +722,6 @@ private:
         unsigned count = 0;        // instructions since the iteration began
         unsigned cumD = 0;         // data cycles since the iteration began, left to the exit
         bool fclData = false;      // FC pins left at user data, not user program
-        bool iplAfterCharge = false; // BFxxx Dn: its charge precedes its last prefetch
         bool srSet = false;        // PostRec
         int extra = 0;
         bool pen = false, stale = false;   // 68030 (PostRec)

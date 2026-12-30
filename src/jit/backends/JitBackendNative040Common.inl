@@ -15,9 +15,6 @@
         return bitfieldD(cpu->pomReg(), uint16_t(opExt >> 16), uint16_t(opExt));
     }
 
-    // A run past so many words is not linked to
-    static constexpr unsigned kLinkWords = 64;
-
     // The common exit (`idx` the post's, `iters` the loop's completed
     // iterations, `dyn` the RTS/JSR target kept in the frame): the state
     // after the instruction, then pomDirectEnd()'s program counters or the
@@ -36,7 +33,7 @@
         if (p.srSet) c->pomArmIrqCheck();
         const Chain& h = self40(c)->chain_;   // (the runs before this one)
         c->pomNativeExit(pc, ird, irc, p.pc0Done, prev, p.f, h.cumF + p.cumF + iters * p.loopF, p.fclData, due,
-                         p.iplAfterCharge, h.cumD + p.cumD + iters * p.loopD, p.extra);
+                         h.cumD + p.cumD + iters * p.loopD, p.extra);
         return int(h.carry + p.count + iters * p.loopLen);
     }
     static int exitPlain(CpuSeam* c, uint32_t idx, uint32_t iters, uint32_t dyn, const PostRec* posts) {

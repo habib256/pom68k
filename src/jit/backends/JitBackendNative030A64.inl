@@ -218,13 +218,20 @@
         storeBE(a, v, 17, 0, int(size));
         if (s.uncached()) return;
         const int over = a.label(), done = a.label();
+        // Where one may allocate, an inhibited page's goes through storeCache(),
+        // as one over two longwords does
+        auto inhibited = [&](unsigned t, unsigned u) {
+            a.ldrLiteralX(t, reinterpret_cast<uint64_t>(stores_.data()) + offsetof(CpuSeam::PomPage030, inhibited));
+            a.ubfxW(u, 8, 12, 5); a.addXlsl(t, t, u, 6); a.ldrW(t, t, 0); a.cbnzW(t, over);
+        };
+        if (size == 4 && s.allocate()) inhibited(7, 5);
         if (size > 1) {
             a.ubfxW(5, 8, 0, 2);
             if (size == 4) a.cbnzW(5, over); else { a.cmpImmW(5, 3); a.bCond(Asm::EQ, over); }
-            Cold030 c{Cold030::Cache, over, done};
-            c.size = size; c.value = v;
-            cold030_.push_back(c);
         }
+        Cold030 c{Cold030::Cache, over, done};
+        c.size = size; c.value = v;
+        cold030_.push_back(c);
         if (dcData_ > icData_ && dcData_ - icData_ < 4096) a.addImmX(4, 26, unsigned(dcData_ - icData_));
         else a.ldrLiteralX(4, dcData_);
         a.ubfxW(6, 8, 4, 4); a.addXlsl(6, 4, 6, 2);      // its line
@@ -255,6 +262,7 @@
         if (s.allocate()) {
             a.b(done);
             a.bind(absent);
+            inhibited(7, 10);
             a.strB(31, 5, D::kValid);                    // whatever its tag
         }
         a.bind(done);

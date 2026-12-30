@@ -99,6 +99,11 @@ const uint8_t* Pb030Memory::codeSpan(uint32_t a,uint32_t& len) const {
     return nullptr;
 }
 uint8_t* Pb030Memory::dataSpan(uint32_t a,uint32_t& len,bool write) {
+    // The panel's framebuffer: plain bytes (read8, write8). Not the 165c's.
+    if(!colorHeight_ && (niagra_ ? a>=0x60000000 && a<0x70000000 : a>=0xfee00000 && a<0xfee10000)) {
+        const uint32_t o=a&uint32_t(vram_.size()-1);
+        len=uint32_t(vram_.size())-o;return vram_.data()+o;
+    }
     if(!write) return const_cast<uint8_t*>(codeSpan(a,len));
     len=0;if(overlay_ || a>=ram_.size()) return nullptr;
     len=uint32_t(ram_.size()-a);return ram_.data()+a;

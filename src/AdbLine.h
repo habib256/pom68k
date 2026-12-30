@@ -46,6 +46,8 @@ public:
     // Advance the device timers by `cyc` CPU cycles (runs the send machine).
     void tick(int cyc);
 
+    // While no device drives its timed bits, tick() only moves the clock on
+    bool sending() const { return sendTimer_ >= 0; }
     // A transaction is in flight (decode state machine out of idle, or the
     // device send timer armed) — the MCU is bit-sampling and needs fine
     // clock interleaving (CudaLle::tick); an idle wire can batch.

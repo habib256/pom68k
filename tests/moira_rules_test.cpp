@@ -738,7 +738,7 @@ void movepFaultRestarts040()
                 c.pomJitDtlbFillFn = [](void*, moira::u32, int) -> moira::u8* { return nullptr; };
                 auto& e = c.pomJitDtlbW.e[(base >> 12) &
                                          (moira::Moira::PomJitDtlb::kEntries - 1)];
-                e.tag = c.pomJitDataTag(base, true); e.codeMask = 0;
+                e.tag = c.pomJitDataTag(base, true); e.codeMask = 0; c.pomJitDtlbFilled = true;
                 e.host = c.mem.data() + (pa & ~0xFFFu);
             }
 #endif

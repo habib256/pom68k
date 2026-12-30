@@ -1545,6 +1545,86 @@ void trapCases() {
             }
 }
 
+// Stores to and reads from a page the data cache may not keep: by its
+// descriptor, by the board's CIIN, by neither (the control). What the cache
+// already holds of it was read while the descriptor allowed it, so that a
+// store meets a hit as well as a miss, with WA and without, whole or in part.
+void uncachedCases() {
+    for (const u32 cacr : {0x2101u, 0x0101u, 0x0001u})
+        for (const u32 off : {0u, 1u, 2u, 0xEu})
+            for (int k = 0; k < 3; k++) {
+                Setup s; s.cacr = cacr; s.at = kCode + 0x40; s.slices = 320; s.mmu = k == 1 ? 0 : 12;
+                if (k == 1) s.port.inhibited = kData;
+                const Code c = {
+                    0x207C, 0x0001, u16(0x0100 + off),   // MOVEA.L #kData+$100+off,A0
+                    0x43E8, 0x0040,                      // LEA $40(A0),A1
+                    0x2E7C, 0x0001, u16(0x0200 + (off & 2)),   // MOVEA.L #..,A7
+                    0x2080, 0x3140, 0x0006, 0x1140, 0x0009, 0x2140, 0x000E,   // MOVE.L, .W, .B, .L D0,d(A0)
+                    0x2210, 0x3428, 0x0006, 0x1628, 0x0009, 0x2828, 0x000E,   // ... and back
+                    0x5290, 0x5368, 0x0012, 0x4628, 0x0015, 0x42A8, 0x0018,   // ADDQ.L, SUBQ.W, NOT.B, CLR.L
+                    0x48E8, 0x000F, 0x001C, 0x4CE8, 0x00F0, 0x001A,           // MOVEM.L D0-D3 there, D4-D7 back
+                    0x22D8, 0x32D8, 0x12D8, 0x2318,      // MOVE (A0)+,(A1)+ in L, W, B; (A0)+,-(A1)
+                    0x4850, 0x221F, 0x6102, 0x6002, 0x4E75,   // PEA (A0); MOVE.L (A7)+,D1; BSR.S; BRA.S; RTS
+                    0xD681, 0xE398, 0x5280,              // ADD.L D1,D3; ROL.L #1,D0; ADDQ.L #1,D0
+                };
+                static const char* n[] = {"a page CI now and then", "a page under CIIN", "a page cached throughout"};
+                char name[80];
+                std::snprintf(name, sizeof name, "%s, +%u, CACR $%04X", n[k], unsigned(off), unsigned(cacr));
+                Rig r(name, s, looped(c));
+                r.both([](Cpu& m) { for (int i = 0; i < 8; i++) m.setD(i, 0x01234567u * u32(i + 3)); });
+                r.sweep([&](int d) {
+                    if (k == 0) r.both([&](Cpu& m) {
+                        m.put32(kTables + 0x1000 + 4 * (kData >> 12), kData | (d % 3 ? 0x40 : 0) | 1);
+                        m.mmu.mmu030.atcFlush();
+                    });
+                    if (d % 16 == 5) r.both([&](Cpu& m) { m.setCACR(s.cacr | 0x800); });
+                });
+                r.finish(Native::Some); }
+}
+
+// ADDX, SUBX, the multiplications and divisions (by zero and overflowing
+// ones among them, which are Moira's), the bit fields of a register, PEA
+// with an index
+void arithmeticCases() {
+    const Code sums = {
+        0xD981, 0xD942, 0xD903, 0x9981, 0x9942, 0x9903, 0xD180, 0x9786,   // ADDX, SUBX Dy,Dx in L, W, B
+        0xD080, 0xD382, 0xE28C, 0x9D85};
+    const Code products = {
+        0xCAC1, 0xCBC2, 0xCBFC, 0xFEDC, 0xCAFC, 0x8001, 0xCDD0, 0xCCD8, 0xCDE8, 0x0002,   // MULU, MULS.W: Dn, #, (A0), (A0)+, 2(A0)
+        0x4C01, 0x2000, 0x4C01, 0x2800, 0x4C01, 0x2403, 0x4C10, 0x2C03, 0x4C01, 0x2402, 0x4C28, 0x6C05, 0x0004, 0x5282};
+    const Code quotients = {
+        0x8AC1, 0x8BC2, 0x8BFC, 0x0007, 0x8AFC, 0xFFFE, 0x8CD0, 0x8DE8, 0x0004,           // DIVU, DIVS.W
+        0x4C41, 0x2002, 0x4C41, 0x2003, 0x4C41, 0x2C03, 0x4C41, 0x2803, 0x4C41, 0x2403, 0x4C50, 0x6005, 0x4C68, 0x2C03, 0x0004};
+    const Code fields = {
+        0xE8C1, 0x2105, 0xE9C1, 0x3822, 0xEAC1, 0x2105, 0xEBC1, 0x47E0, 0xECC1, 0x0823, 0xEDC1, 0x5822,
+        0xEEC1, 0x0025, 0xEFC1, 0x6822, 0xE9C4, 0x7000, 0xEDC5, 0x3108, 0x5281, 0xEFC2, 0x1105};
+    const Code pushes = {
+        0x2E7C, 0x0001, 0x8000, 0x4870, 0x00FC, 0x4870, 0x1A10, 0x487B, 0x2004, 0x4870, 0x8904, 0x5280,
+        0x4870, 0x0120, 0x1234, 0x4870, 0x0151};
+    const Code* const all[] = {&sums, &products, &quotients, &fields, &pushes};
+    static const char* const n[] = {"ADDX, SUBX", "MULU, MULS", "DIVU, DIVS", "bit fields", "PEA with an index"};
+    static constexpr u32 kV[] = {0, 1, 0xFFFFFFFF, 0x80000000, 0x7FFFFFFF, 0x0000FFFF, 0x00010000, 0xFFFF8000};
+    for (int k = 0; k < 5; k++)
+        for (int p = 0; p < 6; p++) {
+            Setup s; s.at = kCode + 0x40 + (p & 1) * 2; s.slices = 700;
+            s.m040 = p >= 4;
+            if (!s.m040) s.cacr = 0x2101;
+            s.port = p < 2 ? kNarrow : p < 4 ? kSterm : Port{};
+            Rig r((std::string(s.m040 ? "68040, " : "") + n[k] + (p & 1 ? ", +2" : "") + (p == 2 || p == 3 ? ", STERM port" : "")).c_str(),
+                  s, looped(*all[k]));
+            r.both([](Cpu& m) { m.put32(kData, 0x00030001); m.put32(kData + 4, 0xFFFE8001); m.setA(0, kData); });
+            r.sweep([&](int d) {
+                r.both([&](Cpu& m) {
+                    u32 x = u32(d) * 0x9E3779B1u;
+                    for (int i = 0; i < 8; i++, x = (x ^ x >> 15) * 0x2C1B3C6Du)
+                        m.setD(i, x >> 28 < 6 ? kV[x >> 25 & 7] : x >> 28 < 10 ? x & 0x3FF : x);
+                    if (k == 1 || k == 2) m.setA(0, kData);
+                });
+                if (d % 4 == 1 && !s.m040) r.clearICache();
+            });
+            r.finish(Native::Some); }
+}
+
 int main() {
     {   Rig probe("probe", Setup{}, looped(kMixed));
         if (std::string(probe.engine->backendName()) != "native030") {
@@ -1568,6 +1648,8 @@ int main() {
     dbccCases();
     rtdMove16Cases();
     topCases();
+    uncachedCases();
+    arithmeticCases();
     if (failures) {
         std::printf("FAIL: [jit_run030] %d case(s) failed\n", failures);
         return 1;

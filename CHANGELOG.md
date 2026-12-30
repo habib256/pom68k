@@ -635,6 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-30 (second) — What applications do joins the runs: screen memory on the 68030, products, quotients, ADDX and SUBX, a register's bit fields; Speedometer's graphics −39 %](#2026-12-30-applications)
 - [2026-12-30 — The boards run to their devices' next event, and the JIT makes a wait loop's turns in one step: 35 to 73 % off the bench of ten boards; the Mac II family and the Duo leave their fixed batch](#2026-12-30-device-deadlines)
 - [2026-12-29 (third) — A `native040` run goes on after a device's deadline: Quadra 605 bench −22 %; RTD, MOVE16, A-line traps and DBcc's exits join the runs](#2026-12-29-deadline-resume)
 - [2026-12-29 (second) — `native030` and `native040` keep what still left their runs: LC II bench −38 %, Quadra 605 bench −17 % in a day; x86-64 goes from run to run, and the Universal macOS package has both](#2026-12-29-jit-leftovers)
@@ -1541,6 +1542,62 @@ Newest first.
 - **2026-07-14** — [M4.5: SingleStepTests/680x0 — 1 000 058 / 1 000 060](#2026-07-14--m45-singlesteptests680x0--1-000-058--1-000-060)
 - **2026-07-14** — [M4 complete: cycle-accurate boot hardware](#2026-07-14--m4-complete-cycle-accurate-boot-hardware)
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
+
+---
+
+<a id="2026-12-30-applications"></a>
+## 2026-12-30 (second) — what applications do joins the runs: screen memory on the 68030, products, quotients, ADDX and SUBX, a register's bit fields; Speedometer's graphics −39 %
+
+The boot benches say little about a program that draws or computes, so this
+round starts from Speedometer on the LC II (`lcii_speedometer_census`) and
+Rogue on the Quadra 605 (`q605_rogue_census`).
+
+**What changed.**
+
+- **Screen memory on the 68030.** The framebuffer's pages are kept out of the
+  data cache, and a run left at each access. A store there is now made in the
+  run, with what the cache does of it (a miss changes nothing; under CACR.WA
+  a whole longword's hit is dropped), and so is a read
+  (`pomNative030ReadUncached()`). LC III, IIvx, the monochrome PowerBooks
+  and the Duo but its colour models publish their framebuffer as plain
+  memory, as the V8 boards did.
+- **More instructions**, both families: ADDX and SUBX between registers,
+  MULU, MULS, DIVU and DIVS in both sizes, PEA's indexed forms; on the 68030
+  the bit fields of a register too. A division by zero or that overflows is
+  left to Moira.
+- `native040` goes on to runs of any length (they stopped at 64 words).
+- **The Egret's and Cuda's delay loops** are taken several laps at a time
+  while no ADB device is sending, short of the next timer event.
+
+**A 68040 defect found on the way**, older than this work: when a device's
+deadline fell inside BFxxx Dn, which charges its cycles before its last
+fetch, the device's handler saw the processor as after the instruction. A run
+now leaves such an instruction to Moira, as the 68030's does.
+
+**Speed**, M4, LTO and native tuning, medians of three, the fingerprints of
+the interpreter and of the JIT equal:
+
+| | JIT before (`ecd95693`) | JIT now | | Interpreter |
+|---|---:|---:|---:|---:|
+| Speedometer, graphics | 4.74 s | 2.90 s | −39 % | 7.61 s |
+| Speedometer, mix | 1.23 s | 1.13 s | −8 % | 3.93 s |
+| Speedometer, FPU | 1.01 s | 1.03 s | +2 % | 1.53 s |
+| Speedometer, CPU | 0.318 s | 0.330 s | +4 % | 0.714 s |
+| Rogue, Quadra 605 (user time) | 12.87 s | 12.47 s | −3 % | |
+
+The CPU mode loses 4 %, all of it with the products, quotients, ADDX and
+SUBX: without them it takes 0.318 s. The cause is not known [F]; the mix,
+which has them too, gains. The boots of the first entry keep their times. An
+early version cost them 2 to 3 %: each read refused for want of an ATC entry
+searched the ATC twice.
+
+**Proof.** `jit_run030_test` gains the uncached pages (by descriptor, CIIN
+and control register; every offset, with and without write allocation) and
+the arithmetic, on both processors; `m68hc05_runahead_test` the delay loops
+(four mutations tried, all found, the last once a case with long slices was
+added). `jit_program_fuzz`: 1 500 seeds in each of five modes on AArch64, 500 on
+x86-64 under Rosetta, no difference. Board locksteps, memory compared: equal
+on twelve boards.
 
 ---
 

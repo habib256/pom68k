@@ -12,12 +12,13 @@
 //
 // A run holds register instructions, LEA, data reads and writes through the
 // emulated data cache (MOVE, MOVEM, CLR, the ALU both ways, PEA, LINK.W,
-// UNLK), what JitBackendNativeAux.inl makes through C++ (writes to SR, bits
-// and immediates in memory, CMPM, PC-relative and full-format operands, the
+// UNLK), the bit fields of a register, what JitBackendNativeAux.inl makes
+// through C++ (writes to SR, bits and immediates in memory, CMPM, products,
+// quotients, ADDX and SUBX, PC-relative and full-format operands, the
 // A-line trap), and the branches: a Bcc not taken goes on, a BRA is followed, a taken
 // Bcc or DBcc ends it or loops it; BSR, JSR, JMP and RTS end it, at any
-// target. Not BFxxx Dn, which charges before its last fetch; DBcc's two exits
-// do too, and a run takes them only when no deadline falls there. Every word compiled lies in the 4 KB logical page of its first
+// target. BFxxx Dn and DBcc's two exits charge before their last fetch: a run
+// takes them only when no deadline falls there. Every word compiled lies in the 4 KB logical page of its first
 // instruction (the two at a call's target are fetched, not compiled).
 //
 // The interpreter's instruction cache is state (data, tags, valid bits and
@@ -46,14 +47,15 @@
 //   * a data read: the data cache as compiled, on or off (at entry). On, the
 //     longword in it, or CpuSeam::pomNative030Read()'s proof that Moira's own
 //     read of it would only insert it from host memory; off, host memory in a
-//     page the ATC proves (pomNative030ReadBus()); else (a device, an ATC
-//     entry to look for, an inhibited page under a cache) the run ends before
-//     the instruction. A read costs nothing beyond its instruction's cycles,
+//     page the ATC proves (pomNative030ReadBus()). In a page kept out of the
+//     cache (the framebuffer), one longword it lacks there sends the whole
+//     operand to host memory (pomNative030ReadUncached()). Else (a device, an
+//     ATC entry to look for) the run ends before the instruction. A read costs nothing beyond its instruction's cycles,
 //     hit or miss.
 //   * a data write: the data cache off, or on, not frozen, CACR.WA as
 //     compiled (at entry); in one 4 KB page whose ATC entry takes a write and changes
-//     nothing (compared at each store: CpuSeam::PomPage030), not inhibited,
-//     host memory; the cache then reflects it as DCache::write() does.
+//     nothing (compared at each store: CpuSeam::PomPage030), host memory,
+//     inhibited or not; the cache then reflects it as DCache::write() does.
 //     Else the run ends before the instruction.
 //   * a target: even, its two fetches provable as the run's own page is
 //     (CpuSeam::pomNative030Target()), or held by the instruction cache, in
@@ -117,7 +119,7 @@ struct Guest030 {
             case Op::ClrD: case Op::NegD: case Op::NotD: case Op::ExgDD: case Op::ExgAA:
             case Op::ExgDA: case Op::LeaAi: case Op::LeaDi: case Op::LeaG: case Op::Nop:
             case Op::ImmD: case Op::MoveImm: case Op::SccD: case Op::BitImD: case Op::BitDD:
-            case Op::ShiftD:
+            case Op::ShiftD: case Op::BitFieldD:
             // a data operand read into a register or tested, outside
             // program space
             case Op::LdMove: case Op::LdMovea: case Op::LdTst: case Op::LdCmp: case Op::LdAdd:

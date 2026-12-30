@@ -15,7 +15,7 @@ CudaLle::CudaLle(Via6522& via, int64_t cpuHz, Flavor flavor)
 {
     mcu_.setRunAhead(kRunAhead);
     mcu_.readPort = [this](int p) { return mcuPortRead(p); };
-    mcu_.writePort = [this](int p, uint8_t v) { mcuPortWrite(p, v); };
+    mcu_.writePort = [this](int p, uint8_t v) { mcuPortWrite(p, v); mcu_.cyclesMayWait = !adb_.sending(); };
     // Event-driven wire (TODO step 6): AdbLine's clock is SLAVED to the
     // MCU's instruction stream — every instruction advances the wire by
     // the equivalent ADB-domain cycles, so the firmware's bit-banged
@@ -32,6 +32,7 @@ CudaLle::CudaLle(Via6522& via, int64_t cpuHz, Flavor flavor)
         const int adbCyc = int(adbAcc_ / kMcuHz);
         adbAcc_ -= int64_t(adbCyc) * kMcuHz;
         if (adbCyc) adb_.tick(adbCyc);
+        mcu_.cyclesMayWait = !adb_.sending();
     };
     if (flavor_ == Flavor::Cuda) {
         mcu_.setPullups(1, 0xC0);        // PB6/7 I2C pull-ups (cuda.cpp:88)
@@ -364,6 +365,7 @@ void CudaLle::tick(int cpuCycles) {
     // entered even when the debt covers the slice, so the run-ahead
     // reached at a given machine time does not depend on the slicing.
     mcuCyc -= mcuDebt_;
+    mcu_.cyclesMayWait = !adb_.sending();
     const int used = mcu_.run(mcuCyc);
     mcuDebt_ = used > mcuCyc ? used - mcuCyc : 0;
 }

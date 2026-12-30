@@ -1226,6 +1226,7 @@ uint8_t* Engine::fillDtlb(uint32_t addr, int write) {
         const uint32_t page = addr >> 12;
         CpuSeam::PomJitDtlbEntry& e =
             tlb.e[page & (CpuSeam::PomJitDtlb::kEntries - 1)];
+        cpu_.pomJitDtlbFilled = true;
         e.tag = CpuSeam::pomJitDataTag(addr, cpu_.pomJitSuper());
         e.host = nullptr;
         e.codeMask = 0;
@@ -1329,6 +1330,7 @@ uint8_t* Engine::fillDtlb(uint32_t addr, int write) {
     // The privilege the entry was PROBED under rides in the tag (bit 31),
     // so a supervisor-only page filled from supervisor mode can never be
     // hit by user code — and nothing needs flushing on an RTE.
+    cpu_.pomJitDtlbFilled = true;
     e.tag = CpuSeam::pomJitDataTag(addr, super);
     e.host = host;
     e.codeMask = uint16_t(mask);

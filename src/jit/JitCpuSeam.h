@@ -405,7 +405,7 @@ public:
     // pomDirectEnd()'s program counters, or, at the deadline, the handler
     // between them as pomDirectCharge() runs it.
     void pomNativeExit(u32 pc, u16 ird, u16 irc, u32 pc0Done, u32 prevPc0, u32 f, u32 cumF,
-                       bool fclData, bool due, bool iplAfterCharge = false, u32 cumD = 0, int extra = 0) {
+                       bool fclData, bool due, u32 cumD = 0, int extra = 0) {
         if constexpr (MOIRA_EMULATE_FC) fcl = fclData ? moira::FC::USER_DATA : moira::FC::USER_PROG;
         reg.pc = pc;
         queue.ird = ird;
@@ -423,8 +423,6 @@ public:
         reg.pc0 = pc0Done;
         reg.prev_pc0 = prevPc0;
         pomBatchDue(this);
-        // An instruction charged before its last prefetch samples the IPL after the handler
-        if (iplAfterCharge) reg.ipl = ipl;
         reg.prev_pc0 = reg.pc0;
         reg.pc0 = reg.pc - 2;
     }
@@ -564,13 +562,13 @@ public:
     // and PomKey030 holds (compared at a run's entry). MMU off: `entry` is a
     // blank one of our own.
     struct PomPage030 {
-        u32 page = ~0u, unused = 0;
+        u32 page = ~0u, inhibited = 0;   // (the page's CI bit, for a store under a cache)
         uintptr_t delta = 0;
         const moira::AtcEntry* entry = nullptr;
         uint64_t pages = 0, state = 0;    // logical and physical; fc .. history, << 8
         uint64_t pad[3] = {};
     };
-    static_assert(sizeof(PomPage030) == 64 && offsetof(PomPage030, delta) == 8 &&
+    static_assert(sizeof(PomPage030) == 64 && offsetof(PomPage030, inhibited) == 4 && offsetof(PomPage030, delta) == 8 &&
                   offsetof(PomPage030, entry) == 16 && offsetof(PomPage030, pages) == 24 &&
                   offsetof(PomPage030, state) == 32 && sizeof(moira::AtcEntry) == 16 &&
                   offsetof(moira::AtcEntry, physical) == 4 && offsetof(moira::AtcEntry, fc) == 8 &&
@@ -656,6 +654,10 @@ public:
         const bool spans = off + size > 4;
         const auto& m = mmu.mmu030;
         if (!dCache.active) return pomNative030ReadBus(addr, size);
+        const bool bus = pomBusReads030[addr >> 12 & (kPomPages030 - 1)].page == addr >> 12;
+        if (bus)
+            if (const uint64_t v = pomNative030ReadUncached(addr, size, ports)) return v;
+        bool inhibited = false;
         auto provable = [&](u32 a, u32& value) {
             const u32 slot = a >> 2 & 63;
             const u32 tag = pomDCache.data[PomICache030::kTags / 4 + (slot >> 2)];
@@ -671,14 +673,16 @@ public:
             const moira::AtcEntry* e = &pomNoAtc;
             if (m.isEnabled()) {
                 e = pomAtc030(a, fc, false);
-                if (!e || e->ci) return false;
+                if (!e) return false;
+                if (e->ci) { inhibited = true; return false; }
                 phys = e->physical | (a & m.pageMask());
             } else if ((m.tt0 | m.tt1) & 0x8000) {
                 return false;
             }
             PomPort030& p = ports[(phys >> 12) % kPomPorts030];
             if (p.tag != (phys >> 12) + 1) p = pomNative030Port(phys & ~0xFFFu);
-            if (!p.cost || (p.burst && (reg.cacr & moira::CACR::DBE))) return false;
+            if (!p.cost) { inhibited = true; return false; }
+            if (p.burst && (reg.cacr & moira::CACR::DBE)) return false;
             const u8* p8 = fillWindow(phys);
             if (!p8) return false;
             value = be(p8);
@@ -687,7 +691,8 @@ public:
             return true;
         };
         u32 v1 = 0, v2 = 0;
-        if (!provable(base, v1) || (spans && !provable(base + 4, v2))) return 0;
+        if (!provable(base, v1) || (spans && !provable(base + 4, v2)))
+            return bus || !inhibited ? 0 : pomNative030ReadUncached(addr, size, ports);
         if (act && !dCache.frozen) {
             auto insert = [&](u32 a, u32 value) {
                 const u32 slot = a >> 2 & 63, tag = (a & ~0xFFu) | u32(super);
@@ -703,6 +708,48 @@ public:
         const uint64_t window = uint64_t(v1) << 32 | v2;
         const u32 mask = size == 4 ? 0xFFFFFFFFu : size == 2 ? 0xFFFFu : 0xFFu;
         return uint64_t(1) << 32 | (u32(window >> (64 - 8 * off - 8 * size)) & mask);
+    }
+    // ... in a page the MMU or the board keeps out of the cache: a longword it
+    // lacks there sends the whole operand to the bus and changes nothing
+    // (DCache::read()). One 4 KB page of plain memory, the framebuffer
+    // included; 0: not that.
+    uint64_t pomNative030ReadUncached(u32 addr, u32 size, PomPort030* ports) {
+        const u32 last = addr + size - 1;
+        const auto& m = mmu.mmu030;
+        if ((addr ^ last) >> 12) return 0;
+        auto held = [&](u32 a) {
+            const u32 slot = a >> 2 & 63;
+            return reinterpret_cast<const bool*>(pomDCache.data)[PomICache030::kValid + slot] &&
+                   pomDCache.data[PomICache030::kTags / 4 + (slot >> 2)] == ((a & ~0xFFu) | u32(bool(reg.sr.s)));
+        };
+        if (held(addr) && held(last)) return 0;
+        PomPage030& known = pomBusReads030[addr >> 12 & (kPomPages030 - 1)];
+        if (known.page != addr >> 12 || !pomHolds030(known)) {
+            u32 phys = addr;
+            const moira::AtcEntry* e = &pomNoAtc;
+            if (m.isEnabled()) {
+                e = pomAtc030(addr, reg.sr.s ? 5 : 1, false);
+                if (!e || m.pageMask() < 0xFFF) return 0;
+                phys = e->physical | (addr & m.pageMask());
+            } else if ((m.tt0 | m.tt1) & 0x8000) {
+                return 0;
+            }
+            if (!e->ci) {
+                PomPort030& p = ports[(phys >> 12) % kPomPorts030];
+                if (p.tag != (phys >> 12) + 1) p = pomNative030Port(phys & ~0xFFFu);
+                if (p.cost || !ciin(phys & ~0xFFFu) || !ciin(phys | 0xFFC)) return 0;
+            }
+            u32 len = 0;
+            const u8* host = pomDataSpanFn ? pomDataSpanFn(pomDataSpanSelf, phys & ~0xFFFu, len, false) : nullptr;
+            const bool plain = host && len >= 0x1000;
+            pomKeep030(known, addr, plain ? host + (addr & 0xFFF) : nullptr, e);
+            known.inhibited = !plain;        // (a device's: not asked again)
+        }
+        if (known.inhibited) return 0;
+        const u8* p = reinterpret_cast<const u8*>(known.delta + addr);
+        u32 v = 0;
+        for (u32 i = 0; i < size; i++) v = v << 8 | p[i];
+        return uint64_t(1) << 32 | v;
     }
     // Whether every longword of the page of `addr` can be read so, as far as
     // the pages proved before tell
@@ -747,15 +794,16 @@ public:
         return dCache.active ? u8(1 | (reg.cacr & moira::CACR::WA ? 2 : 0) | (dCache.frozen ? 4 : 0)) : u8(0);
     }
     // The page of a store at `addr`, no side effect. False: a table search, a
-    // write-protected, unmodified or inhibited page, a page under 4 KB, a
-    // device, ROM, or a page that holds translated code.
+    // write-protected or unmodified page, a page under 4 KB, a device, ROM, or
+    // a page that holds translated code. An inhibited one says so
+    // (`inhibited`): the cache takes such a store otherwise.
     bool pomNative030Store(u32 addr, PomPage030& s) {
         const auto& m = mmu.mmu030;
         const moira::AtcEntry* e = &pomNoAtc;
         u32 phys = addr;
         if (m.isEnabled()) {
             e = pomAtc030(addr, reg.sr.s ? 5 : 1, true);
-            if (!e || (e->ci && dCache.active) || m.pageMask() < 0xFFF) return false;
+            if (!e || m.pageMask() < 0xFFF) return false;
             phys = e->physical | (addr & m.pageMask());
         } else if ((m.tt0 | m.tt1) & 0x8000) {
             return false;
@@ -765,27 +813,32 @@ public:
         uint8_t* host = pomDataSpanFn ? pomDataSpanFn(pomDataSpanSelf, phys & ~0xFFFu, len, true) : nullptr;
         if (!host || len < 0x1000) return false;
         pomKeep030(s, addr, host + (addr & 0xFFF), e);
+        s.inhibited = e->ci && dCache.active;
         return true;
     }
     // What the cache does with a store made (Moira::writeDataCache())
-    void pomNative030Cache(u32 addr, u32 size, u32 value) {
+    void pomNative030Cache(u32 addr, u32 size, u32 value, bool ci = false) {
         if (!dCache.active) return;
         const u32 off = addr & 3;
         const uint64_t mask = (size == 4 ? 0xFFFFFFFFull : size == 2 ? 0xFFFFull : 0xFFull) << (64 - 8 * off - 8 * size);
         const uint64_t data = (uint64_t(value) << (64 - 8 * off - 8 * size)) & mask;
-        pomNative030CacheLong(addr, u32(mask >> 32), u32(data >> 32));
-        if (u32(mask)) pomNative030CacheLong(addr + 4, u32(mask), u32(data));
+        pomNative030CacheLong(addr, u32(mask >> 32), u32(data >> 32), ci);
+        if (u32(mask)) pomNative030CacheLong(addr + 4, u32(mask), u32(data), ci);
     }
-    // DCache::write() of a page that is not inhibited: a hit takes the bytes; a
-    // miss, with CACR.WA, allocates a whole longword and drops a partial one's
-    // valid bit
-    void pomNative030CacheLong(u32 addr, u32 mask, u32 value) {
+    // DCache::write(): a hit takes the bytes; a miss, with CACR.WA, allocates
+    // a whole longword and drops a partial one's valid bit. In an inhibited
+    // page a miss changes nothing, and a whole longword's hit is dropped (WA).
+    void pomNative030CacheLong(u32 addr, u32 mask, u32 value, bool ci) {
         u32* const cached = pomDCache.data;
         u8* const valid = reinterpret_cast<u8*>(cached) + PomICache030::kValid;
         const u32 slot = addr >> 2 & 63, tag = (addr & ~0xFFu) | u32(bool(reg.sr.s));
         u32& held = cached[PomICache030::kTags / 4 + (slot >> 2)];
-        if (valid[slot] && held == tag) { cached[slot] = (cached[slot] & ~mask) | (value & mask); return; }
-        if (!(reg.cacr & moira::CACR::WA) || dCache.frozen) return;
+        if (valid[slot] && held == tag) {
+            if (ci && mask == 0xFFFFFFFFu && (reg.cacr & moira::CACR::WA)) valid[slot] = 0;
+            else cached[slot] = (cached[slot] & ~mask) | (value & mask);
+            return;
+        }
+        if (ci || !(reg.cacr & moira::CACR::WA) || dCache.frozen) return;
         if (mask != 0xFFFFFFFFu) { valid[slot] = 0; return; }
         if (held != tag) { std::memset(valid + (slot & ~3u), 0, 4); held = tag; }
         cached[slot] = value;
@@ -1297,7 +1350,16 @@ public:
     void* pomJitDtlbFillCtx = nullptr;
     // pomJitDtlbEpoch: native040's data TLB (keyed on it) flushes with these
     u32 pomJitDtlbEpoch = 0;
-    void pomJitDtlbFlush() { pomJitDtlbR.clear(); pomJitDtlbW.clear(); pomJitDtlbEpoch++; }
+    // (the two tables are the generated code's that asks pomJitDtlbFillFn to
+    // fill them: without it they stay empty, and are 16 KB to clear)
+    void pomJitDtlbFlush() {
+        if (pomJitDtlbFilled) { pomJitDtlbR.clear(); pomJitDtlbW.clear(); pomJitDtlbFilled = false; }
+        pomJitDtlbEpoch++;
+    }
+    bool pomJitDtlbFilled = false;
+    // As pomReads030, the pages no read of is cached, their bytes all the same
+    // plain (down here: away from the fields the runs address)
+    PomPage030 pomBusReads030[kPomPages030];
     static u32 pomJitDataTag(u32 addr, bool super) {
         return (addr >> 12) | (super ? 0x80000000u : 0);
     }

@@ -217,6 +217,13 @@ uint8_t* VaspMemory::dataSpan(uint32_t phys, uint32_t& len, bool write) {
         len = kRomSize - o;
         return rom_.data() + o;
     }
+    // The framebuffer: plain bytes, read and written with no tick, no latch
+    // and no dirty mark (read8, write8), as the V8 and 68040 boards publish.
+    if (phys >= 0x60000000 && phys < 0x70000000) {
+        const uint32_t o = phys & (kVramSize - 1);
+        len = kVramSize - o;
+        return vram_.data() + o;
+    }
     return nullptr;
 }
 

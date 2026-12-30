@@ -20,6 +20,10 @@
 // comparison point (slicing independence), and the reference, once it has
 // caught up on the MCU cycle count, must serialize identically too.
 //
+// The run-ahead integrators also let onCycles() wait (cyclesMayWait), which
+// takes delay loops several laps at a time: the cycles told by each port
+// access are part of the log.
+//
 // Synthetic ROMs only: no firmware dump is needed.
 
 #include "M68hc05.h"
@@ -68,7 +72,10 @@ std::vector<uint8_t> makeRom(uint64_t seed) {
     put({ 0xA6, 0x20, 0xB7, 0x08, 0x9A });                   // TOF int on, CLI
     const size_t loop = o;
     for (int i = 0; i < 400; i++) {
-        switch (r.below(28)) {
+        switch (r.below(30)) {
+            case 28: put({ 0xAE, uint8_t(r.below(9) ? r.below(40) : r.next()), 0x9D, 0x9D, 0x5A, 0x26, 0xFB,   // LDX #; NOPs; DECX; BNE
+                           0xAE, xs[r.below(sizeof xs)] }); break;
+            case 29: put({ 0xA6, uint8_t(r.below(9) ? r.below(40) : 0), 0x4A, 0x26, 0xFD }); break;     // LDA #; DECA; BNE
             case 0:  put({ 0xA6, uint8_t(r.next()) }); break;        // LDA #
             case 1:  put({ 0xAB, uint8_t(r.next()) }); break;        // ADD #
             case 2:  put({ 0x4C }); break;                           // INCA
@@ -111,7 +118,7 @@ std::vector<uint8_t> makeRom(uint64_t seed) {
 }
 
 struct Event {
-    int64_t t; int kind; int port; uint8_t value;
+    int64_t t; int kind; int port; uint8_t value; int64_t told;
     bool operator==(const Event&) const = default;
 };
 
@@ -121,6 +128,7 @@ struct Rig {
     int64_t t = 0;
     int debt = 0, maxDebt = 0;
     long ticks = 0;
+    int64_t told = 0;
     std::vector<Event> log;
 
     Rig(const std::vector<uint8_t>& rom, int runAhead) {
@@ -129,10 +137,12 @@ struct Rig {
         m.setPullups(1, 0xC0);
         m.readPort = [this](int p) {
             const uint8_t v = uint8_t((uint64_t(t) * 2654435761u) >> (8 + p));
-            log.push_back({ t, 0, p, v });
+            log.push_back({ t, 0, p, v, told });
             return v;
         };
-        m.writePort = [this](int p, uint8_t v) { log.push_back({ t, 1, p, v }); };
+        m.writePort = [this](int p, uint8_t v) { log.push_back({ t, 1, p, v, told }); };
+        m.onCycles = [this](int c) { told += c; };
+        m.cyclesMayWait = runAhead != 0;
         m.reset();
     }
     int bound() const { return debt + 1; }
@@ -158,7 +168,7 @@ bool runProgram(uint64_t seed, int cap, long* refTicks, long* boundTicks,
     Rig ref(rom, 0), atBound(rom, cap), random(rom, cap);
     Rng r { seed ^ 0x9E3779B97F4A7C15ull };
     bool ok = true;
-    const int64_t kEnd = 60000;
+    const int64_t kEnd = 200000;
     for (int64_t stop = 2000; stop <= kEnd && ok; stop += 2000) {
         while (ref.t < stop) ref.tick(1);
         while (atBound.t < stop)
@@ -176,7 +186,18 @@ bool runProgram(uint64_t seed, int cap, long* refTicks, long* boundTicks,
     ok = ok && atBound.log == random.log && ref.log == atBound.log;
     const int64_t ahead = atBound.m.cycleCount();
     while (ok && ref.m.cycleCount() < ahead) ref.tick(1);
-    ok = ok && ref.log == atBound.log && ref.bytes() == atBound.bytes();
+    ok = ok && ref.log == atBound.log && ref.bytes() == atBound.bytes() && ref.told == atBound.told;
+    // Slices past the bound, as a board without events cuts them: told late
+    // or at each instruction, the same accesses after the same cycles
+    Rig late(rom, cap), each(rom, cap);
+    each.m.cyclesMayWait = false;
+    while (ok && late.t < kEnd / 4) {
+        const int n = 1 + int(r.below(300));
+        late.tick(n);
+        each.tick(n);
+        ok = late.told == each.told && late.bytes() == each.bytes();
+    }
+    ok = ok && late.log == each.log;
     *refTicks += ref.ticks;
     *boundTicks += atBound.ticks;
     if (atBound.maxDebt > *maxDebt) *maxDebt = atBound.maxDebt;

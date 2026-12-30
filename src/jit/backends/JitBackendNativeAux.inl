@@ -6,7 +6,8 @@
 // host's emitter. What the emitters do not write themselves and a chain of
 // runs meets often: writes to SR and MOVE SR,-(An), operands relative to the
 // PC or indexed in the 68020's full format, CMPM, the bit instructions, the
-// immediates and ADDQ/SUBQ on memory. Each is a record (Aux) made when the
+// immediates and ADDQ/SUBQ on memory, ADDX and SUBX between registers, the
+// products and quotients, PEA indexed. Each is a record (Aux) made when the
 // run is compiled and two calls: auxProof(), which decides every refusal and
 // changes nothing, then (68030: after the instruction's fetches) auxMake().
 // A refusal leaves the instruction to direct040 or Moira, as any other.
@@ -24,7 +25,7 @@
         uint8_t penalty = 0;         // penaltyCycles()
     };
     struct Aux {
-        enum class Kind : uint8_t { None, Load, Move, Bit, Rmw, Cmpm, SrPush, SrSet, Lea, Jump };
+        enum class Kind : uint8_t { None, Load, Move, Bit, Rmw, Cmpm, SrPush, SrSet, Lea, Jump, Calc, Pea };
         Kind kind = Kind::None;
         Op load = Op::Replay;        // Load: the operation
         uint8_t size = 0, sub = 0, rx = 0;
@@ -33,6 +34,7 @@
         uint8_t immWords = 0, cycles = 0;
         bool wide = false;           // Load: ADDA, SUBA (no flags)
         bool wb = false;             // Rmw: the core's writeOp() (writeBuffer)
+        bool signedOp = false;       // Calc, .W: MULS, DIVS
         bool push = false;           // Jump: JSR
         bool trap = false;           // Jump: an A-line opcode, to its handler
         uint32_t imm = 0;
@@ -105,6 +107,29 @@
         }
         if ((op & 0xF1C0) == 0x41C0 && (sc == 6 || sc == 10)) {
             x.kind = K::Lea; x.size = 4; x.cycles = 9;
+            return true;
+        }
+        if ((op & 0xFFC0) == 0x4840 && (sc == 6 || sc == 10)) {
+            x.kind = K::Pea; x.size = 4; x.cycles = 12;
+            return true;
+        }
+        // ADDX, SUBX Dy,Dx; MULU, MULS, DIVU, DIVS.W; MULx, DIVx.L (its extension
+        // word is `imm`; not of an immediate)
+        if ((op & 0xB130) == 0x9100 && !(op & 8) && stdSize(op)) {
+            x.kind = K::Calc; x.sub = op >> 12 == 9; x.size = uint8_t(stdSize(op)); x.from = 0; x.sm = 0xFF; x.cycles = 2;
+            return true;
+        }
+        const bool mulDivW = (op & 0xB0C0) == 0x80C0, mulDivL = (op & 0xFF80) == 0x4C00;
+        if (mulDivW || mulDivL) {
+            const bool div = mulDivW ? op >> 12 == 8 : (op & 0x40) != 0, sign = op & 0x100;
+            const uint8_t base = mulDivL ? (div ? 84 : 43) : div ? (sign ? 56 : 44) : 27;
+            x.kind = K::Calc; x.sub = uint8_t(div ? 3 : 2); x.size = mulDivW ? 2 : 4; x.wide = mulDivL; x.signedOp = sign;
+            x.immWords = mulDivL;
+            if (read) { x.from = 2; x.cycles = uint8_t(base + 4 + slow); return true; }
+            x.sm = 0xFF;
+            if (smode == 0) { x.from = 0; x.cycles = base; return true; }
+            if (mulDivL || smode != 7 || sreg != 4) return false;
+            x.from = 1; x.immWords = 1; x.cycles = uint8_t(base + 2);
             return true;
         }
         if ((op & 0xF138) == 0xB108 && (op & 0xC0) != 0xC0) {
@@ -258,7 +283,7 @@
     }
     static void auxWrite(CpuSeam* c, uint8_t* p, uint32_t ea, uint32_t size, uint32_t v) {
         for (uint32_t i = 0; i < size; i++) p[i] = uint8_t(v >> 8 * (size - 1 - i));
-        if constexpr (G::kICache) c->pomNative030Cache(ea, size, v);
+        if constexpr (G::kICache) storeCache(c, ea, size, v);
     }
     // 68030: the first read's longword would take the place of one the second
     // was proved on (another tag in its line)
@@ -284,16 +309,88 @@
         return t.d && (t.d >= v + 4 || v >= t.d + 8) ? uint64_t(1) << 32 | handler : 0;
     }
 
+    // Moira::addsub<ADDX|SUBX>(), the zero flag of the result alone
+    static uint32_t addsubx(moira::Registers& r, bool sub, int size, uint32_t src, uint32_t dst, bool x) {
+        const uint64_t m = mask(size), a = src & m, b = dst & m;
+        const uint64_t res = sub ? b - a - x : a + b + x;
+        const uint32_t s = uint32_t(m >> 1) + 1;
+        r.sr.x = r.sr.c = (res & (m + 1)) != 0;
+        r.sr.v = ((sub ? (a ^ b) & (b ^ res) : (a ^ res) & (b ^ res)) & s) != 0;
+        r.sr.z = !(res & m);
+        r.sr.n = (res & s) != 0;
+        return uint32_t(res & m);
+    }
+    // MULx and DIVx [B] M68000PRM 4-93 to 4-142: the registers written (the
+    // second last) and the flags. False: a division by zero or an overflow
+    struct CalcOut { uint32_t v1 = 0, v2 = 0; uint8_t r1 = 0, r2 = 0; bool n = false, z = false, v = false; };
+    static bool calc(const moira::Registers& r, const Aux& x, uint32_t v, CalcOut& o) {
+        if (!x.wide) {
+            const uint32_t d = r.d[x.rx];
+            o.r1 = o.r2 = x.rx;
+            if (x.sub == 2) {
+                o.v1 = o.v2 = x.signedOp ? uint32_t(int32_t(int16_t(v)) * int32_t(int16_t(d))) : (v & 0xFFFF) * (d & 0xFFFF);
+                o.n = o.v1 >> 31; o.z = !o.v1;
+                return true;
+            }
+            if (!(v & 0xFFFF)) return false;
+            uint32_t q, rem;
+            if (x.signedOp) {
+                const int64_t n = int32_t(d), by = int16_t(v), quot = n / by;
+                if (quot != int16_t(quot)) return false;
+                q = uint32_t(quot); rem = uint32_t(n % by);
+            } else {
+                q = d / (v & 0xFFFF); rem = d % (v & 0xFFFF);
+                if (q > 0xFFFF) return false;
+            }
+            o.v1 = o.v2 = (q & 0xFFFF) | rem << 16;
+            o.n = q >> 15 & 1; o.z = !(q & 0xFFFF);
+            return true;
+        }
+        const unsigned dl = x.imm >> 12 & 7, dh = x.imm & 7;
+        const bool sign = x.imm & 0x800, quad = x.imm & 0x400;
+        const uint32_t lo = r.d[dl];
+        o.r1 = uint8_t(dl); o.r2 = uint8_t(dh);
+        if (x.sub == 2) {
+            const uint64_t p = sign ? uint64_t(int64_t(int32_t(v)) * int32_t(lo)) : uint64_t(v) * lo;
+            o.v1 = uint32_t(p); o.v2 = uint32_t(p >> 32);
+            if (quad) { o.n = p >> 63; o.z = !p; return true; }
+            o.r2 = o.r1; o.v2 = o.v1;
+            o.n = o.v1 >> 31; o.z = !o.v1; o.v = sign ? p != uint64_t(int64_t(int32_t(p))) : p >> 32 != 0;
+            return true;
+        }
+        if (!v) return false;
+        uint32_t q, rem;
+        const uint64_t n = quad ? uint64_t(r.d[dh]) << 32 | lo : sign ? uint64_t(int64_t(int32_t(lo))) : lo;
+        if (sign) {
+            const int64_t by = int32_t(v);
+            if (n == 0x8000000000000000ull && by == -1) return false;
+            const int64_t quot = int64_t(n) / by;
+            if (quot != int32_t(quot)) return false;
+            q = uint32_t(quot); rem = uint32_t(int64_t(n) % by);
+        } else {
+            const uint64_t quot = n / v;
+            if (quot >> 32) return false;
+            q = uint32_t(quot); rem = uint32_t(n % v);
+        }
+        // (the remainder first: a quotient alone takes the same register)
+        o.r1 = uint8_t(dh); o.v1 = rem; o.r2 = uint8_t(dl); o.v2 = q;
+        o.n = q >> 31; o.z = !q;
+        return true;
+    }
+
+    // Registers alone, and nothing that can fail: no auxProof()
+    static bool certain(const Aux& x) { return x.kind == Aux::Kind::Calc && x.sub < 3 && x.from != 2; }
+
     // 0: refused, nothing changed. A jump: 1 << 32 | its target
     static uint64_t auxProof(CpuSeam* c, const Aux* xp, const uint8_t* code) {
         using K = typename Aux::Kind;
         const Aux& x = *xp;
         AuxState& t = self(c)->aux_;
         const auto& r = c->pomReg();
-        const bool src = x.src.reg != 0xFF || x.src.words || x.kind == K::Lea || x.kind == K::Jump || x.kind == K::SrSet;
+        const bool src = x.src.reg != 0xFF || x.src.words || x.kind == K::Lea || x.kind == K::Pea || x.kind == K::Jump || x.kind == K::SrSet;
         t.ptr = t.v = 0; t.p = nullptr; t.d = nullptr;
         if ((x.kind == K::SrSet || x.kind == K::SrPush) && !r.sr.s) return 0;
-        const bool operand = src && x.kind != K::Lea && x.kind != K::Jump && !(x.kind == K::SrSet && x.from != 2 && !x.sub);
+        const bool operand = src && x.kind != K::Lea && x.kind != K::Pea && x.kind != K::Jump && !(x.kind == K::SrSet && x.from != 2 && !x.sub);
         if (src && !auxAddress(c, x, x.src, code, t.ea, t.ptr)) return 0;
         if (operand) {
             if (!auxRead(c, x, t.ea, x.size, x.src.prog, code, t.p, t.v)) return 0;
@@ -302,6 +399,14 @@
         switch (x.kind) {
             case K::Load: case K::Lea:
                 return 1;
+            case K::Pea:
+                t.dea = r.sp - 4;
+                return (t.d = auxStore(c, x, t.dea, 4, code)) != nullptr;
+            case K::Calc: {
+                // a divide by zero traps, an overflow leaves its own flags
+                CalcOut out;
+                return x.sub < 3 || calc(r, x, x.from == 2 ? t.v : x.from ? x.imm : r.d[x.sr], out);
+            }
             case K::Jump:
                 if (x.trap) {
                     if constexpr (G::kICache) return trapProof(c, x.pc0);
@@ -354,6 +459,26 @@
         auto sext = [&](uint32_t v) { return size == 2 ? uint32_t(int32_t(int16_t(v))) : v; };
         switch (x.kind) {
             case K::Lea: r.a[x.rx] = t.ea; return;
+            case K::Pea:
+                r.sp -= 4;
+                auxWrite(c, t.d, t.dea, 4, t.ea);
+                return;
+            case K::Calc: {
+                uint32_t v = x.from ? x.imm : r.d[x.sr];
+                if (x.from == 2) { v = auxTake(c, t.ea, x.size, t.p); stepped(x.src); }
+                if (x.sub < 2) {
+                    const bool z = r.sr.z;
+                    jit::writeD(r, x.rx, size, addsubx(r, x.sub, size, v, r.d[x.rx], r.sr.x));
+                    r.sr.z = r.sr.z && z;
+                    return;
+                }
+                CalcOut out;
+                calc(r, x, v, out);
+                r.sr.n = out.n; r.sr.z = out.z; r.sr.v = out.v; r.sr.c = false;
+                r.d[out.r1] = out.v1;
+                r.d[out.r2] = out.v2;
+                return;
+            }
             case K::Jump:
                 if constexpr (!G::kICache) if (x.trap) {
                     // (writeStackFrame0000(): the order matters to a fault alone)
@@ -469,9 +594,9 @@
         it.d.op = Op::Aux; it.d.words = uint8_t(words); it.d.cycles = x.cycles; it.d.size = x.size;
         it.fetches = words;
         it.extra = x.src.penalty + x.dst.penalty;
-        it.fclData = x.kind == K::Bit || x.kind == K::Rmw || x.kind == K::SrPush || (x.kind == K::Move && x.dm == 4);
-        const bool reads = x.kind != K::Lea && x.kind != K::Jump && (x.sm != 0xFF || (x.kind == K::SrSet && x.sub));
-        const bool stores = x.kind == K::Move || x.kind == K::SrPush || x.kind == K::Bit || x.kind == K::Rmw;
+        it.fclData = x.kind == K::Bit || x.kind == K::Rmw || x.kind == K::SrPush || x.kind == K::Pea || (x.kind == K::Move && x.dm == 4);
+        const bool reads = x.kind != K::Lea && x.kind != K::Pea && x.kind != K::Jump && (x.sm != 0xFF || (x.kind == K::SrSet && x.sub));
+        const bool stores = x.kind == K::Move || x.kind == K::SrPush || x.kind == K::Pea || x.kind == K::Bit || x.kind == K::Rmw;
         it.stores = stores || x.push;
         (x.src.prog ? it.prog : it.dcyc) = uint8_t(reads + x.src.ptr);
         it.dcyc = uint8_t(it.dcyc + stores + (x.kind == K::Cmpm));

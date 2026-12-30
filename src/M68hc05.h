@@ -36,6 +36,12 @@ public:
     // bit-banged receive loop sees line edges at exact instruction
     // boundaries instead of a wire frozen for the whole run() batch.
     std::function<void(int)> onCycles;
+    // While the integrator keeps this set, onCycles() may be given the cycles
+    // of several instructions at once, always before the next port access and
+    // before run() returns: for a listener that only counts them (the ADB line
+    // when no device is sending). The firmware's delay loops are then taken
+    // several laps at a time. Not serialized.
+    bool cyclesMayWait = false;
     void setPullups(int port, uint8_t mask) { pullups_[port & 3] = mask; }
     // Bits forced to stay INPUTS whatever the firmware writes to the DDR.
     // The real Cuda is a lightly customized E1: PFW (PA0) is always an
@@ -169,6 +175,14 @@ private:
     bool illegal_ = false;
     uint16_t illegalPc_ = 0;
     uint8_t illegalOp_ = 0;
+
+    int owed_ = 0;                                   // cycles onCycles() waits for
+    void settle() { if (owed_) { const int c = owed_; owed_ = 0; onCycles(c); } }
+    // A delay loop whose first instruction is here (NOPs, DECA or DECX, BNE
+    // back): its lap in cycles (0: none), its instructions, on X
+    struct Spin { uint8_t lap = 0, ops = 0; bool x = false; };
+    Spin spins_[0x1100];
+    int spin(int room);                              // laps taken at once → cycles
 
     int runAhead_ = 0;                               // setRunAhead
     uint8_t aheadClass_[0x1100] = {};                // classify(), by ROM offset
