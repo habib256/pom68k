@@ -635,6 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-30 (release) — 0.3.7](#2026-12-30-release-037)
 - [2026-12-30 (second) — What applications do joins the runs: screen memory on the 68030, products, quotients, ADDX and SUBX, a register's bit fields; Speedometer's graphics −39 %](#2026-12-30-applications)
 - [2026-12-30 — The boards run to their devices' next event, and the JIT makes a wait loop's turns in one step: 35 to 73 % off the bench of ten boards; the Mac II family and the Duo leave their fixed batch](#2026-12-30-device-deadlines)
 - [2026-12-29 (third) — A `native040` run goes on after a device's deadline: Quadra 605 bench −22 %; RTD, MOVE16, A-line traps and DBcc's exits join the runs](#2026-12-29-deadline-resume)
@@ -1542,6 +1543,21 @@ Newest first.
 - **2026-07-14** — [M4.5: SingleStepTests/680x0 — 1 000 058 / 1 000 060](#2026-07-14--m45-singlesteptests680x0--1-000-058--1-000-060)
 - **2026-07-14** — [M4 complete: cycle-accurate boot hardware](#2026-07-14--m4-complete-cycle-accurate-boot-hardware)
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
+
+---
+
+<a id="2026-12-30-release-037"></a>
+## 2026-12-30 (release) — 0.3.7
+
+`VERSION` 0.3.7. The README's "New in 0.3.7" lists what it brings over 0.3.6:
+the two issues of [2026-12-29](#2026-12-29-issues-1-2), the 68030's default
+engine on AArch64 ([2026-12-28](#2026-12-28-native030-auto)) and the speed
+of 2026-12-29 and 2026-12-30. README says at its head that POM68K is alpha
+software (owner's request).
+
+Evidence: tier `m040|m030|etalon|jit` on `5894e157` (M4), 510 executed, 0
+failed; no source changed since. `native030` on a real x86-64 host is still
+unmeasured, so it stays on request there.
 
 ---
 

@@ -5,6 +5,11 @@ the 68040 Quadra 950. The project currently provides **58 machine profiles on
 16 hardware platforms**, and every listed profile boots to the Finder with the
 matching ROM and system media.
 
+> **POM68K is alpha software.** The core of the emulation already works well,
+> but a lot of work remains before it reaches the quality we want. Expect
+> bugs, missing features and changes between versions, and keep a copy of any
+> disk image you care about.
+
 The goal is broader than the current catalogue: **support every 68k
 Macintosh**. The compiled source of truth for present coverage is
 [`src/MachineCatalog.h`](src/MachineCatalog.h).
@@ -86,6 +91,26 @@ capture dates from POM68K 0.2, on the previous CPU core and its JIT.*
   System 3.3 from an 800 K floppy in either drive.
 - Save states are format v18; the CD transport and the ATA task file travel
   with them.
+
+### New in 0.3.7
+
+- **External drives on macOS**: the file browsers no longer stop at a broken
+  link, so `/Volumes` shows, and a **Go to…** menu lists your home folder and
+  every mounted volume.
+- **Your own disks are left alone**: the guest agent that mounts and unmounts
+  disks while the Mac runs is added to your disk image only when you ask, its
+  messages are in English, and it quits by itself in another emulator. To
+  remove the copy an earlier version left, see
+  [Media and persistent files](#media-and-persistent-files).
+- **68030 Macs run accelerated by default on AArch64** (Apple Silicon,
+  Raspberry Pi, other ARM Linux hosts) through `native030`. On an M4 most of
+  them now start in about half the interpreter's time or less; the IIfx gains
+  less. On x86-64 it is on request, and Windows does not have it.
+- **68040 Macs are faster too**, and the macOS package now includes
+  `native040`: on the M4 a Centris 650 or a Quadra 630 starts in about a
+  sixth of the interpreter's time.
+- **Devices are run at their next event** on most boards instead of every few
+  cycles, and the accelerated engine skips the time a Mac spends waiting for one.
 
 ### New in 0.3.6
 
@@ -812,7 +837,7 @@ JIT engine (with the `auto` backend), validates the required firmware by size
 and SHA-256 before opening the session, and refuses any qualified claim as
 soon as an HLE fallback activates. Save states record that provenance.
 
-> **Not usable in 0.3.6.** The qualification still requires the native
+> **Not usable in 0.3.6 and 0.3.7.** The qualification still requires the native
 > AArch64 code generator of POM68K 0.3.5, which is not part of this release,
 > so every `--lle-aarch64` and `--lle-aarch64-check` session is currently
 > refused with status 2.
