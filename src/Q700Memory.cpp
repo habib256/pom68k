@@ -1072,10 +1072,10 @@ void Q700Memory::tick(int cpuCycles) {
 int Q700Memory::cyclesToNextEvent() const {
     // Under the firmware LLE the Egret contributes its own next MCU cycle
     // (fractional bridge + run() overshoot debt included); the HLE fallback
-    // keeps the historical 256-cycle ceiling, which is all a command-level
-    // model can honestly claim. Both firmware IOPs contribute their real next
+    // its own countdowns. Both firmware IOPs contribute their real next
     // instruction boundary either way — the CPU→C15M bridge carries phase.
-    int best = eclipse() ? (egretLleOn_ ? egretLle_.cyclesToNextEvent() : 256)
+    int best = eclipse() ? (egretLleOn_ ? egretLle_.cyclesToNextEvent()
+                                         : egret_.cyclesToNextEvent())
                          : adbVia_.cyclesToNextEvent();
     // The two VIAs' own bound (T1/T2 underflow, shift completion), in E
     // ticks, bridged through the accumulator tick() advances them with —

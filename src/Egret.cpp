@@ -3,6 +3,7 @@
 
 #include "Egret.h"
 #include "AdbBus.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -503,6 +504,19 @@ void Egret::process(const std::vector<uint8_t>& cmd) {
     queueResponse(std::move(reply));
 }
 
+int Egret::cyclesToNextEvent() const {
+    int64_t best = std::min<int64_t>(clockHz_ - secAcc_, pollPeriod() - pollAcc_);
+    auto take = [&](int left) { if (left > 0 && left < best) best = left; };
+    if (held_) take(std::max(holdTimer_, 1));
+    take(syncDelay_);
+    take(ackDelay_);
+    take(treqDelay_);
+    take(delay_);
+    // A packet of its own waits for the quiet gap, then leaves at once
+    if (phase_ == IDLE && !pending_.empty()) take(std::max(quiet_, 1));
+    return int(std::max<int64_t>(best, 1));
+}
+
 void Egret::tick(int cpuCycles) {
     if (held_) {
         holdTimer_ -= cpuCycles;
@@ -596,9 +610,7 @@ void Egret::tick(int cpuCycles) {
     // Egret-initiated packet [ADB(0), status|$40, talkCmd, data…]
     // — via-cuda.c cuda_input: buf[1] & 0x40 marks autopoll data.
     pollAcc_ += cpuCycles;
-    const int pollPeriod =
-        int(int64_t(pollRate_ ? pollRate_ : 11) * clockHz_ / 1000);
-    if (pollAcc_ >= pollPeriod) {
+    if (pollAcc_ >= pollPeriod()) {
         pollAcc_ = 0;
         if (autopoll_ && adb_ && adb_->srqPending() && pending_.size() < 2) {
             // Poll only a device that actually has data pending. The
@@ -623,7 +635,7 @@ void Egret::tick(int cpuCycles) {
         }
     }
 
-    if (quiet_ > 0) quiet_ -= cpuCycles;
+    quiet_ = std::max(quiet_ - cpuCycles, 0);
 
     // NO unilateral retraction of an initiated packet (2026-07-17). Once
     // initiation puts the attention byte on the wire, the host's level-1

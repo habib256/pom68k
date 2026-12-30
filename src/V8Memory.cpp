@@ -969,8 +969,9 @@ int V8Memory::cyclesToNextEvent() const {
     // 60.15 Hz tick, the VBL, the ASC drain and the SCC countdowns were
     // served at whichever flush came next — the Egret's (~27 cycles) or an
     // I/O access's. The firmware LLE stays the tightest clock; the HLE
-    // fallback keeps its historical batch (the house rule).
-    int best = egretLleOn_ ? egretLle_.cyclesToNextEvent() : 128;
+    // fallback answers for its own countdowns.
+    int best = egretLleOn_ ? egretLle_.cyclesToNextEvent()
+                           : egret_.cyclesToNextEvent();
     constexpr int64_t kNever = std::numeric_limits<int64_t>::max();
     // Each device's bound is a pure countdown: asked once, kept as an
     // absolute time on devClock_ until it passes or the device's access

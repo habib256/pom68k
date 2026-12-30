@@ -908,7 +908,8 @@ int Q605Memory::cyclesToNextEvent() const {
         if (need <= 0) return 1;
         return int((need + deviceHz - 1) / deviceHz);
     };
-    int best = cudaLleOn_ ? cudaLle_.cyclesToNextEvent() : 1;
+    int best = cudaLleOn_ ? cudaLle_.cyclesToNextEvent()
+                          : cuda_.cyclesToNextEvent();
     // The VIA's own bound (T1/T2 underflow, shift completion), in E ticks,
     // bridged through the accumulator tick() advances it with. The former
     // bound here was the NEXT E tick — always safe and saying nothing

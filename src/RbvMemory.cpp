@@ -534,10 +534,11 @@ uint8_t RbvMemory::peek8(uint32_t addr) const {
 // advances it with. The firmware MCU is asked every time (it moves with
 // every tick), and so is the cell engine of the floppy controller. Not here: the 5380 and
 // the pseudo-VIA have no timed event, the drives and the CD transport none
-// but through an access. The HLE of the MCU keeps its batch of 32 cycles.
+// but through an access.
 int RbvMemory::cyclesToNextEvent() const {
     int best = iici_ ? (adbVia_.lle() ? adbVia_.cyclesToNextEvent() : 32)
-                     : (egretLleOn_ ? egretLle_.cyclesToNextEvent() : 32);
+                     : (egretLleOn_ ? egretLle_.cyclesToNextEvent()
+                                     : egret_.cyclesToNextEvent());
     events_.take(Events::Via, best, [&] {
         return Events::cyclesFor(via_.cyclesToNextEvent(), viaAcc_, kViaHz, cpuHz_);
     });

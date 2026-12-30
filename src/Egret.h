@@ -74,6 +74,9 @@ public:
     uint8_t xcvrSession() const { return xcvr_ ? 0 : 1; }
 
     void tick(int cpuCycles);            // delays + RTC seconds
+    // Machine cycles to the next thing tick() does by itself: one tick of
+    // that length does what as many ticks of one cycle do (egret_test).
+    int cyclesToNextEvent() const;
 
     void setAdbBus(AdbBus* bus) { adb_ = bus; }
     void setSeconds(uint32_t s) { seconds_ = s; }
@@ -140,6 +143,9 @@ private:
     void queueError(uint8_t err, uint8_t pktType, uint8_t cmd);
     void loadNextByte();
     void releaseWire();                  // response done → idle bus
+    int pollPeriod() const {
+        return int(int64_t(pollRate_ ? pollRate_ : 11) * clockHz_ / 1000);
+    }
     int usToCycles(int us) const {
         return int(int64_t(us) * clockHz_ / 1000000);
     }

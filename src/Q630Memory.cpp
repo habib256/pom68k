@@ -862,7 +862,8 @@ void Q630Memory::tick(int cpuCycles) {
 }
 
 int Q630Memory::cyclesToNextEvent() const {
-    int best = cudaLleOn_ ? cudaLle_.cyclesToNextEvent() : 1;
+    int best = cudaLleOn_ ? cudaLle_.cyclesToNextEvent()
+                          : cuda_.cyclesToNextEvent();
     // The VIA's own bound (T1/T2 underflow, shift completion), in E ticks,
     // bridged through the accumulator tick() advances it with — not the
     // next E tick, the bound that is always safe and says nothing

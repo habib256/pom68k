@@ -14,8 +14,11 @@
 #include "Via6522.h"
 #include "Egret.h"
 #include "AdbBus.h"
+#include "SaveState.h"
 
+#include <algorithm>
 #include <cstdio>
+#include <random>
 #include <vector>
 
 namespace {
@@ -198,6 +201,64 @@ int main() {
         auto r = h.readReply();              // late host still gets it whole
         check(r.size() == 10 && r[0] == 0x01 && r[1] == 0x03,
               "late host reads the full packet");
+    }
+
+    // cyclesToNextEvent(): a board that sleeps until it finds the device as
+    // one that ticks every cycle does, for both flavours, over random host
+    // edges, SR traffic, commands and ADB input.
+    for (int cuda = 0; cuda < 2; cuda++) {
+        struct Side {
+            Via6522 via;
+            AdbBus adb;
+            Egret egret;
+            long ticks = 0;
+            explicit Side(bool c) : egret(via, c, 1000000) { egret.setAdbBus(&adb); egret.reset(); }
+            std::vector<uint8_t> state() {
+                std::vector<uint8_t> s;
+                sav::Writer w(s);
+                egret.visit(w);
+                s.push_back(via.srValue());
+                s.push_back(via.shiftPending());
+                return s;
+            }
+        };
+        Side one(cuda), far(cuda);
+        std::mt19937 rng(68 + cuda);
+        bool same = true;
+        for (int round = 0; round < 4000 && same; round++) {
+            const int n = rng() % 8 ? int(rng() % 400) : int(rng() % 60000);
+            for (int i = 0; i < n; i++) one.egret.tick(1);
+            one.ticks += n;
+            for (int left = n; left > 0; far.ticks++) {
+                const int step = std::min(left, far.egret.cyclesToNextEvent());
+                far.egret.tick(step);
+                left -= step;
+            }
+            const uint32_t what = rng(), v = rng();
+            const uint8_t cmd[] = { 0x01, uint8_t(v % 3 ? 0x1B : 0x01), uint8_t(v >> 8 & 3) };
+            for (Side* s : { &one, &far }) {
+                if (what % 5 == 0) {                 // a whole command
+                    const uint8_t idle = cuda ? 0x30 : 0x00;
+                    s->egret.portBChanged(idle);
+                    s->egret.portBChanged(idle ^ 0x20);
+                    for (uint8_t b : cmd) {
+                        s->via.write(Via6522::SR, b);
+                        s->egret.portBChanged(idle ^ 0x30);
+                        (void)s->via.read(Via6522::SR);
+                        s->egret.portBChanged(idle ^ 0x20);
+                    }
+                    s->egret.portBChanged(idle);
+                }
+                else if (what % 5 == 1) s->egret.portBChanged(uint8_t(v & 0x30));
+                else if (what % 5 == 2) (void)s->via.read(Via6522::SR);
+                else if (what % 5 == 3) s->adb.mouseMove(int(v % 7) - 3, 1);
+            }
+            same = one.state() == far.state();
+        }
+        std::printf("  %s: %ld ticks of one cycle, %ld to the next event\n",
+                    cuda ? "Cuda" : "Egret", one.ticks, far.ticks);
+        check(same, "cyclesToNextEvent(): the same device, tick for tick");
+        check(far.ticks * 20 < one.ticks, "cyclesToNextEvent(): far fewer ticks");
     }
 
     std::printf("%s\n", gFails ? "FAILED" : "PASSED");
