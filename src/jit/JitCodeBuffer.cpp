@@ -114,7 +114,12 @@ bool CodeBuffer::reserve(std::size_t bytes) {
     (void)n;
     return false;
 #elif defined(POM68K_JIT_MEM_WIN32)
-    void* p = VirtualAlloc(nullptr, n, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    // RWX first here too (CodeBuffer::unified): a flip covers the whole buffer,
+    // twice a run compiled. A process under Arbitrary Code Guard is refused,
+    // and gets the strict W^X mapping.
+    void* p = VirtualAlloc(nullptr, n, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    unified_ = p != nullptr;
+    if (!p) p = VirtualAlloc(nullptr, n, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!p) return false;
 #else
     int flags = MAP_PRIVATE | MAP_ANONYMOUS;
