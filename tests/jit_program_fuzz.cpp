@@ -692,6 +692,7 @@ bool gExt = false;   // --ext: the wider template set (Gen::ext); changes every 
 bool gExt2 = false;  // --ext2: CAS2, MOVES, TAS, CINV/CPUSH, PFLUSH/PTEST (Gen::ext2)
 bool gLc040 = false; // --lc040: with --model 40 --fpu, FPU code on a 68LC040 (F-line, format $4)
 bool gFpExc = false;    // --fpexc: FPCR also arms FP exceptions (with --fpu)
+bool gFpMem = false;    // --fpmem: ... and what it moves to and from memory (Gen::fpuMemory)
 bool gSys = false;      // --sys: SR/USP/RTE/STOP system transitions (Gen::sys)
 bool gDcache = false;   // --dcache: the architectural 68040 caches (POM68K_040_DCACHE), both on
 bool gMmu = false;      // --mmu: identity translation through real tables (68030/68040)
@@ -1023,7 +1024,42 @@ public:
     // sources in every format but packed, FMOVE out to Dn/memory, FPCR
     // rounding and precision bits with every exception left disabled, and
     // FBcc/FScc on the result.
+    // --fpmem: what the FPU moves by (An)+, -(An) and relative to the PC,
+    // FMOVEM's lists and control registers, FMOVECR, every operation
+    void fpuMemory() {
+        std::vector<uint16_t> e;
+        const uint16_t an = uint16_t(r_.below(7)), fp = uint16_t(r_.below(8));
+        auto stepped = [&](bool store) {   // an operand, the two moving modes as likely as the others
+            const uint32_t k = r_.below(store ? 3 : 4);
+            if (k == 0) return uint16_t(0x18 | an);
+            if (k == 1) return uint16_t(0x20 | an);
+            if (k == 3) { e.push_back(uint16_t(r_.below(0x40) * 2)); return uint16_t(0x3A); }
+            return control(e);
+        };
+        static const uint16_t fmt[6] = {0, 1, 2, 4, 5, 6};
+        switch (r_.below(6)) {
+        case 0: { const uint16_t m = stepped(false); emit(0xF200 | m, {uint16_t(0x4000 | fmt[r_.below(6)] << 10 | fp << 7 | r_.below(128))}, e); break; }
+        case 1: { const uint16_t m = stepped(true); emit(0xF200 | m, {uint16_t(0x6000 | fmt[r_.below(6)] << 10 | fp << 7)}, e); break; }
+        case 2: {                    // FMOVEM.X list
+            const bool store = r_.chance(500);
+            uint16_t m = stepped(true), mode = 2;
+            if ((m & 0x38) == (store ? 0x18 : 0x20)) m = uint16_t(0x10 | an);
+            if ((m & 0x38) == 0x20) mode = 0;
+            emit(0xF200 | m, {uint16_t((store ? 0xE000 : 0xC000) | mode << 11 | (r_.w() & 0xFF))}, e);
+            break;
+        }
+        case 3: {                    // FMOVEM.L FPCR/FPSR/FPIAR (stores; loads of the last two)
+            const bool store = r_.chance(600);
+            const uint16_t m = stepped(true), l = uint16_t(1 + r_.below(store ? 7 : 3));
+            emit(0xF200 | m, {uint16_t((store ? 0xA000 : 0x8000) | l << 10)}, e);
+            break;
+        }
+        case 4: emit(0xF200, {uint16_t(0x5C00 | fp << 7 | r_.below(64))}); break;                      // FMOVECR
+        default: emit(0xF200, {uint16_t(r_.below(8) << 10 | fp << 7 | r_.below(128))}); break;         // any operation
+        }
+    }
     void fpu() {
+        if (gFpMem && r_.chance(450)) { fpuMemory(); return; }
         static const uint8_t ops[] = {
             0x00, 0x01, 0x03, 0x04, 0x18, 0x1A, 0x20, 0x21, 0x22, 0x23, 0x24,
             0x25, 0x26, 0x27, 0x28, 0x38, 0x3A, 0x40, 0x41, 0x44, 0x45, 0x58,
@@ -2057,6 +2093,7 @@ int main(int argc, char** argv) {
         else if (a == "--lc040") gLc040 = true;
         else if (a == "--sys") gSys = true;
         else if (a == "--fpexc") gFpu = gFpExc = true;
+        else if (a == "--fpmem") gFpu = gFpMem = true;
         else if (a == "--savestate") gSave = true;
         else if (a == "--dcache") {
             // The fork's architectural 68040 cache model is not on Dirk

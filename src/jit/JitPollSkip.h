@@ -36,6 +36,11 @@ struct PollLoop {
     int length = 0;        // instructions in a turn, 0: not such a loop
     int counter = -1;      // DBcc's register
 
+    // The opcodes of the read a turn starts with
+    static bool reads(uint16_t op) {
+        return (op & 0xFFC0) == 0x0800 || (op & 0xF1C0) == 0x0100 || (op & 0xFFC0) == 0x4A00 ||
+               (op & 0xF1C0) == 0x1000 || (op & 0xFFC0) == 0x0C00;
+    }
     template <class Word> bool decode(uint32_t head, uint32_t next, Word&& word) {
         length = 0;
         counter = -1;
@@ -87,7 +92,16 @@ struct PollLoop {
 // `done`: the instructions of this window so far, that one included.
 inline uint32_t CpuSeam::pomPollSkip(uint32_t done, int64_t clockTarget) {
     PomPoll& p = pomPoll;
-    if (reg.prev_pc0 != p.head) [[likely]] { p.head = reg.prev_pc0; p.seen = 0; return 0; }
+    if (reg.prev_pc0 != p.head) [[likely]] { p.head = reg.prev_pc0; p.seen = 0; p.turns = 0; return 0; }
+    // An instruction no such loop starts with, met again and again: not looked
+    // at until another one comes between (a program's own loop that leaves one
+    // instruction a turn to Moira paid all of the below each time)
+    if (p.turns == PomPoll::kNever) [[likely]] return 0;
+    if (++p.turns == 4) {
+        u16 op = 0;
+        if (pomPollWord(p.head, op) && !PollLoop::reads(op)) { p.turns = PomPoll::kNever; return 0; }
+        p.turns = 0;
+    }
     const u16 sr = getSR();
     const PomPoll::Time now{clock, *pomPeriphClock, budget.accumulated, budget.stalled};
     int counter = -1;

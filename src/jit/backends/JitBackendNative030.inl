@@ -6,9 +6,8 @@
 // hosts (AArch64, x86-64): NativeBackend's guest policy for the 68030. There is no
 // direct030: an instruction outside the runs is Moira's handler
 // (CpuSeam::pomDirectExecute), under the engine's direct window loop.
-// `auto`'s choice on AArch64 (kAutoFamilies, CHANGELOG 2026-12-28), where the 68030 then runs the
-// engine by default; on x86-64 POM68K_JIT_BACKEND=native030 with
-// POM68K_CPU_ENGINE=jit asks for it.
+// `auto`'s choice on both (kAutoFamilies; CHANGELOG 2026-12-28 and 2026-12-30),
+// where the 68030 then runs the engine by default.
 //
 // A run holds register instructions, LEA, data reads and writes through the
 // emulated data cache (MOVE, MOVEM, CLR, the ALU both ways, PEA, LINK.W,
@@ -85,14 +84,11 @@ struct Guest030 {
         "x86-64 — 68030, its runs and loops compiled to host code";
 #endif
     static constexpr uint32_t kFamilies = kGuest68030;
-    // Measured faster than the interpreter on nine boards, on the M4 only
-    // (CHANGELOG 2026-12-28): on x86-64, on request until a real host has
-    // measured it
-#if defined(__aarch64__)
+    // Measured faster than the interpreter on nine boards on the M4
+    // (CHANGELOG 2026-12-28), and on eight computing programs on an x86-64
+    // host (an EPYC 7763: 1.5 to 4.4 times; jit_bench_compute, CI run
+    // 52776690130)
     static constexpr uint32_t kAutoFamilies = kGuest68030;
-#else
-    static constexpr uint32_t kAutoFamilies = 0;
-#endif
     static constexpr bool kDirectSteps = false;
     static constexpr bool kHasData = false;
     static constexpr bool kICache = true;

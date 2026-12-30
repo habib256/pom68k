@@ -131,6 +131,26 @@ if(POM68K_JIT_NATIVE040)
              WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
     set_tests_properties(jit_lockstep_030_native030_test PROPERTIES LABELS "jit;m030;unit" TIMEOUT 1800
                          ENVIRONMENT "POM68K_JIT_BACKEND=native030;POM68K_JIT_HOT=1;POM68K_JIT_LOCKSTEP_BUDGET=8192;POM68K_JIT_LOCKSTEP_FINE_AT=110000")
+    # The FPU's instructions in the runs (JitBackendNativeFpu.inl), and their
+    # arithmetic (JitFpu.h) against Moira's
+    add_executable(jit_fpu_test tests/jit_fpu_test.cpp)
+    target_link_libraries(jit_fpu_test PRIVATE pom68k_core)
+    add_test(NAME jit_fpu_test COMMAND jit_fpu_test)
+    set_tests_properties(jit_fpu_test PROPERTIES LABELS "jit;m030;m040;unit" TIMEOUT 1800)
+    add_test(NAME jit_program_fuzz_030_native030_fpu_test COMMAND jit_program_fuzz --model 30 --batch --icache
+             --fpmem --fullext --mmu --seeds 1500)
+    add_test(NAME jit_program_fuzz_030_native030_fpexc_test COMMAND jit_program_fuzz --model 30 --batch --icache
+             --fpmem --fpexc --smc --savestate --irq-timed --slices 100 --seeds 500)
+    set_tests_properties(jit_program_fuzz_030_native030_fpu_test jit_program_fuzz_030_native030_fpexc_test PROPERTIES
+                         LABELS "jit;m030;unit" TIMEOUT 600
+                         ENVIRONMENT "POM68K_JIT_BACKEND=native030;POM68K_JIT_HOT=1;FUZZ_CACR_FLUSH=0")
+    add_test(NAME jit_program_fuzz_040_native040_fpu_test COMMAND jit_program_fuzz --model 40 --batch
+             --fpmem --fullext --mmu --seeds 1500)
+    add_test(NAME jit_program_fuzz_040_native040_fpexc_test COMMAND jit_program_fuzz --model 40 --batch
+             --fpmem --fpexc --smc --savestate --irq-timed --slices 100 --seeds 500)
+    set_tests_properties(jit_program_fuzz_040_native040_fpu_test jit_program_fuzz_040_native040_fpexc_test PROPERTIES
+                         LABELS "jit;m040;unit" TIMEOUT 600
+                         ENVIRONMENT "POM68K_JIT_BACKEND=native040;POM68K_JIT_HOT=1")
     # Each other 68030 board's deadline and memory map under it
     foreach(board IN ITEMS iici lc3 iivx pb170 pb180 duo230 se30 iifx)
         add_test(NAME jit_lockstep_board_${board}_native030_test COMMAND jit_lockstep_board_test ${board} 2000000
@@ -149,6 +169,11 @@ else()
         "jit_program_fuzz_030_native030_debt_test\tunit,jit,m030,asset-none,host-native,scope-engine,tier-daily\n"
         "jit_program_fuzz_030_native030_mmu_test\tunit,jit,m030,asset-none,host-native,scope-engine,tier-daily\n"
         "jit_program_fuzz_030_native030_tinybuf_test\tunit,jit,m030,asset-none,host-native,scope-engine,tier-daily\n"
+        "jit_fpu_test\tunit,jit,m030,m040,asset-none,host-native,scope-engine,tier-daily\n"
+        "jit_program_fuzz_030_native030_fpu_test\tunit,jit,m030,asset-none,host-native,scope-engine,tier-daily\n"
+        "jit_program_fuzz_030_native030_fpexc_test\tunit,jit,m030,asset-none,host-native,scope-engine,tier-daily\n"
+        "jit_program_fuzz_040_native040_fpu_test\tunit,jit,m040,asset-none,host-native,scope-engine,tier-daily\n"
+        "jit_program_fuzz_040_native040_fpexc_test\tunit,jit,m040,asset-none,host-native,scope-engine,tier-daily\n"
         "jit_lockstep_030_native030_test\tunit,jit,m030,asset-required,host-native,scope-engine,tier-full\n"
         "jit_lockstep_board_iici_native030_test\tunit,jit,m030,asset-required,host-native,scope-engine,tier-full\n"
         "jit_lockstep_board_lc3_native030_test\tunit,jit,m030,asset-required,host-native,scope-engine,tier-full\n"

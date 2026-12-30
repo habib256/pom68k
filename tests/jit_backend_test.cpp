@@ -1023,15 +1023,11 @@ int main() {
         for (uint32_t fam : { jit::kGuest68000, jit::kGuest68020 })
             check(!std::strcmp(jit::selectBackend("auto", fam)->name(), "threaded"),
                   "auto on a 68000 or a 68020 stays on threaded");
-        // On the 68030, native030 where a real host measured it: AArch64.
-#if defined(__aarch64__)
+        // On the 68030, native030 where it is built (both hosts measured).
         const bool have030 = !std::strcmp(jit::selectBackend("native030", jit::kGuest68030)->name(), "native030");
-#else
-        const bool have030 = false;
-#endif
         check(!std::strcmp(jit::selectBackend("auto", jit::kGuest68030)->name(),
                            have030 ? "native030" : "threaded"),
-              "auto on a 68030 is native030 on AArch64, threaded elsewhere");
+              "auto on a 68030 is native030 where usable, threaded elsewhere");
     }
     // The history of this check IS the safety story. Before 2026-07-30 an
     // explicit x64 on a 68030 was honoured with no 030 semantics behind it,

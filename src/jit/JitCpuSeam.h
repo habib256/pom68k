@@ -323,7 +323,8 @@ public:
     struct PomPoll {          // the CPU as the last turn's read left it
         u32 head = 1, next = 0, done = 0, length = 0, r[16] = {};
         u16 sr = 0;
-        u8 seen = 0, ipl = 0, icounter = 0, dcounter = 0;
+        u8 seen = 0, ipl = 0, icounter = 0, dcounter = 0, turns = 0;   // turns: looked at since `head`, kNever: no loop's read
+        static constexpr u8 kNever = 0xFF;
         struct Time { i64 clock = 0, periph = 0; int accumulated = 0, stalled = 0; } at[4];   // newest first
     } pomPoll;
     bool pomDeviceLoad = false;                  // a direct step was a load outside plain memory

@@ -35,6 +35,7 @@
         uint8_t immWords = 0, cycles = 0;
         bool wide = false;           // Load: ADDA, SUBA (no flags)
         bool wb = false;             // Rmw: the core's writeOp() (writeBuffer)
+        bool last = false;           // Move: CLR, whose store comes after its prefetch
         bool signedOp = false;       // Calc, .W: MULS, DIVS
         bool push = false;           // Jump: JSR
         bool trap = false;           // Jump: an A-line opcode, to its handler
@@ -166,6 +167,19 @@
         }
         if (const int sz = stdSize(op); sz && (op & 0xFF00) == 0x4A00 && read) {
             x.kind = K::Load; x.load = Op::LdTst; x.size = uint8_t(sz); x.cycles = uint8_t(6 + slow);
+            return true;
+        }
+        // TST.W, TST.L An
+        if (const int sz = stdSize(op); sz > 1 && (op & 0xFF38) == 0x4A08) {
+            x.kind = K::Calc; x.sub = 4; x.size = uint8_t(sz); x.from = 0; x.sm = 0xFF; x.cycles = 2;
+            return true;
+        }
+        // CLR (no read), NEG, NOT
+        if (const int sz = stdSize(op); sz && mem && ((op & 0xFF00) == 0x4200 || (op & 0xFF00) == 0x4400 || (op & 0xFF00) == 0x4600)) {
+            x.size = uint8_t(sz); x.from = 1; x.cycles = uint8_t(8 + slow);
+            if ((op & 0xFF00) == 0x4200) { x.kind = K::Move; x.dm = sc; x.dr = uint8_t(sreg); x.sm = 0xFF; x.last = true; return true; }
+            x.kind = K::Rmw; x.wb = true;
+            x.sub = (op & 0xFF00) == 0x4400 ? 5 : 6;
             return true;
         }
         if (const int sz = stdSize(op); sz && (op & 0xF000) == 0x5000 && mem) {
@@ -386,7 +400,7 @@
     }
 
     // Registers alone, and nothing that can fail: no auxProof()
-    static bool certain(const Aux& x) { return fpAux(x) ? fpCertain(x) : x.kind == Aux::Kind::Calc && x.sub < 3 && x.from != 2; }
+    static bool certain(const Aux& x) { return fpAux(x) ? fpCertain(x) : x.kind == Aux::Kind::Calc && x.sub != 3 && x.from != 2; }
 
     // 0: refused, nothing changed. A jump: 1 << 32 | its target
     static uint64_t auxProof(CpuSeam* c, const Aux* xp, const uint8_t* code) {
@@ -412,7 +426,7 @@
             case K::Calc: {
                 // a divide by zero traps, an overflow leaves its own flags
                 CalcOut out;
-                return x.sub < 3 || calc(r, x, x.from == 2 ? t.v : x.from ? x.imm : r.d[x.sr], out);
+                return x.sub != 3 || calc(r, x, x.from == 2 ? t.v : x.from ? x.imm : r.d[x.sr], out);
             }
             case K::Jump:
                 if (x.trap) {
@@ -471,6 +485,7 @@
                 auxWrite(c, t.d, t.dea, 4, t.ea);
                 return;
             case K::Calc: {
+                if (x.sub == 4) { jit::moveFlags(r, size, r.a[x.sr]); return; }
                 uint32_t v = x.from ? x.imm : r.d[x.sr];
                 if (x.from == 2) { v = auxTake(c, t.ea, x.size, t.p); stepped(x.src); }
                 if (x.sub < 2) {
@@ -556,6 +571,8 @@
                 stepped(x.src);
                 uint32_t v;
                 if (x.sub <= 1) v = addsub(r, x.sub == 1, size, by, old);
+                else if (x.sub == 5) v = addsub(r, true, size, old, 0);   // NEG
+                else if (x.sub == 6) jit::moveFlags(r, size, v = ~old);          // NOT, a byte's high bits in the buffer
                 else { v = x.sub == 2 ? old & by : x.sub == 3 ? old | by : old ^ by; jit::moveFlags(r, size, v); }
                 // (a byte's carry stays in the buffer, as Moira::addsub() returns it)
                 if (x.wb) c->pomDirectSetWriteBuffer(uint16_t(size == 4 ? v >> 16 : v));
@@ -602,7 +619,7 @@
         it.d.op = Op::Aux; it.d.words = uint8_t(words); it.d.cycles = x.cycles; it.d.size = x.size;
         it.fetches = words;
         it.extra = x.src.penalty + x.dst.penalty;
-        it.fclData = x.kind == K::Bit || x.kind == K::Rmw || x.kind == K::SrPush || x.kind == K::Pea || (x.kind == K::Move && x.dm == 4);
+        it.fclData = x.kind == K::Bit || x.kind == K::Rmw || x.kind == K::SrPush || x.kind == K::Pea || (x.kind == K::Move && (x.dm == 4 || x.last));
         const bool reads = x.kind != K::Lea && x.kind != K::Pea && x.kind != K::Jump && (x.sm != 0xFF || (x.kind == K::SrSet && x.sub));
         const bool stores = x.kind == K::Move || x.kind == K::SrPush || x.kind == K::Pea || x.kind == K::Bit || x.kind == K::Rmw;
         it.stores = stores || x.push;
