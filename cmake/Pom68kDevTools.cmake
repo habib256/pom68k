@@ -39,13 +39,11 @@ target_link_libraries(jit_bench_lcii PRIVATE pom68k_core)
 # ratios comparable without mistaking time-to-Finder for throughput.
 add_executable(jit_bench_plus EXCLUDE_FROM_ALL tests/jit_bench_plus.cpp)
 target_link_libraries(jit_bench_plus PRIVATE pom68k_core)
-add_executable(jit_bench_macii EXCLUDE_FROM_ALL tests/jit_bench_macii.cpp)
-target_link_libraries(jit_bench_macii PRIVATE pom68k_core)
-
-# The same comparison on a program that computes, without a ROM: what a CI
-# runner can measure (tests/compute/build.sh compiles the guest side).
-add_executable(jit_bench_compute EXCLUDE_FROM_ALL tests/jit_bench_compute.cpp)
-target_link_libraries(jit_bench_compute PRIVATE pom68k_core)
+# (jit_bench_compute: on programs that compute, without a ROM, for a CI runner)
+foreach(t jit_bench_macii jit_bench_compute)
+    add_executable(${t} EXCLUDE_FROM_ALL tests/${t}.cpp)
+    target_link_libraries(${t} PRIVATE pom68k_core)
+endforeach()
 
 # A/B protocol (docs/MEASURING.md § R2): "below the noise floor there is
 # no claim" needs the floor to be a NUMBER, and one that was measured on
@@ -92,12 +90,9 @@ target_link_libraries(replay_bench_lcii PRIVATE pom68k_core)
 # All dev tools below are EXCLUDE_FROM_ALL — not built by `make`/`ctest`
 # (each relinks the core with LTO = slow); build on demand by name,
 # e.g. `make q605_trace`.
-add_executable(sony_trace EXCLUDE_FROM_ALL tests/sony_trace.cpp)
-target_link_libraries(sony_trace PRIVATE pom68k_core)
-
-# Dev tools (not gates) on the LC II: the real-ROM boot trace (O6 machine)
-# and the .Sony give-up trace (TODO §1 boosted-030 mount bug).
-foreach(t lcii_trace lcii_sony_trace)
+# sony_trace, and on the LC II the real-ROM boot trace (O6 machine) and the
+# .Sony give-up trace (TODO §1 boosted-030 mount bug).
+foreach(t sony_trace lcii_trace lcii_sony_trace)
     add_executable(${t} EXCLUDE_FROM_ALL tests/${t}.cpp)
     target_link_libraries(${t} PRIVATE pom68k_core)
 endforeach()

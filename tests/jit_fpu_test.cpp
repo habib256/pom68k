@@ -7,7 +7,7 @@
 // ones, few-bit ones (ties, exact results), the edges of each format, zeros,
 // infinities, NaNs, denormals, unnormals. Each function must also take the
 // ordinary operands itself, or it would prove nothing.
-#include "jit/JitFpu.h"
+#include "jit/backends/JitFpu.h"
 
 #include <cstdio>
 #include <cstring>
