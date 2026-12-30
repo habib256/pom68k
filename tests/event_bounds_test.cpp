@@ -82,6 +82,9 @@ template <class Memory> void access(Memory& a, Memory& b, const Map& at, Random&
 
 template <class Make> void board(const char* name, const Map& at, Make make, bool transceiver = false) {
     auto lump = make(), fine = make();
+    // A power manager takes the host's clock when it is built: not on the
+    // same second for both, now and then.
+    if constexpr (requires { lump->setRtcSeconds(0); }) { lump->setRtcSeconds(0xB0000000); fine->setRtcSeconds(0xB0000000); }
     // The ADB transceiver's byte model, which stands in without the firmware
     // dump, keeps a cadence and no time: its board promises a batch, no more.
     if constexpr (requires { lump->adbVia().lle(); }) {
