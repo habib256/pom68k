@@ -10,7 +10,7 @@
 // Moira's own functions. Gate: jit_fpu_test, bit for bit against them.
 #pragma once
 
-#include "FPU/FPU.h"
+#include "Moira.h"
 #include "FPU/Wide.h"
 
 #include <bit>

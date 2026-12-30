@@ -1567,7 +1567,9 @@ where the JIT was slower than the interpreter, and a sieve.
 - **Their arithmetic** (`JitFpu.h`) is integer arithmetic for ordinary numbers
   rounded to nearest, at the three precisions; anything else (a NaN, an
   infinity, a denormal, an overflow, another rounding) goes to Moira's own
-  functions. It never estimates: a result is exact or refused.
+  functions. It never estimates: a result is exact or refused. It uses Moira's
+  128-bit integers, so `docs_test` now lets `src/jit/backends/` include
+  `FPU/Wide.h` besides `Moira.h`.
 - **CLR, NEG and NOT** on an operand in the 68020's full format, and TST An:
   the sieve's inner loop, and a compiler's null test.
 - **The wait loops' check** (`pomPollSkip()`) cost up to a tenth of a program

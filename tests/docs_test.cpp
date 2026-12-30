@@ -2814,7 +2814,11 @@ int main() {
                 const std::string include = line.substr(first + 1, last - first - 1);
                 const auto target = (entry.path().parent_path() / include).lexically_normal();
                 const auto relative = target.lexically_relative(root).generic_string();
-                check(include == "Moira.h" ||
+                // Moira's 128-bit integers, which Moira.h does not carry, for
+                // the backends' arithmetic (backends/JitFpu.h)
+                const bool wide = include == "FPU/Wide.h" &&
+                                  entry.path().parent_path() == root / "backends";
+                check(include == "Moira.h" || wide ||
                           (relative.rfind("../", 0) != 0 && fs::exists(target)),
                       entry.path().string() + ": portable JIT include " + include);
             }
