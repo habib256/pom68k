@@ -1578,11 +1578,11 @@ where the JIT was slower than the interpreter, and a sieve.
 - **`native030` is `auto`'s choice on x86-64**, measured on a real host.
 - **Windows x86-64 builds have both native backends.** The emitter meets C++
   at two places, which now make Win64's calls. This reverses the decision of
-  2026-09-07 (`POM68K_JIT.md`, "Windows"). Their code buffer is one
-  read-write-execute mapping there too, as on Linux, with the strict mapping
-  where the system refuses it: changing the whole buffer's protection twice for
-  each run compiled took `jit_program_fuzz_040_native040_tinybuf_test` past its
-  300 s (run 52827495434).
+  2026-09-07 (`POM68K_JIT.md`, "Windows"). `jit_program_fuzz` compares the
+  whole RAM at each slice there (its write tracking is POSIX's), 200 times
+  slower than here: the `tinybuf` gate has 1 800 s instead of 300. One
+  read-write-execute code buffer, as on Linux, was tried for it and dropped:
+  6 % beside the portable gates of the same two runs, which is noise.
 
 **Speed**, M4, medians of three, times the interpreter's:
 

@@ -61,11 +61,11 @@ if(POM68K_JIT_NATIVE040)
     # shared prologue and tails again (commons()); the set fails unless it
     # did. 7 s alone on the x86-64 host (2026-12-23) and on the M4, 67 s there
     # under the whole-RAM compare (FUZZ_FULL_COMPARE=1), which a loaded host
-    # took past 120 s; a drop that forgets the shared code crashes within its
+    # took past 120 s and Windows always does, past 300 s; a drop that forgets the shared code crashes within its
     # first seeds
     add_test(NAME jit_program_fuzz_040_native040_tinybuf_test COMMAND jit_program_fuzz --model 40 --batch
              --codebytes 8192 --ext --mmu --slices 50 --seeds 3000)
-    set_tests_properties(jit_program_fuzz_040_native040_tinybuf_test PROPERTIES LABELS "jit;unit" TIMEOUT 300
+    set_tests_properties(jit_program_fuzz_040_native040_tinybuf_test PROPERTIES LABELS "jit;unit" TIMEOUT 1800
                          ENVIRONMENT "POM68K_JIT_BACKEND=native040;POM68K_JIT_HOT=1")
     add_test(NAME jit_lockstep_native040_test COMMAND jit_lockstep_test WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
     set_tests_properties(jit_lockstep_native040_test PROPERTIES ENVIRONMENT "POM68K_JIT_BACKEND=native040" TIMEOUT 1800)
