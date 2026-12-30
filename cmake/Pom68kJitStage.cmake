@@ -30,8 +30,8 @@ endif()
 # (src/jit/backends/JitBackendNative040.inl), on an AArch64 or x86-64
 # TARGET (on macOS, CMAKE_OSX_ARCHITECTURES: an x86_64 tree configured on
 # an Apple Silicon host is an x86-64 build), outside the portable-only
-# configurations and Windows (the x86-64 emitter follows System V's calls),
-# the Universal macOS build included. Its gates follow the same switch
+# configurations, the Universal macOS build included; on Windows for x86-64
+# alone (the x86-64 emitter makes both conventions' calls). Its gates follow the same switch
 # (Pom68kJitNativeGates.cmake).
 set(POM68K_JIT_NATIVE040 OFF)
 set(pom68k_target_arch "${CMAKE_SYSTEM_PROCESSOR}")
@@ -42,7 +42,10 @@ endif()
 # which the sources choose as each is compiled)
 set(pom68k_foreign_arch "${pom68k_target_arch}")
 list(FILTER pom68k_foreign_arch EXCLUDE REGEX "^(aarch64|arm64|ARM64|x86_64|AMD64|amd64)$")
-if(POM68K_JIT AND NOT WIN32 AND NOT EMSCRIPTEN AND NOT POM68K_JIT_BACKENDS STREQUAL "threaded" AND
+if(WIN32 AND NOT pom68k_target_arch MATCHES "^(x86_64|AMD64|amd64)$")
+    set(pom68k_foreign_arch "${pom68k_target_arch}")
+endif()
+if(POM68K_JIT AND NOT EMSCRIPTEN AND NOT POM68K_JIT_BACKENDS STREQUAL "threaded" AND
    pom68k_target_arch AND NOT pom68k_foreign_arch)
     set(POM68K_JIT_NATIVE040 ON)
     list(APPEND POM68K_JIT_DEFS POM68K_JIT_NATIVE040)

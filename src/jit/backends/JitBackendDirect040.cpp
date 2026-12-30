@@ -26,7 +26,7 @@
 
 // Stage S5: native runs of direct040's instructions (AArch64 and x86-64
 // targets, cmake/Pom68kJitStage.cmake)
-#if defined(POM68K_JIT_NATIVE040) && (defined(__aarch64__) || defined(__x86_64__))
+#if defined(POM68K_JIT_NATIVE040) && (defined(__aarch64__) || defined(__x86_64__) || defined(_M_X64))
 #define POM68K_NATIVE040 1
 #include "../JitCodeBuffer.h"
 #include "../JitFpu.h"

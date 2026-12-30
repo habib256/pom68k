@@ -3,7 +3,8 @@
 //
 // ── native040's x86-64 emitter ──
 // Included by JitBackendNative040.inl inside NativeBackend's body, on
-// x86-64 hosts (System V: not Windows, cmake/Pom68kJitStage.cmake): the
+// x86-64 hosts (written for System V's calls; Win64's are made of them at
+// the two places where host code meets C++, callAbs() and commons()): the
 // members that turn a run's items into host code. The run's contract, its
 // compilation and its tables are that file's; this emitter follows the
 // AArch64 one (JitBackendNative040A64.inl) member for member, so that a
@@ -77,10 +78,23 @@
                           kHost = XReg::RBP, kSum = XReg::R15;
     static constexpr XReg T9 = XReg::R8, T10 = XReg::R9, T11 = XReg::R10, T12 = XReg::R11;
     static constexpr XReg kAddr = XReg::RSI, kRes = XReg::RAX;
-    static constexpr int32_t kXScratch = 0, kXTarget = 8, kXClock0 = 16, kXSum0 = 24, kXIdx = 32, kXPosts = 40, kXFrame = 56;
+    // [B] Microsoft, x64 calling convention: arguments in rcx, rdx, r8, r9, then
+    // the stack above 32 bytes the callee may write; rdi and rsi are the
+    // callee's to keep. Below the frame's slots, room for both (and no xmm
+    // register is used here). POM68K_JIT_WIN64_PROBE makes the same calls
+    // on a System V host, for a host that has no Windows to try them.
+#if defined(_WIN32) || defined(POM68K_JIT_WIN64_PROBE)
+    static constexpr bool kWin64 = true;
+#else
+    static constexpr bool kWin64 = false;
+#endif
+    static constexpr int32_t kXCalls = kWin64 ? 48 : 0;
+    static constexpr int kXPushes = kWin64 ? 8 : 6;
+    static constexpr int32_t kXScratch = kXCalls, kXTarget = kXCalls + 8, kXClock0 = kXCalls + 16, kXSum0 = kXCalls + 24,
+                             kXIdx = kXCalls + 32, kXPosts = kXCalls + 40, kXFrame = kXCalls + 56;
     // The common prologue's frame: rsp 0 mod 16 at every call out of a run
-    // or a tail (the return address, six pushes, the frame), the slots in it
-    static_assert((8 + 6 * 8 + kXFrame) % 16 == 0 && kXIdx + 4 <= kXPosts && kXPosts + 8 <= kXFrame,
+    // or a tail (the return address, the pushes, the frame), the slots in it
+    static_assert((8 + kXPushes * 8 + kXFrame) % 16 == 0 && kXIdx + 4 <= kXPosts && kXPosts + 8 <= kXFrame,
                   "native040's x86-64 frame");
 
     // rbx is the CpuSeam plus bias(): the data registers' middle, so that
@@ -107,7 +121,31 @@
         else a.movRI(r, v);
     }
     static void movImmKeepFlags(Asm& a, XReg r, uint32_t v) { a.movRI(r, v); }
-    static void callAbs(Asm& a, uint64_t fn) { a.movRI64(XReg::RAX, fn); a.callR(XReg::RAX); }
+    // A C++ function, its arguments in rdi, rsi, rdx, rcx, r8, r9
+    static void callAbs(Asm& a, uint64_t fn) {
+        a.movRI64(XReg::RAX, fn);
+        if constexpr (kWin64) {
+            a.movMR(Sz::Q, x64::mem(XReg::RSP, 32), XReg::R8); a.movMR(Sz::Q, x64::mem(XReg::RSP, 40), XReg::R9);
+            a.movRR(Sz::Q, XReg::R9, XReg::RCX); a.movRR(Sz::Q, XReg::R8, XReg::RDX);
+            a.movRR(Sz::Q, XReg::RDX, XReg::RSI); a.movRR(Sz::Q, XReg::RCX, XReg::RDI);
+        }
+#if defined(POM68K_JIT_WIN64_PROBE)
+        // Back to the host's own convention, the 32 bytes written as a
+        // Win64 callee may
+        Label& callee = *a.fresh();
+        Label& back = *a.fresh();
+        a.callL(callee); a.jmp(back);
+        a.bind(callee);
+        for (int i = 1; i <= 4; i++) a.movMI(Sz::Q, x64::mem(XReg::RSP, 8 * i), -1);
+        a.movRR(Sz::Q, XReg::RDI, XReg::RCX); a.movRR(Sz::Q, XReg::RSI, XReg::RDX);
+        a.movRR(Sz::Q, XReg::RDX, XReg::R8); a.movRR(Sz::Q, XReg::RCX, XReg::R9);
+        a.movRM(Sz::Q, XReg::R8, x64::mem(XReg::RSP, 40)); a.movRM(Sz::Q, XReg::R9, x64::mem(XReg::RSP, 48));
+        a.jmpR(XReg::RAX);
+        a.bind(back);
+#else
+        a.callR(XReg::RAX);
+#endif
+    }
 
     // The register file
     x64::Mem regAt(unsigned n) const { return cpuAt(L_.r + 4 * n); }
@@ -879,7 +917,12 @@
     Commons cm_;
     bool cmReady_ = false;
     // (`page`: the 68030's, the host bytes of the run's)
-    int (*enter_)(CpuSeam*, void*, const uint8_t* page) = nullptr;
+#if defined(POM68K_JIT_WIN64_PROBE)
+    using Enter = int (__attribute__((ms_abi)) *)(CpuSeam*, void*, const uint8_t* page);
+#else
+    using Enter = int (*)(CpuSeam*, void*, const uint8_t* page);
+#endif
+    Enter enter_ = nullptr;
     void commonsDropped() { cmReady_ = false; enter_ = nullptr; cm_ = {}; }
     // A run's code exists only in a buffer whose commons are placed (the
     // two are dropped together, dropAll()): enter_ is never null where a
@@ -899,11 +942,15 @@
         Label& exitStored = *a.fresh();
         Label& dueStored = *a.fresh();
         Label& ret0L = *a.fresh();
-        // enter: called, rsp is 8 mod 16; six pushes (48) and the frame (56)
-        // leave it 0 mod 16 at every call the run and the tails make (the
+        // enter: called, rsp is 8 mod 16; the pushes and the frame leave it
+        // 0 mod 16 at every call the run and the tails make (the
         // jumps between them push nothing). rsi is not touched before the jump.
         a.push(XReg::RBX); a.push(XReg::RBP); a.push(XReg::R12); a.push(XReg::R13);
         a.push(XReg::R14); a.push(XReg::R15);
+        if constexpr (kWin64) {
+            a.push(XReg::RDI); a.push(XReg::RSI);
+            a.movRR(Sz::Q, XReg::RDI, XReg::RCX); a.movRR(Sz::Q, XReg::RSI, XReg::RDX); a.movRR(Sz::Q, XReg::RDX, XReg::R8);
+        }
         a.aluRI(AOp::SUB, Sz::Q, XReg::RSP, kXFrame);
         a.leaRM(kCpu, x64::mem(XReg::RDI, bias()));
         Label& budgetL = *a.fresh();
@@ -941,6 +988,7 @@
 
         auto epilogue = [&] {
             a.aluRI(AOp::ADD, Sz::Q, XReg::RSP, kXFrame);
+            if constexpr (kWin64) { a.pop(XReg::RSI); a.pop(XReg::RDI); }
             a.pop(XReg::R15); a.pop(XReg::R14); a.pop(XReg::R13); a.pop(XReg::R12);
             a.pop(XReg::RBP); a.pop(XReg::RBX);
             a.ret();
@@ -1041,7 +1089,7 @@
         std::memcpy(at, asmBuf_.data(), a.size());
         if (!buf_.makeExecutable()) return false;
         cm_ = {at, at + limitL.bound, at + exitL.bound, at + ret0L.bound};
-        enter_ = reinterpret_cast<int (*)(CpuSeam*, void*, const uint8_t*)>(at);
+        enter_ = reinterpret_cast<Enter>(at);
         cmReady_ = true;
         cc_.commons++;
         if (afterDrop_) { cc_.commonsAfterDrop++; afterDrop_ = false; }
