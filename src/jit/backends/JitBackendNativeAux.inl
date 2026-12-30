@@ -25,7 +25,8 @@
         uint8_t penalty = 0;         // penaltyCycles()
     };
     struct Aux {
-        enum class Kind : uint8_t { None, Load, Move, Bit, Rmw, Cmpm, SrPush, SrSet, Lea, Jump, Calc, Pea };
+        enum class Kind : uint8_t { None, Load, Move, Bit, Rmw, Cmpm, SrPush, SrSet, Lea, Jump, Calc, Pea,
+                                    FpCalc, FpStore, FpCtrl, FpList, FpNop, FpBranch };   // JitBackendNativeFpu.inl
         Kind kind = Kind::None;
         Op load = Op::Replay;        // Load: the operation
         uint8_t size = 0, sub = 0, rx = 0;
@@ -42,6 +43,11 @@
         uint32_t pc0 = 0, next = 0;
         uint32_t lo = 0, hi = 0;     // what a store may not touch, from the run's host pointer
         uint32_t between = 1;        // Jump, 68030: pomNative030Target()'s
+        // The FPU's: FPn, the operand's format, FSxxx's and FDxxx's precision, the
+        // FPIAR written (68040); its operand when it is a constant
+        uint8_t fd = 0, fmt = 0, bits = 0;
+        bool fpiar = false;
+        moira::MFloat80 fk;
     };
     mutable std::deque<Aux> auxes_;  // the code holds their addresses, as links_
     struct AuxState {
@@ -53,6 +59,7 @@
     // The operation of an opcode, its extension words apart; false: not one of them
     static bool auxKind(uint16_t op, Aux& x) {
         using K = typename Aux::Kind;
+        if (fpLine(op)) { x.kind = K::FpNop; return true; }   // (fpPlan() says which)
         const unsigned smode = (op >> 3) & 7, sreg = op & 7, dreg = (op >> 9) & 7, opmode = (op >> 6) & 7;
         const uint8_t sc = eaCode(smode, sreg);
         const bool mem = eaMem(sc), read = mem || sc == 9 || sc == 10;
@@ -379,7 +386,7 @@
     }
 
     // Registers alone, and nothing that can fail: no auxProof()
-    static bool certain(const Aux& x) { return x.kind == Aux::Kind::Calc && x.sub < 3 && x.from != 2; }
+    static bool certain(const Aux& x) { return fpAux(x) ? fpCertain(x) : x.kind == Aux::Kind::Calc && x.sub < 3 && x.from != 2; }
 
     // 0: refused, nothing changed. A jump: 1 << 32 | its target
     static uint64_t auxProof(CpuSeam* c, const Aux* xp, const uint8_t* code) {
@@ -561,6 +568,7 @@
     // The whole instruction at `pc`, in its Item; false: not a run's
     bool auxPlan(const Words& mem, uint32_t pc, uint16_t op, Item& it) const {
         using K = typename Aux::Kind;
+        if (fpLine(op)) return fpPlan(mem, pc, op, it);
         Aux x;
         if (!auxKind(op, x)) return false;
         x.pc0 = pc;

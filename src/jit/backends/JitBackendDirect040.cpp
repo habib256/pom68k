@@ -29,6 +29,7 @@
 #if defined(POM68K_JIT_NATIVE040) && (defined(__aarch64__) || defined(__x86_64__))
 #define POM68K_NATIVE040 1
 #include "../JitCodeBuffer.h"
+#include "../JitFpu.h"
 #if defined(__aarch64__)
 #include "A64Asm.h"
 #else

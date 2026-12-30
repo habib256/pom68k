@@ -50,7 +50,7 @@
     }
     // x19-relative (fields before the clock, or past the hot block)
     static void ldrFar(Asm& a, unsigned rt, uint32_t off, int bytes) {
-        if (bytes == 1) a.ldrB(rt, 19, off); else if (bytes == 4) a.ldrW(rt, 19, off); else a.ldrX(rt, 19, off);
+        if (bytes == 1) a.ldrB(rt, 19, off); else if (bytes == 2) a.ldrH(rt, 19, off); else if (bytes == 4) a.ldrW(rt, 19, off); else a.ldrX(rt, 19, off);
     }
     static void strFar(Asm& a, unsigned rt, uint32_t off, int bytes) {
         if (bytes == 1) a.strB(rt, 19, off); else if (bytes == 4) a.strW(rt, 19, off); else a.strX(rt, 19, off);
@@ -821,9 +821,26 @@
         a.ldrLiteralX(9, fn);
         a.blr(9);
     }
+    // JitBackendNativeFpu.inl: what the FPU instructions of a run rest on, else to `refuse`
+    void fpGuard(Asm& a, int refuse) const {
+        ldrFar(a, 9, L_.fpcr, 4); a.ubfxW(9, 9, 8, 8);
+        ldrFar(a, 10, L_.fpTrap, 2); a.orrW(9, 9, 10);
+        ldrFar(a, 10, L_.fpReset, 1); a.orrW(9, 9, 10);
+        ldrFar(a, 10, L_.fpUnimp, 1); a.orrW(9, 9, 10);
+        a.cbnzW(9, refuse);
+    }
+    // FBcc's condition; one of the signaling half on a NaN posts BSUN: Moira's
+    void fpCond(Asm& a, unsigned cc, int yes, int refuse) const {
+        ldrFar(a, 9, L_.fpsr, 4);
+        if (cc & 0x10) { a.ubfxW(10, 9, 24, 1); a.cbnzW(10, refuse); }
+        a.ubfxW(9, 9, 24, 4);
+        a.movW(10, fpTruth(cc)); a.lsrVarW(10, 10, 9); a.ubfxW(10, 10, 0, 1);
+        a.cbnzW(10, yes);
+    }
     bool emit(Asm& a, const Run& s, const std::vector<Item>& items, bool loop, std::vector<PostRec>& posts) const {
         const int n = int(items.size());
         unsigned loopF = 0;
+        bool fpKnown = false;   // fpGuard() holds here
         std::vector<Stub> stubs;
         cold_.clear();
         coldNear_.clear();
@@ -930,12 +947,15 @@
             const DirectInstr& d = it.d;
             // charge()'s premise: 2 cycles at least (a shift's and a bit
             // field's come from their helpers: 6 and more)
-            if (d.op != Op::ShiftD && d.op != Op::BitFieldD && !terminator(d.op) && cyclesOf(s, it) < 2) return false;
+            const bool fp = it.aux && fpAux(*it.aux);   // (no cycle, no charge())
+            if (d.op != Op::ShiftD && d.op != Op::BitFieldD && !terminator(d.op) && !fp && cyclesOf(s, it) < 2) return false;
             a.bind(bodyL[size_t(i)]);
+            if (fp && !fpKnown) { fpGuard(a, refuse(i)); fpKnown = true; }
             if (d.op == Op::Aux) {
+                const uint64_t proof = fp ? reinterpret_cast<uint64_t>(&fpProof) : reinterpret_cast<uint64_t>(&auxProof);
                 if (!certain(*it.aux)) {
                     const int refuseL = refuse(i);
-                    auxCall(a, it, reinterpret_cast<uint64_t>(&auxProof));
+                    auxCall(a, it, proof);
                     a.cbzX(0, refuseL);
                 }
                 if constexpr (G::kICache) {
@@ -953,9 +973,10 @@
                     pens[size_t(i)] = pen;
                 }
                 dataCycles(a, it.dcyc);
-                auxCall(a, it, reinterpret_cast<uint64_t>(&auxMake));
+                if (it.aux->kind != Aux::Kind::FpNop) auxCall(a, it, fp ? fpMake(*it.aux) : reinterpret_cast<uint64_t>(&auxMake));
+                if (it.aux->kind == Aux::Kind::FpCtrl) fpKnown = false;
                 Post p = linearPost(i);
-                charge(a, stubs, d.cycles + (G::kICache ? 0u : unsigned(it.extra)), it.fetches, p);
+                if (!fp) charge(a, stubs, d.cycles + (G::kICache ? 0u : unsigned(it.extra)), it.fetches, p);
                 if (i == n - 1) { Stub st{a.label(), StubKind::Exit, p}; a.b(st.label); stubs.push_back(st); }
                 continue;
             }
@@ -1189,7 +1210,7 @@
                 if (back) { backPost = taken; }
             };
             auto takenEnd = [&](unsigned cycles) {
-                charge(a, stubs, cycles, 2, taken);
+                if (!fp) charge(a, stubs, cycles, 2, taken);
                 if (back) {
                     a.addImmW(21, 21, 1);
                     a.b(bodyL[0]);
@@ -1235,13 +1256,13 @@
             }
             // Bcc/BRA
             const int takenL = a.label();
-            cond(a, d.imm, takenL);
+            if (fp) fpCond(a, it.aux->sub, takenL, refuseL); else cond(a, d.imm, takenL);
             const Fetch before = fetch;
             if (!G::kICache || d.imm != 0) {
                 if constexpr (G::kICache) pens[size_t(i)] = fetches(a, s, fetch, it.pc0 + 4, it.fetches, [&] { return refuse(i, true); });
                 // not taken: .B prefetch (4), .W readExt + prefetch (6)
                 Post p = linearPost(i);
-                charge(a, stubs, d.op == Op::BccB ? 4 : 6, it.fetches, p);
+                if (!fp) charge(a, stubs, d.op == Op::BccB ? 4 : 6, it.fetches, p);
                 if (last) { Stub st{a.label(), StubKind::Exit, p}; a.b(st.label); stubs.push_back(st); }
                 else a.b(bodyL[size_t(i) + 1]);
             }

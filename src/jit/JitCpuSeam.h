@@ -370,7 +370,7 @@ public:
         u32 clock, r, pc, pc0, prevPc0, srT1, srT0, srS, srX, srN, srZ, srV, srC,
             regIpl, irc, ird, penalty, accumulated, stalled, ipl, fcl, readBuffer,
             writeBuffer, flags, fwHost, fwBase, fwLimit, fwNarrow, fwAtc, icounter, batchDeadline,
-            batchDue, target, dcounter, srM, srIpl;
+            batchDue, target, dcounter, srM, srIpl, fpcr, fpsr, fpReset, fpTrap, fpUnimp;
     };
     PomNativeLayout pomNativeLayout() const {
         const char* self = reinterpret_cast<const char*>(this);
@@ -383,7 +383,8 @@ public:
                 at(&fetchWindow.host), at(&fetchWindow.base), at(&fetchWindow.limit),
                 at(&fetchWindow.narrow), at(&fetchWindow.atc), at(&mmu.mmu040.icounter),
                 at(&pomBatchDeadline), at(&pomBatchDue), at(&pomDirectTarget),
-                at(&mmu.mmu040.dcounter), at(&reg.sr.m), at(&reg.sr.ipl)};
+                at(&mmu.mmu040.dcounter), at(&reg.sr.m), at(&reg.sr.ipl),
+                at(&fpu.fpcr), at(&fpu.fpsr), at(&fpu.resetState), at(&fpu.pendingTrap), at(&fpu.unimp.valid)};
     }
     // Everything a native run's data TLB entry was proved under, besides
     // the entry's own page: pomDirectProbe()'s memo conditions (the data

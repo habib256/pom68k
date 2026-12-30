@@ -1056,9 +1056,23 @@
         callAbs(a, fn);
     }
     static void auxRefused(Asm& a, Label& to) { a.testRR(Sz::Q, XReg::RAX, XReg::RAX); a.jcc(Cc::E, to); }
+    // The AArch64 emitter's
+    void fpGuard(Asm& a, Label& refuse) const {
+        a.aluMI(AOp::CMP, Sz::B, cpuAt(L_.fpcr + 1), 0); a.jcc(Cc::NE, refuse);
+        a.aluMI(AOp::CMP, Sz::W, cpuAt(L_.fpTrap), 0); a.jcc(Cc::NE, refuse);
+        a.aluMI(AOp::CMP, Sz::B, cpuAt(L_.fpReset), 0); a.jcc(Cc::NE, refuse);
+        a.aluMI(AOp::CMP, Sz::B, cpuAt(L_.fpUnimp), 0); a.jcc(Cc::NE, refuse);
+    }
+    void fpCond(Asm& a, unsigned cc, Label& yes, Label& refuse) const {
+        a.movzx(Sz::B, XReg::RCX, cpuAt(L_.fpsr + 3));   // (bits 31 to 28 are clear)
+        if (cc & 0x10) { a.testRI(Sz::L, XReg::RCX, 1); a.jcc(Cc::NE, refuse); }
+        a.movRI(XReg::RAX, fpTruth(cc)); a.shiftRCl(Sz::L, XReg::RAX, 5);
+        a.testRI(Sz::L, XReg::RAX, 1); a.jcc(Cc::NE, yes);
+    }
     bool emit(Asm& a, const Run& s, const std::vector<Item>& items, bool loop, std::vector<PostRec>& posts) const {
         const int n = int(items.size());
         unsigned loopF = 0;
+        bool fpKnown = false;   // fpGuard() holds here
         std::vector<XStub> stubs;
         cold_.clear();
         coldNear_.clear();
@@ -1136,12 +1150,15 @@
             const DirectInstr& d = it.d;
             // charge()'s premise: 2 cycles at least (a shift's and a bit
             // field's come from their helpers: 6 and more)
-            if (d.op != Op::ShiftD && d.op != Op::BitFieldD && !terminator(d.op) && cyclesOf(s, it) < 2) return false;
+            const bool fp = it.aux && fpAux(*it.aux);   // (no cycle, no charge())
+            if (d.op != Op::ShiftD && d.op != Op::BitFieldD && !terminator(d.op) && !fp && cyclesOf(s, it) < 2) return false;
             a.bind(*bodyL[size_t(i)]);
+            if (fp && !fpKnown) { fpGuard(a, refuse(i)); fpKnown = true; }
             if (d.op == Op::Aux) {
+                const uint64_t proof = fp ? reinterpret_cast<uint64_t>(&fpProof) : reinterpret_cast<uint64_t>(&auxProof);
                 if (!certain(*it.aux)) {
                     Label& refuseL = refuse(i);
-                    auxCall(a, it, reinterpret_cast<uint64_t>(&auxProof));
+                    auxCall(a, it, proof);
                     auxRefused(a, refuseL);
                 }
                 if constexpr (G::kICache) {
@@ -1157,9 +1174,10 @@
                     pens[size_t(i)] = pen;
                 }
                 dataCycles(a, it.dcyc);
-                auxCall(a, it, reinterpret_cast<uint64_t>(&auxMake));
+                if (it.aux->kind != Aux::Kind::FpNop) auxCall(a, it, fp ? fpMake(*it.aux) : reinterpret_cast<uint64_t>(&auxMake));
+                if (it.aux->kind == Aux::Kind::FpCtrl) fpKnown = false;
                 Post p = linearPost(i);
-                charge(a, stubs, d.cycles + (G::kICache ? 0u : unsigned(it.extra)), it.fetches, p);
+                if (!fp) charge(a, stubs, d.cycles + (G::kICache ? 0u : unsigned(it.extra)), it.fetches, p);
                 if (i == n - 1) exitStub(p);
                 continue;
             }
@@ -1391,7 +1409,7 @@
                 if (back) backPost = taken;
             };
             auto takenEnd = [&](unsigned cycles) {
-                charge(a, stubs, cycles, 2, taken);
+                if (!fp) charge(a, stubs, cycles, 2, taken);
                 if (back) {
                     a.aluRI(AOp::ADD, Sz::L, kIters, 1);
                     a.jmp(*bodyL[0]);
@@ -1433,13 +1451,13 @@
             }
             // Bcc/BRA
             Label& takenL = *a.fresh();
-            cond(a, d.imm, takenL);
+            if (fp) fpCond(a, it.aux->sub, takenL, refuseL); else cond(a, d.imm, takenL);
             const Fetch before = fetch;
             if (!G::kICache || d.imm != 0) {
                 if constexpr (G::kICache) pens[size_t(i)] = fetches(a, s, fetch, it.pc0 + 4, it.fetches, [&]() -> Label& { return refuse(i, true); });
                 // not taken: .B prefetch (4), .W readExt + prefetch (6)
                 Post p = linearPost(i);
-                charge(a, stubs, d.op == Op::BccB ? 4 : 6, it.fetches, p);
+                if (!fp) charge(a, stubs, d.op == Op::BccB ? 4 : 6, it.fetches, p);
                 if (last) exitStub(p);
                 else a.jmp(*bodyL[size_t(i) + 1]);
             }

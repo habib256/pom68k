@@ -216,8 +216,12 @@ private:
     static constexpr uint16_t kZeroLimit = 64;
     static constexpr uint32_t kZeroSkip = 256;
     static constexpr uint8_t kZeroLevels = 6;
-    // Development counters (an A/B switch, off: no cost)
+    // Development counters (-DPOM68K_NATIVE_STATS; off: no cost)
+#if defined(POM68K_NATIVE_STATS)
+    static constexpr bool kStats = true;
+#else
     static constexpr bool kStats = false;
+#endif
     static inline uint64_t opsLeft_[80] = {};
     static inline uint64_t opsZero_[80] = {};
     static inline std::unordered_map<uint32_t, uint64_t> zeroPc_;
@@ -892,6 +896,7 @@ private:
 
     bool compileRun(CpuSeam& cpu, const Words& mem, uint32_t pc0, RunRec& rec) {
         Snap& sn = rec.snap;
+        fpu_ = cpu.hasInternalFPU() ? 2 : cpu.hasExternalFPU() ? 1 : 0;
         // Decode from the window, as far as the run goes
         std::vector<Item> items;
         uint32_t pc = pc0;
@@ -1025,6 +1030,7 @@ private:
 #include "JitBackendNative030Common.inl"
 #include "JitBackendNative040Common.inl"
 #include "JitBackendNativeAux.inl"
+#include "JitBackendNativeFpu.inl"
 #if defined(__aarch64__)
 #include "JitBackendNative040A64.inl"
 #include "JitBackendNative030A64.inl"
