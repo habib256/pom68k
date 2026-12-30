@@ -227,8 +227,8 @@ from 2026-11-23, `POM68K_JIT=ON` again by default since 2026-12-10). The
 engine runs a family by default only where a backend measured faster than the
 interpreter and the family's tier is green under it (owner's ruling
 2026-12-10): the 68040, on `native040` (AArch64 and x86-64 hosts, since
-2026-12-25) or the portable `direct040` elsewhere, and the 68030, on
-`native030` (AArch64 hosts, since 2026-12-28; on request on x86-64); every
+2026-12-25; Windows included since 2026-12-30) or the portable `direct040` elsewhere, and the 68030, on
+`native030` (the same hosts: AArch64 since 2026-12-28, x86-64 since 2026-12-30); every
 other family runs the interpreter (the 68000 with its fetch window, `POM68K_JIT.md` § 2.2) until
 a measurement admits it. Only the gates in `cmake/pom68k_jit_admitted.tsv`
 register. `threaded` is always compiled and correct for every family;

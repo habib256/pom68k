@@ -207,7 +207,7 @@ Engine::Engine(CpuSeam& cpu, const MemoryHooks& mem, uint32_t guestFamily,
     // family's tier green under it (owner's ruling 2026-12-10, which also
     // ends ruling Q1 for any family that shows a gain). That is the 68040 on
     // every host (direct040 at least), and the 68030 where the backend in use
-    // declares it (native030 on AArch64, CHANGELOG 2026-12-28): elsewhere
+    // declares it (native030, CHANGELOG 2026-12-28 and 2026-12-30): elsewhere
     // that family has `threaded` alone, slower than its interpreter, which
     // is the one backend without a direct step. An explicit
     // POM68K_CPU_ENGINE still overrides this policy in either direction.

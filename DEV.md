@@ -2122,11 +2122,10 @@ engine needs inside the vendored core is in `extern/moira/POM68K_VENDOR.md`
   family's tier is green under it (owner's ruling 2026-12-10,
   `jit::Engine`'s constructor): today the 68040, on `native040` (stage S5,
   since 2026-12-25) or `direct040` where it is not built, and the 68030 on
-  AArch64, on `native030` (stage S6b, since 2026-12-28). Both native backends
-  are compiled for AArch64 and x86-64 targets outside Windows, each slice of
-  a Universal macOS build included. On
-  x86-64 `native030` is on request; there, and where it is not built, the
-  68030 starts on the interpreter (`threaded` measured 6.0 % slower,
+  `native030` (stage S6b, AArch64 since 2026-12-28, x86-64 since 2026-12-30).
+  Both native backends are compiled for AArch64 and x86-64 targets, each slice
+  of a Universal macOS build and Windows x86-64 included. Where `native030`
+  is not built, the 68030 starts on the interpreter (`threaded` measured 6.0 % slower,
   `CHANGELOG.md` 2026-12-11). The engine does not execute the 68000 or the
   68020 at all. An explicit `x64` or `a64`, the fork's generators, is an
   unknown backend and falls back to `auto`. On the fork (0.3.5's engine)
@@ -2178,7 +2177,7 @@ engine needs inside the vendored core is in `extern/moira/POM68K_VENDOR.md`
   68040 and is `auto`'s choice there where `native040` is not built or the
   host grants no executable memory; `native040` declares the 68040 and is
   `auto`'s choice there since 2026-12-25; `native030` declares the 68030 and
-  is `auto`'s choice there on AArch64 since 2026-12-28.
+  is `auto`'s choice there.
 - **…and what it is worth there**, because "wired" and "worth switching on"
   are not the same claim. On the current core, on the Quadra 605 bench in
   the release configuration, `direct040` took 18 to 22 % less time than the

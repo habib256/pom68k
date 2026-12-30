@@ -102,10 +102,12 @@ capture dates from POM68K 0.2, on the previous CPU core and its JIT.*
   messages are in English, and it quits by itself in another emulator. To
   remove the copy an earlier version left, see
   [Media and persistent files](#media-and-persistent-files).
-- **68030 Macs run accelerated by default on AArch64** (Apple Silicon,
-  Raspberry Pi, other ARM Linux hosts) through `native030`. On an M4 most of
-  them now start in about half the interpreter's time or less; the IIfx gains
-  less. On x86-64 it is on request, and Windows does not have it.
+- **68030 Macs run accelerated by default** through `native030`: on AArch64
+  (Apple Silicon, Raspberry Pi, other ARM Linux hosts) since 0.3.7, on x86-64,
+  Windows included, after it. On an M4 most of them start in about half the
+  interpreter's time or less; the IIfx gains less.
+- **Floating point is accelerated too** after 0.3.7: Speedometer's FPU
+  benchmarks on an LC II take a third of the interpreter's time on an M4.
 - **68040 Macs are faster too**, and the macOS package now includes
   `native040`: on the M4 a Centris 650 or a Quadra 630 starts in about a
   sixth of the interpreter's time.
@@ -665,14 +667,14 @@ The Moira interpreter is the reference for conformance. The accelerated
 engine is being rebuilt on Dirk Hoffmann's core one stage at a time
 ([`src/jit/POM68K_JIT.md`](src/jit/POM68K_JIT.md), `TODO.md`), and runs a CPU
 family by default only where a backend measured faster than the interpreter
-and that family's gates are green under it. Today that is the 68040, and on
-AArch64 hosts the 68030.
+and that family's gates are green under it. Today that is the 68040 and the
+68030.
 
 | Guest | Default engine | `auto` backend when the JIT runs | Also selectable |
 |---|---|---|---|
 | 68000 / 68020 | interpreter | none: the engine does not execute these families | — |
-| 68030 | JIT on AArch64 builds, interpreter elsewhere | `native030` on AArch64, `threaded` elsewhere (slower than the interpreter) | `native030` on x86-64 builds outside Windows; `threaded` |
-| 68040 | JIT | `native040` on AArch64 and x86-64 builds outside Windows, `direct040` elsewhere | `direct040`; `threaded` |
+| 68030 | JIT on AArch64 and x86-64 builds, interpreter elsewhere | `native030` on AArch64 and x86-64, `threaded` elsewhere (slower than the interpreter) | `threaded` |
+| 68040 | JIT | `native040` on AArch64 and x86-64, `direct040` elsewhere | `direct040`; `threaded` |
 
 `direct040` executes the 68040 instructions it knows directly against the
 interpreter's state, with the interpreter's cycle accounting, and hands every
@@ -682,16 +684,16 @@ configuration, `native040` takes 68 % less time than `direct040` over 3 000
 frames and 40 % less over 8 000 on the x86-64 host (22 December 2026), and
 took 66 % and 36 % less on the M4 (24 December 2026; 17 % less again over
 8 000 frames since 29 December); it is `auto`'s
-choice since 25 December 2026. It is not compiled into the Windows package,
-where an explicit request for it prints a warning and falls back to
-`auto`; the Universal macOS package has it since 29 December 2026. `threaded` is the portable floor, always compiled in.
+choice since 25 December 2026. The Universal macOS package has it since
+29 December 2026, and Windows builds since 30 December (the 0.3.7 package
+does not). `threaded` is the portable floor, always compiled in.
 
 `native030` does the same for the 68030, its instruction and data caches
 included. On an M4 it took 15 to 47 % less time than the interpreter,
 depending on the Macintosh and the length of the run (nine boards, 28 December
 2026), and on the LC II bench takes 60 to 67 % less since 29 December. It is
-on request on x86-64, where no real host has measured it yet, and absent from
-the Windows package.
+`auto`'s choice on x86-64 too since 30 December 2026, Windows builds included
+(the 0.3.7 packages have it on request there, and not on Windows).
 
 POM68K 0.3.5 ran 68030 and 68040 guests through native `a64` (AArch64) and
 `x64` (x86-64) code generators written for the previous CPU core, and

@@ -1642,7 +1642,7 @@ do not affect an injected session.
 | Variable | Default | Meaning |
 |---|---|---|
 | `POM68K_CPU_ENGINE` | 68040+68030 `jit`, others `interp` | explicit `interp` or `jit` overrides the per-family default (the GUI menu still switches live) |
-| `POM68K_JIT_BACKEND` | `auto` (68040: `native040` where built, else `direct040`; 68030: `native030` on AArch64, else `threaded`) | `auto` \| `threaded` \| `direct040` \| `native040` (AArch64, x86-64) \| `native030` (68030, AArch64 and x86-64; stage S6b) \| `x64` \| `a64` (the fork's, out of every build) |
+| `POM68K_JIT_BACKEND` | `auto` (68040: `native040` where built, else `direct040`; 68030: `native030` where built, else `threaded`) | `auto` \| `threaded` \| `direct040` \| `native040` (AArch64, x86-64) \| `native030` (68030, AArch64 and x86-64; stage S6b) \| `x64` \| `a64` (the fork's, out of every build) |
 | `POM68K_JIT_PROFILE` | `production` | coherent bundle: `production` = current fast conformant defaults; `conservative` = whole-instruction replay, no links/native 040-line shortcuts, paranoid revalidation; `instrumented` = production access paths plus paranoid validation, histograms and 040 native-hit counters, with links off. A leaf variable below always overrides the profile |
 | `POM68K_PERF_HOST_PROFILE` | host architecture | stable performance-policy identity written to metrics; use a named measured host such as `reference_x86_64` or `apple_m4` for wall-clock baselines, never one architecture-wide threshold |
 | `POM68K_JIT_METRICS_FILE` | unset | write the flat `pom68k.jit.metrics.v1` JSON artifact used by CI and fixed-cycle benches |
@@ -2064,44 +2064,26 @@ instruction is compiled at all.
 
 ---
 
-### Windows: `threaded` is the floor, by decision (2026-09-07)
+### Windows: the native backends since 2026-12-30
 
-The x86-64 emitter speaks the System V ABI, and `X64Backend::usable()`
-answers false on a Windows build, so an automatic Windows build resolves
-every family to `threaded`. The TODO of the time asked for a decision rather than a standing question,
-and the decision is: **`threaded` stays the Windows engine until a Win64 port
-is measured on a Windows host**, for three reasons that are about evidence,
-not effort.
+From 2026-09-07 `threaded` (then `direct040` for the 68040) was the Windows
+engine by decision, until a Win64 port was measured on a Windows host: the
+fork's generator followed System V's calls at every thunk, and the proof hosts
+were a Mac and a Linux box. Two things changed. `native040` and `native030`
+meet C++ at two places only (`callAbs()` and the common prologue,
+`JitBackendNative040X64.inl`), and `jit_bench_compute` measures an engine on a
+CI runner, without a ROM. The emitted code is one for both systems, written
+for System V's registers; on Windows `callAbs()` moves the arguments to rcx,
+rdx, r8, r9 and the stack above the callee's 32 bytes, and the prologue saves
+rdi and rsi too. No xmm register is used. No unwind information is registered:
+no helper lets a C++ exception through a run's frame.
 
-First, this project admits a native backend on three independent proofs —
-conformance locksteps, whole-tier stability and same-process performance —
-and none of them can be produced here: the proof hosts are an Apple-silicon
-Mac and an x86-64 Linux box, and the only Windows leg in the tree is the
-`windows` job of `release.yml`, which builds with MSVC and runs the
-asset-free tier. A Win64 emitter that compiles and passes `jit-fast` on a
-GitHub runner would have exactly the coverage-without-conformance status
-this file refuses to promote from (§ 2, invariant 3).
-
-Second, the port is real work with a real surface: the prologue/epilogue
-and the callee-saved set (RBX, RBP, RDI, RSI, R12–R15 and XMM6–XMM15 are
-non-volatile on Win64, RDI/RSI are scratch on System V), the 32-byte shadow
-space every thunk call must reserve, the RCX/RDX/R8/R9 argument order in
-every `pom68kJitStep`/access-thunk call site, and the unwind information a
-Windows process expects for generated code. Each is mechanical; none is
-free; all of it lands in the emitter whose parity with A64 is currently
-zero divergence groups, and would have to keep it there.
-
-Third, the Windows user is not losing conformance, only speed: `threaded`
-is the same exact-replay engine that is the portable floor everywhere, and
-`caps().autoFamilies = kGuestAny` on it guarantees `auto` always resolves.
-The 68030 window (`POM68K_JIT.md` § 3.4) measured `threaded` at 17.45 s
-against the native 5.69 s at 2000 frames on the LC II — a factor of three,
-and the size of what a Windows port would buy.
-
-The port reopens the day a Windows machine joins the proof hosts and can
-run `jit_lockstep_test` / `jit_lockstep_030_test` with the private assets.
-Until then the answer to "why is Windows slower" is this section, not a
-TODO line.
+What stands behind it: `-DPOM68K_JIT_WIN64_PROBE` builds the same calls on a
+System V host, each callee writing the 32 bytes a Win64 one may, and the entry
+declared `ms_abi`: the directed gates, the fuzz sets and the board locksteps
+run there with the ROMs. On Windows itself, the asset-free gates and the bench
+(`compute-bench.yml`, `release.yml`). A lockstep with a ROM on a Windows host
+has still to be made. Windows on ARM keeps the portable backends.
 
 ## 8. The data path: an inline TLB, and what it refuses
 
