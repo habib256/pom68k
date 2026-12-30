@@ -78,12 +78,12 @@ enchaîne ses suites (−4 %). Le 2026-12-29 (`CHANGELOG.md` 2026-12-29
 (second)) : l'enchaînement est dans l'émetteur x86-64, les écritures de SR,
 les opérations sur bits et immédiats en mémoire et les traps A-line sont dans
 les suites (LC II −38 %, Quadra 605 −17 % depuis le matin), et le paquet
-macOS Universal a les backends natifs. Suite : (1) **sur un vrai hôte
-x86-64**, `native030` : le banc des neuf cartes (`POM68K_BENCH_COMPARE` sur
-`jit_lockstep_board_test`) avant tout `auto` (une ligne, `kAutoFamilies`
-dans `JitBackendNative030.inl`) ; les locksteps sont verts sous Rosetta,
-où le banc LC II prend 38 % de moins que l'interpréteur, ce qui ne vaut pas
-mesure ; (2) la IIfx garde un lot fixe de 64 cycles et ne gagne presque rien :
+macOS Universal a les backends natifs. Le 2026-12-30 (`CHANGELOG.md`
+2026-12-30 (third)) : la virgule flottante est dans les suites, `native030`
+est le choix d'`auto` sur x86-64 et Windows x86-64 a les deux backends,
+mesurés sur la CI (`compute-bench.yml`). Suite : (1) **sur un vrai hôte
+x86-64, puis sur un hôte Windows**, les locksteps avec ROM (verts sous
+Rosetta, conventions Win64 comprises) ; (2) la IIfx garde un lot fixe de 64 cycles et ne gagne presque rien :
 donner aux firmwares de ses deux IOP une annonce de leur prochaine écriture
 visible, comme `M740::reach()` (`CHANGELOG.md` 2026-12-30, qui a fait
 toutes les autres cartes : −19 à −73 % sur onze bancs). Aucun gate ne tient
@@ -1286,8 +1286,8 @@ de Dirk).
   x86-64 se rejoue sur un vrai hôte x86-64, pas seulement sous Rosetta
   (`build-x64-proof`).
 - [ ] **5. Rétablir la politique par défaut.** `POM68K_JIT` à `ON`,
-  `auto` → `a64` sur AArch64 et `x64` sur x86-64 hors Windows pour
-  68030/68040, `threaded` sur Windows x64 ; régénérer
+  `auto` → `a64` sur AArch64 et `x64` sur x86-64 pour
+  68030/68040 ; régénérer
   `cmake/pom68k_jit_gates.tsv` ; rétablir dans `ci.yml` la preuve x86-64 du
   JIT, ses métriques et leur archive, suspendues depuis le 2026-11-23.
 - [ ] **6. Le JIT du mode D-cache 040**, après la décision de la phase 1
@@ -1333,8 +1333,12 @@ de Dirk).
   la branche du thunk exact, alors que `runExactSourceMove` l'affirme. À
   trancher : admettre l'attente tracée, ou donner au test un périphérique
   sans attente. Non vérifié : x86-64.
-- [ ] **Exécuter les locksteps sur un hôte Windows** — préalable de
-  « `threaded` est le plancher Windows ». *Bloqué : hôte Windows.*
+- [ ] **Exécuter les locksteps avec ROM sur un hôte Windows** : `native040` et
+  `native030` y sont le choix d'`auto` depuis le 2026-12-30, sur la foi des
+  gates sans ROM, du fuzz et du banc de la CI. *Bloqué : hôte Windows.*
+- [ ] **Quadra 630 sans firmware Cuda : pas de Finder.** Avec le substitut HLE,
+  `q630_boot_etalon` s'arrête sans GDevice (pc $408B9932, SCSI 0), avant comme
+  après le 2026-12-30 ; le Quadra 605 et le LC 475 démarrent.
 
 ### JIT performance — puis rapide, sur profil temporel
 

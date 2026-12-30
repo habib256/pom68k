@@ -635,6 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2026-12-30 (third) — Floating point joins the runs (an LC II's Speedometer FPU mode in a third of the interpreter's time), and the native backends are the default on x86-64 and Windows too](#2026-12-30-jit-fpu)
 - [2026-12-30 (release) — 0.3.7](#2026-12-30-release-037)
 - [2026-12-30 (second) — What applications do joins the runs: screen memory on the 68030, products, quotients, ADDX and SUBX, a register's bit fields; Speedometer's graphics −39 %](#2026-12-30-applications)
 - [2026-12-30 — The boards run to their devices' next event, and the JIT makes a wait loop's turns in one step: 35 to 73 % off the bench of ten boards; the Mac II family and the Duo leave their fixed batch](#2026-12-30-device-deadlines)
@@ -1543,6 +1544,90 @@ Newest first.
 - **2026-07-14** — [M4.5: SingleStepTests/680x0 — 1 000 058 / 1 000 060](#2026-07-14--m45-singlesteptests680x0--1-000-058--1-000-060)
 - **2026-07-14** — [M4 complete: cycle-accurate boot hardware](#2026-07-14--m4-complete-cycle-accurate-boot-hardware)
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
+
+---
+
+<a id="2026-12-30-jit-fpu"></a>
+## 2026-12-30 (third) — floating point joins the runs (an LC II's Speedometer FPU mode in a third of the interpreter's time), and the native backends are the default on x86-64 and Windows too
+
+Two questions: where does the engine still gain little, and where is it not
+the default? `jit_bench_compute` answers the first without a boot's waiting:
+eight programs compiled for the guest (`tests/compute/`), on the LC III's
+board and the Quadra 605's, no ROM needed. It found two holes: floating point,
+where the JIT was slower than the interpreter, and a sieve.
+
+**What changed.**
+
+- **The FPU's instructions in the runs** (`JitBackendNativeFpu.inl`), for a
+  68882 and the 68040's: arithmetic between registers and from every operand
+  but packed decimal, FMOVE to memory and Dn, FMOVEM of a fixed list and of
+  the control registers, FMOVECR, FNOP and FBcc.W. A run takes them only while
+  no exception is pending or enabled. FScc, FDBcc, FTRAPcc, FSINCOS, FSAVE and
+  FRESTORE stay Moira's.
+- **Their arithmetic** (`JitFpu.h`) is integer arithmetic for ordinary numbers
+  rounded to nearest, at the three precisions; anything else (a NaN, an
+  infinity, a denormal, an overflow, another rounding) goes to Moira's own
+  functions. It never estimates: a result is exact or refused.
+- **CLR, NEG and NOT** on an operand in the 68020's full format, and TST An:
+  the sieve's inner loop, and a compiler's null test.
+- **The wait loops' check** (`pomPollSkip()`) cost up to a tenth of a program
+  whose loop leaves one instruction a turn to Moira. It now stops looking at an
+  instruction no such loop starts with.
+- **`native030` is `auto`'s choice on x86-64**, measured on a real host.
+- **Windows x86-64 builds have both native backends.** The emitter meets C++
+  at two places, which now make Win64's calls. This reverses the decision of
+  2026-09-07 (`POM68K_JIT.md`, "Windows").
+
+**Speed**, M4, medians of three, times the interpreter's:
+
+| | 68030 before | now | 68040 before | now |
+|---|---:|---:|---:|---:|
+| sieve | 1.87 | 3.71 | 2.88 | 4.57 |
+| records, strings | 5.73 | 5.33 | 6.73 | 6.91 |
+| quicksort | 4.36 | 4.07 | 5.81 | 5.42 |
+| products, quotients | 3.22 | 2.88 | 4.11 | 4.03 |
+| shifted blit | 4.62 | 4.47 | 5.62 | 5.30 |
+| byte-code machine | 3.11 | 5.07 | 3.16 | 5.64 |
+| checksum, packer | 6.14 | 6.33 | 6.73 | 6.90 |
+| floating point | 0.98 | 3.75 | 0.95 | 4.56 |
+| geometric mean | 3.27 | 4.33 | 3.7 | 5.33 |
+
+The host was not quiet: the rows this work does not touch moved by up to 10 %.
+
+Speedometer 4.02 on the LC II, one run each, memory and screen fingerprints
+equal in the three: FPU 1.51 s for the interpreter, 1.29 s for 0.3.7, 0.50 s
+now; CPU 0.72, 0.34 and 0.33 s; graphics 7.55, 3.01 and 2.88 s.
+
+On x86-64, `jit_bench_compute` on CI runners (`compute-bench.yml`; shared
+machines, read ratios), exact on both, geometric means:
+
+| | 68030 | 68040 |
+|---|---:|---:|
+| Linux, Xeon 6973P, GCC | 4.37 | 7.42 |
+| Windows, EPYC 7763, MSVC | 4.63 | 7.59 |
+
+**A machine without its Cuda firmware gained nothing from the JIT.** The first
+run on a real x86-64 host gave the 68040 0.86 to 0.99 of the interpreter, with
+the same number of instructions compiled as here. The profile was the board's:
+`Q605Memory::cyclesToNextEvent()` answered 1 whenever the Cuda was the HLE
+substitute, so the devices were run at every instruction; the runner has no
+firmware dump, nor has a user who did not add one. The HLE (`Egret`) now
+answers for its own countdowns, on the seven memory maps that have it (five
+used a fixed 32, 128 or 256 cycles). `egret_test` compares, over 30 million
+cycles and both flavours, a device ticked every cycle with one ticked to each
+event: the same state. Boots with no firmware, before and after, the same
+screen: Quadra 605 26.5 s and 3.5 s, LC III 43.8 and 32.8, IIvx 50.9 and 37.9,
+IIsi 19.2 and 13.0, LC II 14.8 and 13.1. The Quadra 630 does not boot without
+its firmware, before or after (`TODO.md`).
+
+**Proof.** `jit_fpu_test`: three million random operations against Moira's
+functions, on both hosts. `jit_program_fuzz` learnt `--fpmem` (the FPU's
+moving operands, lists and control registers, FMOVECR, every operation); it
+and the older modes: no difference in some 60 000 programs over the two
+emitters. The first round found one, NOT.B leaving zeros where the core leaves
+ones in its write buffer. The eight 68030 boards in lockstep on the x86-64
+emitter, and five boards on its Win64 calls (`-DPOM68K_JIT_WIN64_PROBE`), two
+million steps each, memory compared: equal. @@TIER@@
 
 ---
 

@@ -233,6 +233,18 @@
 > `JitBackendNativeAux.inl`, the 68030 a register's bit fields. Speedometer's
 > graphics on the LC II −39 %, its CPU mode +4 % (`CHANGELOG.md` 2026-12-30
 > (second)).
+>
+> **Floating point, x86-64, Windows (2026-12-30 (third)).** The FPU's
+> instructions join the runs of both families (`JitBackendNativeFpu.inl`),
+> taken only while no exception is pending or enabled (`fpGuard()`), their
+> arithmetic exact or left to Moira (`JitFpu.h`); so do CLR, NEG and NOT in
+> the full format and TST An. `native030` is `auto`'s choice on x86-64, and
+> Windows x86-64 builds have both backends (§ "Windows"). On
+> `jit_bench_compute`, times the interpreter's: M4 4.33 on the 68030 and 5.33
+> on the 68040, Linux 4.37 and 7.42, Windows 4.63 and 7.59. A board whose
+> microcontroller is the HLE substitute asks it for its next event: until
+> then the 68040 gained nothing without the Cuda's firmware
+> (`CHANGELOG.md` 2026-12-30 (third)).
 
 A **second execution engine**, living beside the Moira interpreter and never
 in front of it. It is the default on the fully proved 68040 family **and,
