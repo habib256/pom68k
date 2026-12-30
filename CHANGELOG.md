@@ -1597,7 +1597,8 @@ the arithmetic, on both processors; `m68hc05_runahead_test` the delay loops
 (four mutations tried, all found, the last once a case with long slices was
 added). `jit_program_fuzz`: 1 500 seeds in each of five modes on AArch64, 500 on
 x86-64 under Rosetta, no difference. Board locksteps, memory compared: equal
-on twelve boards.
+on twelve boards. Tier `m040|m030|etalon|jit` on the M4: 510 executed, 0
+failed, one skipped (no pressed disc under `cd/`).
 
 ---
 
