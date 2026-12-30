@@ -1633,7 +1633,11 @@ and the older modes: no difference in some 60 000 programs over the two
 emitters. The first round found one, NOT.B leaving zeros where the core leaves
 ones in its write buffer. The eight 68030 boards in lockstep on the x86-64
 emitter, and five boards on its Win64 calls (`-DPOM68K_JIT_WIN64_PROBE`), two
-million steps each, memory compared: equal. @@TIER@@
+million steps each, memory compared: equal.
+Tier `m040|m030|etalon|jit` on the M4 (`16a587bd`): 514 executed, one
+soft-skipped, one red, `docs_test`, on the include of `JitFpu.h` settled in the
+next commit; no other verdict moved against the previous tier. Its times are
+unchanged but the PowerBook 150's, a third shorter.
 
 ---
 
