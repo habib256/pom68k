@@ -1,0 +1,43 @@
+# The engine against the interpreter on real x86-64 hosts, without a ROM:
+# tests/jit_bench_compute.cpp. A shared runner is a noisy stopwatch: read
+# ratios, not percents. On request, and on a jit/x64-* branch.
+name: Compute bench
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['jit/x64-*']
+
+jobs:
+  bench:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      POM68K_JIT_BACKEND: native030
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DPOM68K_NATIVE=OFF -DPOM68K_LTO=OFF
+          cmake --build build --config Release -j4 --target jit_bench_compute jit_run030_test jit_program_fuzz
+      - name: Speed
+        run: |
+          if [ -r /proc/cpuinfo ]; then grep -m1 "model name" /proc/cpuinfo; else echo "$PROCESSOR_IDENTIFIER"; fi
+          cd build; [ -d Release ] && cd Release
+          ./jit_bench_compute 68030
+          POM68K_JIT_BACKEND=auto ./jit_bench_compute 68040
+      - name: The runs against the interpreter
+        env:
+          POM68K_JIT_HOT: 1
+        run: |
+          cd build; [ -d Release ] && cd Release
+          ./jit_run030_test
+          ./jit_program_fuzz --model 30 --batch --icache --ext --mmu --slices 200 --seeds 300
+          ./jit_program_fuzz --model 30 --batch --icache --irq-timed --ticks --mmu --ext --aline --slices 200 --seeds 300

@@ -42,6 +42,11 @@ target_link_libraries(jit_bench_plus PRIVATE pom68k_core)
 add_executable(jit_bench_macii EXCLUDE_FROM_ALL tests/jit_bench_macii.cpp)
 target_link_libraries(jit_bench_macii PRIVATE pom68k_core)
 
+# The same comparison on a program that computes, without a ROM: what a CI
+# runner can measure (tests/compute/build.sh compiles the guest side).
+add_executable(jit_bench_compute EXCLUDE_FROM_ALL tests/jit_bench_compute.cpp)
+target_link_libraries(jit_bench_compute PRIVATE pom68k_core)
+
 # A/B protocol (docs/MEASURING.md § R2): "below the noise floor there is
 # no claim" needs the floor to be a NUMBER, and one that was measured on
 # this host by a null experiment rather than guessed by whoever is
