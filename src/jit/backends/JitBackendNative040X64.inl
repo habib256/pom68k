@@ -1013,7 +1013,7 @@
             a.bind(none);
         };
         Label& goOnL = *a.fresh();
-        auto callExit = [&](uint64_t fn, Label& stored, bool resumes = G::kICache) {
+        auto callExit = [&](uint64_t fn, Label& stored, bool resumes) {
             storeBudget();
             a.bind(stored);
             cpuArg(a);
@@ -1035,7 +1035,7 @@
         a.aluRM(AOp::CMP, Sz::Q, XReg::RCX, x64::mem(XReg::RAX, 0));
         a.jcc(Cc::GE, dueL);
         a.bind(exitL);
-        callExit(exitFn(false), exitStored);
+        callExit(exitFn(false), exitStored, G::kICache);
         a.bind(dueL);
         callExit(exitFn(true), dueStored, true);
         // In debt, the run's first charge: the CPU's clock and budget are
@@ -1076,8 +1076,8 @@
             Label& pendL = *a.fresh();
             a.movRI64(XReg::RAX, reinterpret_cast<uint64_t>(&chain_));
             a.aluMI(AOp::CMP, Sz::L, x64::mem(XReg::RAX, offsetof(Chain, carry)), 0); a.jcc(Cc::E, alone);
-            if constexpr (G::kICache) callExit(reinterpret_cast<uint64_t>(&leaveNone), pendL);
-            else callExit(reinterpret_cast<uint64_t>(&exitNone), pendL);
+            if constexpr (G::kICache) callExit(reinterpret_cast<uint64_t>(&leaveNone), pendL, true);
+            else callExit(reinterpret_cast<uint64_t>(&exitNone), pendL, false);
             a.bind(alone);
         }
         a.aluRR(AOp::XOR, Sz::L, XReg::RAX, XReg::RAX);

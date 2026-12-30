@@ -142,7 +142,7 @@ inline bool div(int bits, const MFloat80& a, const MFloat80& b, MFloat80& r, boo
     if (ma >= mb) {
         const uint64_t q = divide(ma - mb, mb, rem);
         sig = kOne | q >> 1;
-        extra = q << 63 | (rem != 0);
+        extra = q << 63 | uint64_t(rem != 0);
     } else {
         exp--;
         sig = divide(ma, mb, rem);
