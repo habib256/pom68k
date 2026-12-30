@@ -74,6 +74,7 @@ import glob
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import signal
@@ -971,7 +972,7 @@ def target_arch(build_dir, fallback=None):
             return m.group(1).strip()
     except OSError:
         pass
-    return fallback or os.uname().machine
+    return fallback or platform.machine()
 
 
 def cmd_resume(args):
