@@ -789,6 +789,9 @@ private:
         return p;
     }
 
+    // 68040: the cycles a word fetched costs on the run's port, as it is
+    // compiled (the fast copy's; the exact one reads it at entry)
+    mutable unsigned narrow_ = 0;
     bool prepare(CpuSeam& cpu) {
         if (!layoutTried_) {
             layoutTried_ = true;
@@ -898,6 +901,7 @@ private:
 
     bool compileRun(CpuSeam& cpu, const Words& mem, uint32_t pc0, RunRec& rec) {
         Snap& sn = rec.snap;
+        if constexpr (!G::kICache) narrow_ = reinterpret_cast<const uint8_t*>(&cpu)[L_.fwNarrow] ? 4 : 0;
         fpu_ = cpu.hasInternalFPU() ? 2 : cpu.hasExternalFPU() ? 1 : 0;
         // Decode from the window, as far as the run goes
         std::vector<Item> items;
@@ -1010,9 +1014,22 @@ private:
         for (PostRec& p : rec.posts) p.rec = &rec;
         rec.code = reinterpret_cast<int (*)(CpuSeam*)>(at);
         if constexpr (kChain) rec.entry = entryAt_ != kNoEntry ? at + entryAt_ : nullptr;
+        if constexpr (kStats) dumpRun(pc0, sn, at, code);
         return true;
     }
 
+    // (kStats) Every run compiled, one line each: its address, the host's, the
+    // words of its snapshot, its code
+    static void dumpRun(uint32_t pc0, const Snap& s, const uint8_t* at, const std::vector<uint8_t>& code) {
+        std::FILE* f = std::fopen("native_runs.log", "a");
+        if (!f) return;
+        std::fprintf(f, "%08x %p %08x ", pc0, static_cast<const void*>(at), s.base);
+        for (uint32_t i = 0; i < 2u * s.words; i++) std::fprintf(f, "%02x", s.bytes[i]);
+        std::fprintf(f, " ");
+        for (const uint8_t b : code) std::fprintf(f, "%02x", b);
+        std::fprintf(f, "\n");
+        std::fclose(f);
+    }
     static const uint8_t* runPage(const Words& mem) {
         if constexpr (G::kICache) return mem.page; else return nullptr;
     }

@@ -127,7 +127,7 @@
         if (!l.on) return;
         flushState(a, l);
         if (l.owed) a.addImmX(28, 28, unsigned(l.owed));
-        if constexpr (!G::kICache) a.movW(22, 0);   // (the fast copy runs on a full-width port only)
+        if constexpr (!G::kICache) a.movW(22, narrow_);
         l = Live{};
         l.on = true;
     }
@@ -529,7 +529,8 @@
                 a.ldrLiteralX(9, reinterpret_cast<uint64_t>(&bitfieldHelper));
                 a.blr(9);
                 a.addXuxtw(28, 28, 0);
-                if (!G::kICache && !v_.on) a.subX(28, 28, 22);   // its last prefetch's narrow-port penalty is not charged (runBitField)
+                if (G::kICache) return true;
+                if (v_.on) v_.owed -= int(narrow_); else a.subX(28, 28, 22);   // its last prefetch's narrow-port penalty is not charged (runBitField)
                 return true;
             case Op::LeaG:
                 formEa(a, s, d.mode, d.an, it.firstExt, 4, 11);
@@ -1041,7 +1042,7 @@
     // segment's end.
     void charge(Asm& a, std::vector<Stub>& stubs, unsigned cycles, unsigned f, const Post& post) const {
         if (v_.on) {
-            v_.owed += int(cycles);
+            v_.owed += int(cycles + f * narrow_);
             if (post.pen && post.penConst) v_.owed += post.penK;
             else if (G::kICache && post.pen) a.addX(28, 28, 22);
             return;
@@ -1266,12 +1267,13 @@
         // What item i may cost at most (0: it tests the limit itself)
         auto bound = [&](int i) -> unsigned {
             const Item& it = items[size_t(i)];
+            const unsigned fetch = it.fetches * narrow_;
             if (callOp(it.d.op)) return 0;
             if (it.aux && fpAux(*it.aux) && it.d.op == Op::Aux) return 0;
-            if (terminator(it.d.op)) return 10u + (G::kICache ? 2 * s.cost : 0u);
-            if (it.d.op == Op::ShiftD) return 12u + 63u;
-            if (it.d.op == Op::BitFieldD) return 18u;
-            return cyclesOf(s, it) + unsigned(it.extra > 0 ? it.extra : 0);
+            if (terminator(it.d.op)) return 10u + 3 * narrow_ + (G::kICache ? 2 * s.cost : 0u);
+            if (it.d.op == Op::ShiftD) return 12u + 63u + fetch;
+            if (it.d.op == Op::BitFieldD) return 18u + fetch;
+            return fetch + cyclesOf(s, it) + unsigned(it.extra > 0 ? it.extra : 0);
         };
         unsigned room = 0;
         // 68030: the longwords of the run's straight line, by cache line, the
@@ -1355,7 +1357,7 @@
         // The loop's way back: the state its top expects
         auto backEdge = [&](unsigned cycles) {
             v_.owed += int(cycles);
-            a.addImmX(28, 28, unsigned(v_.owed)); v_.owed = 0;
+            a.addImmX(28, 28, unsigned(v_.owed) + (cycles ? 2 * narrow_ : 0)); v_.owed = 0;
             a.addImmW(21, 21, 1);
             for (unsigned r = 0; r < 16; r++) if (head.host[r] >= 0) hostOf(a, r);
             if (v_.kind == Live::Logic) v_.kind = Live::Add;   // (on the way in, V and C are any)
@@ -1376,7 +1378,7 @@
             if (d.op != Op::ShiftD && d.op != Op::BitFieldD && !terminator(d.op) && !fp && cyclesOf(s, it) < 2) return false;
             if (hot) {
                 if (i == 0) a.bind(hotTop);
-                if (v_.owed > 2000) { a.addImmX(28, 28, unsigned(v_.owed)); v_.owed = 0; }
+                if (v_.owed > 1500) { a.addImmX(28, 28, unsigned(v_.owed)); v_.owed = 0; }
                 if (const unsigned most = bound(i); most > room) {
                     for (int j = i; j < n && (j == i || room < 200); j++) {
                         const unsigned b = bound(j);
@@ -1729,7 +1731,7 @@
                                 f.latch = ~0u;
                                 pens[size_t(i)] = fetches(a, s, f, items[size_t(i)].next, 2, [&] { return refuse(i, true); });
                             }
-                            a.addImmX(28, 28, zero ? 10 : 6);
+                            a.addImmX(28, 28, zero ? 10 + narrow_ : 6);
                             const unsigned dn = items[size_t(i)].d.ry;
                             if (zero) { ldD(a, 9, dn); a.subImmW(10, 9, 1); a.bfiW(9, 10, 0, 16); stR(a, 9, dn); }
                             Post p = linearPost(i);
@@ -1760,7 +1762,7 @@
                         }
                         Post p = linearPost(i);
                         p.penConst = false;
-                        charge(a, stubs, past, 0, p);
+                        charge(a, stubs, past, fp ? 0 : items[size_t(i)].fetches, p);
                         exitTo(p);
                     });
                     backEdge(cost);
@@ -1770,7 +1772,7 @@
                 later(out, [takenOut, cost]() mutable { takenOut(cost); });
                 if constexpr (G::kICache) fetches(a, s, fetch, it.pc0 + 4, it.fetches, [&] { return refuse(i, true); });
                 const Post p = linearPost(i);
-                charge(a, stubs, past, 0, p);
+                charge(a, stubs, past, fp ? 0 : it.fetches, p);
                 if (last) exitTo(p);
                 continue;
             }
@@ -1881,7 +1883,7 @@
                     if (loop) for (unsigned k = 0; k < 16; k++) if (lines[k].valid) proveLine(k, bodyL[0]);
                 }
                 a.bind(hotIn);
-                if constexpr (!G::kICache) a.cbnzW(22, bodyL[0]);
+                if constexpr (!G::kICache) { a.cmpImmW(22, narrow_); a.bCond(Asm::NE, bodyL[0]); }
                 if (loop) {
                     head.nz = end.nz; head.kind = end.kind; head.x = end.x; head.xInv = end.xInv;
                     unsigned most = 0;
