@@ -13,6 +13,14 @@ add_executable(m68hc05_runahead_test tests/m68hc05_runahead_test.cpp)
 target_link_libraries(m68hc05_runahead_test PRIVATE pom68k_core)
 add_test(NAME m68hc05_runahead_test COMMAND m68hc05_runahead_test)
 
+# CudaLle's foresight: the microcontroller run on to its next port write, and
+# back when the host moves a level, against one woken at every port access.
+# Random firmware; Apple's dumps too where they are.
+add_executable(cuda_foresight_test tests/cuda_foresight_test.cpp)
+target_link_libraries(cuda_foresight_test PRIVATE pom68k_core)
+add_test(NAME cuda_foresight_test COMMAND cuda_foresight_test
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 # Compact-board deadline (Cpu68k::catchUp, MacMemory::cyclesToNextEvent):
 # two Mac Plus machines, one ticked at every bus access and one at its next
 # event, compared byte for byte every frame under scripted input. Needs the

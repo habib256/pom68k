@@ -67,6 +67,20 @@ public:
     // the budget. Board wiring, not machine state: not serialized.
     void setRunAhead(int capCycles) { runAhead_ = capCycles; }
 
+    // ── Foresight (CudaLle::speculate()) ──
+    // Reading a port has no effect outside this core; writing one has. So
+    // everything up to the next port or DDR write can be worked out at once,
+    // provided the levels read hold until then, and taken back if they do not.
+    // foresee() runs on until the next instruction that would write a port, or
+    // `cap` cycles: the cycles it took, told to nobody (onCycles() is the
+    // caller's to settle). mark() and rewind() keep and restore the machine
+    // state, which is what visit() lists.
+    struct Mark { uint8_t bytes[0x200 + 0x100]; };
+    void mark(Mark& m);
+    void rewind(const Mark& m);
+    int foresee(int cap);
+    bool nextWritesNoPort() const;
+
     void setIrqLine(bool asserted);                  // external /IRQ ($1FFA)
 
     // ── Debug / gate accessors ──
@@ -139,8 +153,20 @@ private:
     uint8_t aluRmw(int op, uint8_t v);               // NEG..CLR group
     void aluOp(int op, uint16_t ea, bool imm);       // SUB..STX group
     int execOne();                                   // one instruction → cycles
-    bool nextIsInternal() const;                     // run-ahead admission
-    int classify(unsigned pc, uint16_t* xoff) const; // its per-ROM-byte half
+    int step();                                      // interrupt, instruction, timers
+    bool canSpin() const {
+        return cyclesMayWait && pc_ >= 0x0F00 && spins_[pc_ - 0x0F00].lap && !waiting_ && (!pending_ || (cc_ & CC_I));
+    }
+    enum Class : uint8_t {
+        External,                                    // or refused
+        Internal,
+        StoresAtX,                                   // internal iff (X + xoff) is above $0006
+        LoadsPort,
+        LoadsAtX,                                    // as StoresAtX; below, it reads a port
+    };
+    template <bool Reads> bool nextAllows() const;
+    bool nextIsInternal() const { return nextAllows<false>(); }   // run-ahead admission
+    int classify(unsigned pc, uint16_t* xoff) const; // their per-ROM-byte half
 
     void sendPort(int p, uint8_t data);              // DDR/pullup mix out
 

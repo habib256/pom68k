@@ -92,10 +92,14 @@ public:
     // → host VIA1 PB3 input: the MCU's /TREQ (1 = idle).
     uint8_t xcvrSession() const { return treq_; }
 
+    // Off, the board is woken at every port access (the gate's reference)
+    void setForesight(bool on) { retract(); foresight_ = on; }
+
     void tick(int cpuCycles);            // machine cycles → MCU + ADB clocks
     // Earliest machine-cycle distance at which the MCU can execute another
     // cycle after accounting for the fractional clock bridge and run()
-    // overshoot debt. Used by event-deadline peripheral scheduling.
+    // overshoot debt: while the foresight stands, the port write it reached.
+    // Used by event-deadline peripheral scheduling.
     int cyclesToNextEvent() const;
 
     // PRAM staging: contents installed into MCU RAM $0100-$01FF when the
@@ -133,8 +137,10 @@ public:
     // Cuda machine wants.
     std::function<void(uint8_t /*reg*/, uint8_t /*val*/)> onI2cValkyrie;
 
-    AdbLine& adbLine() { return adb_; }  // input events (key/mouse) land here
-    M68hc05& mcu() { return mcu_; }      // gate/debug access
+    // Input events (key/mouse) land here: a device answers them at the next
+    // command, which is a port write, so they disturb no foresight.
+    AdbLine& adbLine() { return adb_; }
+    M68hc05& mcu() { observe(); return mcu_; }   // gate/debug access, as of now
 
     // ── Save states (SaveState.h) ───────────────────────────────────────
     // The MCU and the ADB wire nest in (each has its own visit()), then the
@@ -155,6 +161,8 @@ public:
         POM_DEVICE_FIELDS(out, held_, treq_, byteack_, tip_, resetLine_, i2cActive_, pramInstalled_, stagedSeconds_);
     }
     template <class Ar> void visit(Ar& ar) {
+        if constexpr (Ar::loading) { foreseen_ = 0; lag_ = 0; }
+        else retract();
         ar(mcu_, adb_);
         ar(mcuAcc_, mcuDebt_, adbAcc_,
            held_, treq_, byteack_, tip_, lastViaClock_, resetLine_,
@@ -162,6 +170,7 @@ public:
            i2cShift_, i2cDriveLow_, i2cSlave_, i2cByteIdx_, i2cOffset_,
            stagedPram_, pramInstalled_, stagedSeconds_,
            traceSessionClocks_, traceByte_, traceBits_);
+        if constexpr (!Ar::loading) foresee();
     }
     // Debug hook (cuda_lle wire tracing): fires on every MCU port write
     // (port, value) — the Egret::onEdge equivalent for the firmware path.
@@ -188,6 +197,34 @@ private:
     int mcuDebt_ = 0;                    // run() overshoot carried forward
     int64_t adbAcc_ = 0;                 // MCU cycles → ADB cycles (slaved
                                          // wire, mcu_.onCycles hook)
+
+    void advance(int64_t cpuCycles, int foreseen = 0);
+    int machineCyclesTo(int64_t mcuCycles) const;
+
+    // ── Foresight ──
+    // The idle firmware polls its ports for ever, and the board was woken at
+    // each read: the better part of a fast machine's device time. But a read
+    // tells nobody anything; the levels read (TIP, BYTEACK, CB2, a quiet ADB
+    // line) only move when the host moves them. So once the clocks are up to
+    // date the MCU runs on to its next port write (M68hc05::foresee), the
+    // board sleeps until then, and should the host move one of those levels
+    // first, retract() puts the MCU back and brings it to the present the
+    // ordinary way. What anything outside can see, and the state visit()
+    // lists, are those of a core that never ran on.
+    // Gate: tests/cuda_foresight_test.cpp.
+    void foresee();
+    void retract();
+    void hostMoves() { if (foreseen_) { retract(); reach_ = kShortest; } }
+    // Looking moves nothing, the next wake-up included: what is foreseen from
+    // here reaches at least as far as it did.
+    void observe() { if (foreseen_) { retract(); foresee(); } }
+    bool foresight_ = true;
+    M68hc05::Mark mark_;                 // the MCU when the clocks last were up to date
+    int foreseen_ = 0;                   // its cycles since, run already (0: none)
+    int lag_ = 0;                        // machine cycles since, not counted yet
+    int due_ = 0;                        // ... and the count that overtakes the MCU
+    static constexpr int kShortest = 256, kLongest = 8192;
+    int reach_ = kShortest;              // MCU cycles worth foreseeing
 
     bool fwLoaded_ = false;
     bool held_ = true;

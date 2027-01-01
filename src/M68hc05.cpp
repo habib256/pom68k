@@ -14,7 +14,9 @@
 
 #include "M68hc05.h"
 #include <algorithm>
+#include <cassert>
 #include <cstring>
+#include <type_traits>
 
 static constexpr int64_t kSecond = 2097152;          // cycles (CudaLle::kMcuHz)
 
@@ -496,30 +498,36 @@ int M68hc05::execOne() {
 // Contract: the integrator does not drive /IRQ while run-ahead is on (no
 // Egret or Cuda board wires it).
 // Gate: tests/m68hc05_runahead_test.cpp.
-// The verdict for the instruction at `pc` as far as the ROM alone decides
-// it: 0 = external or refused, 1 = internal, 2 = internal iff the operand
-// at (X + *xoff) & $1FFF lies above $0006.
+// The verdict for the instruction at `pc` as far as the ROM alone decides it.
 int M68hc05::classify(unsigned pc, uint16_t* xoff) const {
     *xoff = 0;
-    if (pc < 0x0F00 || pc > 0x1FFD) return 0;
+    if (pc < 0x0F00 || pc > 0x1FFD) return External;
     const uint8_t* p = &rom_[pc - 0x0F00];
-    const uint8_t op = p[0];
-    if (kCycles[op] == 0) return 0;
-    auto fixed = [](unsigned ea) { return (ea & 0x1FFF) > 0x0006 ? 1 : 0; };
-    switch (op >> 4) {
+    const uint8_t op = p[0], hi = op >> 4, lo = op & 0xF;
+    if (kCycles[op] == 0) return External;
+    // The operand is only read: a bit test, TST, and of $B0-$FF all but the
+    // stores and the jumps (refused below $0007, where no code lies)
+    const bool loads = hi == 0x0 || (lo == 0xD && hi >= 0x3 && hi <= 0x7) ||
+                       (hi >= 0xB && lo != 0x7 && lo != 0xF && lo != 0xC && lo != 0xD);
+    auto fixed = [loads](unsigned ea) {
+        return (ea & 0x1FFF) > 0x0006 ? Internal : loads ? LoadsPort : External;
+    };
+    const int atX = loads ? LoadsAtX : StoresAtX;
+    switch (hi) {
         case 0x0: case 0x1: case 0x3: case 0xB:      // dir
             return fixed(p[1]);
-        case 0x2: return (op & 0xF) < 0xE ? 1 : 0;   // BIL/BIH sample /IRQ
-        case 0x6: case 0xE: *xoff = p[1]; return 2;  // ix1
-        case 0x7: case 0xF: return 2;                // ix
+        case 0x2: return lo < 0xE ? Internal : External;   // BIL/BIH sample /IRQ
+        case 0x6: case 0xE: *xoff = p[1]; return atX;      // ix1
+        case 0x7: case 0xF: return atX;                    // ix
         case 0xC: return fixed(unsigned(p[1]) << 8 | p[2]);          // ext
         case 0xD:                                    // ix2
-            *xoff = uint16_t(unsigned(p[1]) << 8 | p[2]); return 2;
-        default: return 1;                           // inherent, imm, stack
+            *xoff = uint16_t(unsigned(p[1]) << 8 | p[2]); return atX;
+        default: return Internal;                    // inherent, imm, stack
     }
 }
 
-bool M68hc05::nextIsInternal() const {
+// With Reads, a port read is allowed too: nothing but the levels must hold.
+template <bool Reads> bool M68hc05::nextAllows() const {
     unsigned pc = pc_ & 0x1FFF;
     if (pending_ || waiting_) [[unlikely]] {
         const bool taken = pending_ && !(cc_ & CC_I);
@@ -533,9 +541,12 @@ bool M68hc05::nextIsInternal() const {
     if (pc < 0x0F00) return false;
     const unsigned i = pc - 0x0F00;
     const uint8_t c = aheadClass_[i];
-    if (c < 2) return c != 0;
-    return ((unsigned(x_) + aheadXoff_[i]) & 0x1FFF) > 0x0006;
+    if (c < StoresAtX) return c != External;
+    if (Reads && c >= LoadsPort) return true;
+    return c != LoadsPort && ((unsigned(x_) + aheadXoff_[i]) & 0x1FFF) > 0x0006;
 }
+
+bool M68hc05::nextWritesNoPort() const { return romLoaded_ && !illegal_ && nextAllows<true>(); }
 
 // The laps of a delay loop that branch back, as many as leave run() where one
 // instruction at a time would have it: `room` cycles at most, no timer's flag
@@ -558,6 +569,53 @@ int M68hc05::spin(int room) {
     return cyc;
 }
 
+// Shaped like MAME's execute_run (m6805.cpp:167-183): the interrupt sequence
+// PRECEDES an instruction, it never replaces one — taking a vector and then
+// falling straight through to the next opcode fetch in the same iteration.
+// (Letting it consume the iteration instead costs the MCU one instruction per
+// interrupt.) An undefined opcode leaves the clocks where they were.
+inline int M68hc05::step() {
+    int cyc = serviceInterrupts();
+    if (waiting_) {
+        cyc += 4;                                    // idle in WAIT/STOP
+    } else {
+        cyc += execOne();
+        if (illegal_) return cyc;
+    }
+    cycles_ += cyc;
+
+    // Programmable timer: overflow flag every 512 cycles (clock/1024 Hz
+    // at 2 clocks per cycle — m68hc05e1.cpp pll_w/timer_tick). TOF sets
+    // bit 7; interrupt when enabled (bit 5). Armed by the first pll_w
+    // like MAME's m_prog_timer->adjust — it does NOT free-run.
+    if (progArmed_) {
+        progTimerAcc_ += cyc;
+        while (progTimerAcc_ >= 512) {
+            progTimerAcc_ -= 512;
+            timerCtrl_ |= 0x80;
+            if (timerCtrl_ & 0x20) { pending_ |= INT_TIMER; waiting_ = false; }
+        }
+    }
+    // One-second timer (seconds_tick): flag bit 6, CPI int if bit 4.
+    // Armed by the first onesec_w; cyclesPerSecond = pllClock/2.
+    if (onesecArmed_) {
+        // The integrator clocks this core at a FIXED 2.097152 MHz
+        // (CudaLle::kMcuHz) and the programmable timer above
+        // assumes the same, so deriving the one-second period from the PLL
+        // selector was the only place with a different clock model: with
+        // rate 0/1 the CPI heartbeat fired 8x/4x per second and the guest
+        // RTC ran that much fast. MAME arms this timer from wall time and
+        // scales only the prog timer.
+        onesecAcc_ += cyc;
+        if (onesecAcc_ >= kSecond) {
+            onesecAcc_ -= kSecond;
+            onesec_ |= 0x40;
+            if (onesec_ & 0x10) { pending_ |= INT_CPI; waiting_ = false; }
+        }
+    }
+    return cyc;
+}
+
 int M68hc05::run(int budget) {
     if (!romLoaded_ || illegal_) return budget > 0 ? budget : 0;
     int used = 0;
@@ -567,58 +625,50 @@ int M68hc05::run(int budget) {
     // the caller also calls with a budget its debt already covers.
     while (used < budget ||
            (used - budget < runAhead_ && nextIsInternal())) {
-        if (cyclesMayWait && pc_ >= 0x0F00 && spins_[pc_ - 0x0F00].lap && !waiting_ && (!pending_ || (cc_ & CC_I)))
+        if (canSpin())
             if (const int cyc = spin(budget + runAhead_ - 1 - used)) { used += cyc; continue; }
-        // Shaped like MAME's execute_run (m6805.cpp:167-183): the interrupt
-        // sequence PRECEDES an instruction, it never replaces one — taking a
-        // vector and then falling straight through to the next opcode fetch
-        // in the same iteration. (Letting it consume the iteration instead
-        // costs the MCU one instruction per interrupt.)
-        int cyc = serviceInterrupts();
-        if (waiting_) {
-            cyc += 4;                                // idle in WAIT/STOP
-        } else {
-            const int icyc = execOne();
-            if (illegal_) { used += cyc + icyc; break; }
-            cyc += icyc;
-        }
+        const int cyc = step();
         used += cyc;
-        cycles_ += cyc;
+        if (illegal_) break;
         if (onCycles) {                  // slaved wire advances per instr
             owed_ += cyc;
             if (!cyclesMayWait) settle();
-        }
-
-        // Programmable timer: overflow flag every 512 cycles (clock/1024 Hz
-        // at 2 clocks per cycle — m68hc05e1.cpp pll_w/timer_tick). TOF sets
-        // bit 7; interrupt when enabled (bit 5). Armed by the first pll_w
-        // like MAME's m_prog_timer->adjust — it does NOT free-run.
-        if (progArmed_) {
-            progTimerAcc_ += cyc;
-            while (progTimerAcc_ >= 512) {
-                progTimerAcc_ -= 512;
-                timerCtrl_ |= 0x80;
-                if (timerCtrl_ & 0x20) { pending_ |= INT_TIMER; waiting_ = false; }
-            }
-        }
-        // One-second timer (seconds_tick): flag bit 6, CPI int if bit 4.
-        // Armed by the first onesec_w; cyclesPerSecond = pllClock/2.
-        if (onesecArmed_) {
-            // The integrator clocks this core at a FIXED 2.097152 MHz
-            // (CudaLle::kMcuHz) and the programmable timer twelve lines above
-            // assumes the same, so deriving the one-second period from the PLL
-            // selector was the only place with a different clock model: with
-            // rate 0/1 the CPI heartbeat fired 8x/4x per second and the guest
-            // RTC ran that much fast. MAME arms this timer from wall time and
-            // scales only the prog timer.
-            onesecAcc_ += cyc;
-            if (onesecAcc_ >= kSecond) {
-                onesecAcc_ -= kSecond;
-                onesec_ |= 0x40;
-                if (onesec_ & 0x10) { pending_ |= INT_CPI; waiting_ = false; }
-            }
         }
     }
     settle();
     return used;
 }
+
+int M68hc05::foresee(int cap) {
+    if (!romLoaded_ || illegal_) return 0;
+    int used = 0;
+    while (used < cap && nextWritesNoPort()) {
+        int cyc = canSpin() ? spin(cap - used) : 0;
+        owed_ = 0;
+        if (!cyc) cyc = step();
+        used += cyc;
+    }
+    return used;
+}
+
+namespace {
+// visit() over plain memory
+template <bool Out> struct Plain {
+    static constexpr bool loading = !Out;
+    std::conditional_t<Out, uint8_t, const uint8_t>* p;
+    template <class... T> void operator()(T&... v) { (one(v), ...); }
+    template <class T> void one(T& v) {
+        static_assert(std::is_trivially_copyable_v<T>);
+        if constexpr (Out) std::memcpy(p, &v, sizeof v);
+        else std::memcpy(&v, p, sizeof v);
+        p += sizeof v;
+    }
+};
+}
+
+void M68hc05::mark(Mark& m) {
+    Plain<true> ar{m.bytes};
+    visit(ar);
+    assert(size_t(ar.p - m.bytes) <= sizeof m.bytes);
+}
+void M68hc05::rewind(const Mark& m) { Plain<false> ar{m.bytes}; visit(ar); }

@@ -59,18 +59,22 @@ int main() {
     check(mem.cudaLle().mcu().instructions > i0, "MCU keeps executing after release");
     check(!mem.cudaLle().mcu().illegal(), "no undefined opcode throughout");
 
-    // Deadline contract: no MCU cycle can land before the reported machine
-    // cycle, and one does land exactly at it. This is what lets Cpu030/040
-    // skip the old fixed peripheral batch without moving Cuda/VIA phase.
+    // Deadline contract: no port write, the one thing the machine can see of
+    // the MCU, lands before the reported machine cycle. This is what lets
+    // Cpu030/040 skip the old fixed peripheral batch without moving Cuda/VIA
+    // phase. (Where the writes do land: cuda_foresight_test.)
     {
-        const int due = mem.cudaLle().cyclesToNextEvent();
-        const int64_t c0 = mem.cudaLle().mcu().cycleCount();
-        if (due > 1) mem.cudaLle().tick(due - 1);
-        check(mem.cudaLle().mcu().cycleCount() == c0,
-              "Cuda deadline never wakes after an unreported MCU event");
-        mem.cudaLle().tick(1);
-        check(mem.cudaLle().mcu().cycleCount() > c0,
-              "Cuda deadline wakes on the first executable MCU cycle");
+        CudaLle& cuda = mem.cudaLle();
+        long early = 0;
+        for (long spent = 0; spent < 25000000;) {
+            const int due = cuda.cyclesToNextEvent();
+            const long before = cuda.mcu().portWrites;
+            if (due > 1) cuda.tick(due - 1);
+            early += cuda.mcu().portWrites - before;
+            cuda.tick(1);
+            spent += due;
+        }
+        check(early == 0, "Cuda deadline: no port write before the cycle reported");
     }
 
     // PFW (PA0) must stay an input whatever the firmware's DDRA says — the

@@ -22,6 +22,7 @@
 // initializers). Reopen only if a guest is ever caught reading T1/T2/SR
 // between a reset and its own programming.
 void Via6522::reset() {
+    if (beforeCb2Out && (sr_ & 0x80)) beforeCb2Out();
     ora_ = orb_ = ddra_ = ddrb_ = 0;
     inA_ = inB_ = 0xFF;
     acr_ = pcr_ = sr_ = ifr_ = ier_ = 0;
@@ -240,7 +241,8 @@ void Via6522::write(int reg, uint8_t v) {
                      // (compact_timing_etalon, via6522_parity_test).
                      t2hold_ = (acr_ & 0x20) ? 0 : kT2LoadTicks;
                      ifr_ &= uint8_t(~TIMER2); break;
-        case SR:     sr_ = v; ifr_ &= uint8_t(~SHIFT); srHostWritten_ = true; extBits_ = 0;
+        case SR:     if (beforeCb2Out && ((sr_ ^ v) & 0x80)) beforeCb2Out();
+                     sr_ = v; ifr_ &= uint8_t(~SHIFT); srHostWritten_ = true; extBits_ = 0;
                      // Internally-clocked shift modes (T2/φ2: ACR2-4 =
                      // 001/010/100/101/110) complete on their own, ~16 φ2
                      // clocks/byte (R6522 §2.4). External-clock modes

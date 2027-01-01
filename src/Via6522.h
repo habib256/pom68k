@@ -15,6 +15,7 @@
 #include "SaveState.h"
 #include <algorithm>
 #include <cstdint>
+#include <functional>
 
 class Via6522 {
 public:
@@ -106,6 +107,9 @@ public:
         if ((rise && (pcr_ & 0x10)) || (fall && !(pcr_ & 0x10))) setIfr(CB1);
     }
     bool extShiftCB2Out() const { return (sr_ >> 7) & 1; }
+    // Called before the host changes the level above, by writing SR or by a
+    // reset (CudaLle has foreseen on it). Wiring, not state.
+    std::function<void()> beforeCb2Out;
     void loadSRDevice(uint8_t v) { sr_ = v; }   // device presents a byte, no IFR
     // ── Peripheral event deadline (TODO § Fidélité) ─────────────────────
     // φ2 (E-clock) ticks until this VIA can next change observable state ON

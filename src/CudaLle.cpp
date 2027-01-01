@@ -6,9 +6,11 @@
 
 #include "CudaLle.h"
 #include "Via6522.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 
 CudaLle::CudaLle(Via6522& via, int64_t cpuHz, Flavor flavor)
     : via_(via), cpuHz_(cpuHz), flavor_(flavor)
@@ -34,6 +36,7 @@ CudaLle::CudaLle(Via6522& via, int64_t cpuHz, Flavor flavor)
         if (adbCyc) adb_.tick(adbCyc);
         mcu_.cyclesMayWait = !adb_.sending();
     };
+    via_.beforeCb2Out = [this] { hostMoves(); };
     if (flavor_ == Flavor::Cuda) {
         mcu_.setPullups(1, 0xC0);        // PB6/7 I2C pull-ups (cuda.cpp:88)
         mcu_.setPullups(2, 0x04);        // PC2 NMI pull-up (cuda.cpp:89)
@@ -61,6 +64,7 @@ void CudaLle::reset() {
     // that stale copy over the firmware's. Egret::reset() already preserves
     // its PRAM for exactly this reason, and MAME's cuda device_reset() never
     // touches m_pram_loaded.
+    retract();
     if (pramInstalled_)
         for (int i = 0; i < 256; i++)
             stagedPram_[i] = mcu_.ramByte(0x100 + i);
@@ -88,18 +92,22 @@ void CudaLle::writeRtcSeconds() {
 }
 
 void CudaLle::setSeconds(uint32_t s) {
+    retract();
     stagedSeconds_ = s;
     if (pramInstalled_) writeRtcSeconds();   // live after release, like PRAM
 }
 
 // ── PRAM staging (cuda.cpp pc_w :117-131: install on reset release) ────
 uint8_t CudaLle::pram(int i) const {
-    if (pramInstalled_)
-        return const_cast<M68hc05&>(mcu_).ramByte(0x100 + (i & 0xFF));
+    if (pramInstalled_) {
+        const_cast<CudaLle*>(this)->observe();
+        return mcu_.ramByte(0x100 + (i & 0xFF));
+    }
     return stagedPram_[i & 0xFF];
 }
 
 void CudaLle::setPram(int i, uint8_t v) {
+    retract();
     stagedPram_[i & 0xFF] = v;
     if (pramInstalled_)                  // live after release, like NVRAM
         mcu_.setRamByte(0x100 + (i & 0xFF), v);
@@ -329,8 +337,9 @@ void CudaLle::portBChanged(uint8_t pb) {
     if (newAck != byteack_) {
         if (trace_) std::fprintf(stderr, "cudalle: BYTEACK %d\n", newAck ? 1 : 0);
     }
-    byteack_ = newAck;
     const bool newTip = (pb & 0x20) != 0;
+    if (newAck != byteack_ || newTip != tip_) hostMoves();
+    byteack_ = newAck;
     if (newTip != tip_ && trace_) {
         if (!newTip) {
             traceSessionClocks_ = 0;
@@ -344,6 +353,34 @@ void CudaLle::portBChanged(uint8_t pb) {
 }
 
 void CudaLle::tick(int cpuCycles) {
+    lag_ += cpuCycles;
+    if (foreseen_ && lag_ < due_) return;
+    const int foreseen = std::exchange(foreseen_, 0);
+    if (foreseen) {                      // the host moved nothing: it holds
+        mcu_.onCycles(foreseen);         // the ADB line was quiet
+        reach_ = std::min(2 * reach_, kLongest);
+    }
+    advance(std::exchange(lag_, 0), foreseen);
+    foresee();
+}
+
+void CudaLle::foresee() {
+    // A device that is sending moves the line by itself
+    if (!foresight_ || trace_ || adb_.sending() || !mcu_.nextWritesNoPort()) return;
+    mcu_.mark(mark_);
+    foreseen_ = mcu_.foresee(reach_);
+    due_ = machineCyclesTo(int64_t(mcuDebt_) + foreseen_ + 1);
+}
+
+void CudaLle::retract() {
+    if (!foreseen_) return;
+    foreseen_ = 0;
+    mcu_.rewind(mark_);
+    if (lag_) advance(std::exchange(lag_, 0));
+}
+
+// `foreseen`: the MCU cycles already run of those the slice brings
+void CudaLle::advance(int64_t cpuCycles, int foreseen) {
     // Machine cycles → the E1's 2.097 MHz cycle domain. The ADB wire is
     // slaved to the MCU's instruction stream via mcu_.onCycles (see the
     // constructor) — it advances INSIDE run(), not here, so the firmware
@@ -366,12 +403,16 @@ void CudaLle::tick(int cpuCycles) {
     // reached at a given machine time does not depend on the slicing.
     mcuCyc -= mcuDebt_;
     mcu_.cyclesMayWait = !adb_.sending();
-    const int used = mcu_.run(mcuCyc);
+    const int used = foreseen + mcu_.run(mcuCyc - foreseen);
     mcuDebt_ = used > mcuCyc ? used - mcuCyc : 0;
 }
 
 int CudaLle::cyclesToNextEvent() const {
-    const int64_t need = (int64_t(mcuDebt_) + 1) * cpuHz_ - mcuAcc_;
+    return foreseen_ ? std::max(due_ - lag_, 1) : machineCyclesTo(int64_t(mcuDebt_) + 1);
+}
+
+int CudaLle::machineCyclesTo(int64_t mcuCycles) const {
+    const int64_t need = mcuCycles * cpuHz_ - mcuAcc_;
     if (need <= 0) return 1;
     const int64_t cycles = (need + kMcuHz - 1) / kMcuHz;
     return int(cycles > 0 ? cycles : 1);
