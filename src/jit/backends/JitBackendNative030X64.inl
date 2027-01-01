@@ -197,6 +197,10 @@
         a.bind(miss);
         fetches(a, s, f, it.pc0 + 4, it.fetches, stale, true);
         readAddress(a, s, it);
+        if ((s.mode & 5) == 1) {     // (neither off nor frozen: the shared routine)
+            routineCall(a, rt_.read[std::countr_zero(unsigned(it.d.size))]);
+            a.jcc(Cc::NE, have);
+        }
         cpuArg(a);
         a.movRI(XReg::RDX, uint32_t(it.d.size));
         callAbs(a, reinterpret_cast<uint64_t>(&readHelper));
@@ -209,7 +213,7 @@
     // Out of line, after the run: a page not in stores_, a cache update over
     // two longwords, and a read (readCold()) with what the code knew before it
     struct Cold030 {
-        enum Kind : uint8_t { Page, Cache, Read } kind;
+        enum Kind : uint8_t { Page, Cache, Read, Call, Movem } kind;
         Label* from; Label* back; Label* refuse = nullptr; Label* stale = nullptr;
         unsigned size = 0;
         XReg value = XReg::RAX;
@@ -419,30 +423,104 @@
             case Op::MovemLoad: case Op::MovemStore: {
                 const uint32_t list = word(s, it.firstExt), n = uint32_t(std::popcount(list));
                 const bool load = d.op == Op::MovemLoad;
-                auto call = [&](uint64_t fn) {
-                    if (d.mode == 4) { ldA(a, kAddr, d.an); a.aluRI(AOp::SUB, Sz::L, kAddr, int32_t(n * sz)); }
-                    else eaInto(a, s, it, sz);
-                    cpuArg(a);
-                    a.movRI(XReg::RDX, list | sz << 16 | uint32_t(load) << 20 | uint32_t(d.mode) << 24 | uint32_t(d.an) << 28);
-                    uint32_t lo, hi;
-                    fetchRange(it, lo, hi);
-                    a.leaRM(XReg::RCX, x64::mem(kHost, int32_t(lo))); a.movRI(XReg::R8, hi - lo);
-                    callAbs(a, fn);
-                };
-                call(reinterpret_cast<uint64_t>(&movemProof));
-                a.testRR(Sz::Q, XReg::RAX, XReg::RAX); a.jcc(Cc::E, refuseL);
+                if (sz != 4 || !n || (s.mode & 5) != 1) { movemAsk(a, s, it, refuseL, fetch); return true; }
+                // Longwords at an aligned address in one page proved: here
+                Cold030 c{Cold030::Movem, a.fresh(), a.fresh(), &refuseL, &stale()};
+                c.it = &it; c.before = f;
+                if (d.mode == 4) { ldA(a, kAddr, d.an); a.aluRI(AOp::SUB, Sz::L, kAddr, int32_t(n * 4)); } else eaInto(a, s, it, 4);
+                a.testRI(Sz::L, kAddr, 3); a.jcc(Cc::NE, *c.from);
+                pageLookup(a, n * 4, load ? readPages_ : reinterpret_cast<uint64_t>(stores_.data()), *c.from);
+                if (!load) {
+                    if (s.allocate()) { a.aluMI(AOp::CMP, Sz::L, x64::mem(XReg::RAX, offsetof(CpuSeam::PomPage030, inhibited)), 0); a.jcc(Cc::NE, *c.from); }
+                    ownFetches(a, it, n * 4, *c.from);
+                }
                 fetch();
-                call(reinterpret_cast<uint64_t>(&movemMake));
+                a.leaRM(XReg::RDI, cacheAt(dcData_, 0));
+                a.movRR(Sz::L, T9, kAddr);
+                a.movRI64(T10, reinterpret_cast<uint64_t>(load ? rt_.loadLong : rt_.storeLong[s.allocate()]));
+                for (unsigned i = 0; i < 16; i++) {
+                    if (!(list >> (d.mode == 4 ? 15 - i : i) & 1)) continue;   // -(An)'s list is reversed
+                    if (load) { a.callR(T10); stR(a, T11, i); continue; }
+                    ldR(a, T11, i);
+                    if (d.mode == 4 && i == 8u + d.an) a.aluRI(AOp::SUB, Sz::L, T11, 4);
+                    a.callR(T10);
+                }
+                if (d.mode == 3 || d.mode == 4) {
+                    if (d.mode == 3) a.aluRI(AOp::ADD, Sz::L, T9, int32_t(n * 4));
+                    stA(a, T9, d.an);
+                }
+                a.bind(*c.back);
+                cold030_.push_back(c);
                 return true;
             }
             default:
                 return false;
         }
     }
+    // MOVEM by movemProof() and movemMake(), `fetch` between the two
+    template <class Fetched>
+    void movemAsk(Asm& a, const Run& s, const Item& it, Label& refuseL, Fetched fetch) const {
+        const DirectInstr& d = it.d;
+        const uint32_t sz = d.size, list = word(s, it.firstExt), n = uint32_t(std::popcount(list));
+        auto call = [&](uint64_t fn) {
+            if (d.mode == 4) { ldA(a, kAddr, d.an); a.aluRI(AOp::SUB, Sz::L, kAddr, int32_t(n * sz)); }
+            else eaInto(a, s, it, sz);
+            cpuArg(a);
+            a.movRI(XReg::RDX, list | sz << 16 | uint32_t(d.op == Op::MovemLoad) << 20 | uint32_t(d.mode) << 24 | uint32_t(d.an) << 28);
+            uint32_t lo, hi;
+            fetchRange(it, lo, hi);
+            a.leaRM(XReg::RCX, x64::mem(kHost, int32_t(lo))); a.movRI(XReg::R8, hi - lo);
+            callAbs(a, fn);
+        };
+        call(reinterpret_cast<uint64_t>(&movemProof));
+        a.testRR(Sz::Q, XReg::RAX, XReg::RAX); a.jcc(Cc::E, refuseL);
+        fetch();
+        call(reinterpret_cast<uint64_t>(&movemMake));
+    }
 
     // BSR, JSR, JMP and RTS end a run (the AArch64 emitter's comment)
     template <class Stale>
     void call030(Asm& a, const Run& s, const Item& it, Fetch& f, Label& refuseL, Stale stale) const {
+        const DirectInstr& d = it.d;
+        const bool ret = d.op == Op::Rts;
+        const bool ext = d.op == Op::BsrL || ((d.op == Op::Jsr || d.op == Op::Jmp) && d.mode == 8);
+        if (it.aux || ext || d.op == Op::Rtd || (ret && (s.mode & 5) != 1)) { callAsk(a, s, it, f, refuseL, stale); return; }
+        // ... here when the pages are proved already (the shared routines)
+        Cold030 c{Cold030::Call, a.fresh(), a.fresh(), &refuseL, &stale()};
+        c.it = &it; c.before = f;
+        const bool push = !ret && d.op != Op::Jmp;
+        if (ret) { routineCall(a, rt_.back); a.jcc(Cc::E, *c.from); }
+        else {
+            jumpTarget(a, s, it);
+            if (push) {
+                a.movMR(Sz::L, x64::mem(XReg::RSP, kXIdx), kAddr);
+                ldA(a, kAddr, 7); a.aluRI(AOp::SUB, Sz::L, kAddr, 4);
+                storeProof(a, 4, refuseL);
+                a.movMR(Sz::Q, x64::mem(XReg::RSP, kXScratch), T12);
+                a.movRM(Sz::L, kAddr, x64::mem(XReg::RSP, kXIdx));
+            }
+            routineCall(a, rt_.flow[push]);
+            a.jcc(Cc::E, *c.from);
+            if (push) {
+                a.movRM(Sz::Q, T12, x64::mem(XReg::RSP, kXScratch));
+                ldA(a, kAddr, 7); a.aluRI(AOp::SUB, Sz::L, kAddr, 4); stA(a, kAddr, 7);
+                a.movRI(T11, it.next);
+                storeMake(a, s, 4, T11);
+            }
+        }
+        a.bind(*c.back);
+        cold030_.push_back(c);
+    }
+    void jumpTarget(Asm& a, const Run& s, const Item& it) const {
+        const DirectInstr& d = it.d;
+        if (d.op == Op::Jsr || d.op == Op::Jmp) { formEa(a, s, d.mode, d.an, it.firstExt, 4, kAddr); return; }
+        a.movRI(kAddr, it.pc0 + 2 + (d.op == Op::BsrB ? uint32_t(int32_t(int8_t(it.op & 0xFF)))
+                                   : d.op == Op::BsrW ? uint32_t(int32_t(int16_t(word(s, it.firstExt))))
+                                   : uint32_t(word(s, it.firstExt)) << 16 | word(s, it.firstExt + 1)));
+    }
+    // The same by C++: target030() and the functions above it
+    template <class Stale>
+    void callAsk(Asm& a, const Run& s, const Item& it, Fetch& f, Label& refuseL, Stale stale) const {
         const DirectInstr& d = it.d;
         auto refused = [&] { a.testRR(Sz::Q, XReg::RAX, XReg::RAX); a.jcc(Cc::E, refuseL); };
         if (d.op == Op::Rts) {
@@ -473,16 +551,9 @@
             return;
         }
         const bool push = d.op != Op::Jmp;
-        uint32_t ext = 0;            // the words it fetches itself, before the push
-        if (d.op == Op::Jsr || d.op == Op::Jmp) {
-            formEa(a, s, d.mode, d.an, it.firstExt, 4, kAddr);
-            ext = d.mode == 8;
-        } else {
-            a.movRI(kAddr, it.pc0 + 2 + (d.op == Op::BsrB ? uint32_t(int32_t(int8_t(it.op & 0xFF)))
-                                       : d.op == Op::BsrW ? uint32_t(int32_t(int16_t(word(s, it.firstExt))))
-                                       : uint32_t(word(s, it.firstExt)) << 16 | word(s, it.firstExt + 1)));
-            ext = d.op == Op::BsrL;
-        }
+        // (the words it fetches itself, before the push)
+        const uint32_t ext = d.op == Op::BsrL || ((d.op == Op::Jsr || d.op == Op::Jmp) && d.mode == 8);
+        jumpTarget(a, s, it);
         cpuArg(a);
         a.movRI(XReg::RDX, ext ? it.pc0 + 4 : 1u);
         callAbs(a, reinterpret_cast<uint64_t>(push ? &callProof : &jumpProof));
@@ -501,8 +572,24 @@
                 readCold(a, s, *c.it, c.before, *c.from, *c.back, *c.refuse, [&]() -> Label& { return *c.stale; });
                 continue;
             }
+            if (c.kind == Cold030::Call || c.kind == Cold030::Movem) {
+                a.bind(*c.from);
+                Fetch f = c.before;
+                auto stale = [&]() -> Label& { return *c.stale; };
+                if (c.kind == Cold030::Call) callAsk(a, s, *c.it, f, *c.refuse, stale);
+                else movemAsk(a, s, *c.it, *c.refuse, [&] { fetches(a, s, f, c.it->pc0 + 4, c.it->fetches, stale); });
+                a.jmp(*c.back);
+                continue;
+            }
             a.bind(*c.from);
-            if (c.kind == Cold030::Page) a.movMR(Sz::L, x64::mem(XReg::RSP, kXTarget), kAddr);
+            if (c.kind == Cold030::Cache && c.size > 1 && !s.uncached()) {
+                // (the value, kept where C++ is asked)
+                if (c.zero) a.movRI(T9, 0);
+                else if (c.value != T9) a.movRR(Sz::L, T9, c.value);
+                routineCall(a, rt_.cache[s.allocate()][c.size == 4]);
+                a.jcc(Cc::NE, *c.back);
+                if (c.zero) movImm(a, XReg::RCX, 0); else a.movRR(Sz::L, XReg::RCX, T9);
+            } else if (c.kind == Cold030::Page) a.movMR(Sz::L, x64::mem(XReg::RSP, kXTarget), kAddr);
             else if (c.zero) movImm(a, XReg::RCX, 0);
             else a.movRR(Sz::L, XReg::RCX, c.value);
             cpuArg(a);

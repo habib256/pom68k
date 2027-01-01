@@ -1274,6 +1274,8 @@
         }
         a.aluRR(AOp::XOR, Sz::L, XReg::RAX, XReg::RAX);
         epilogue();
+        Placed placed;
+        if constexpr (G::kICache) routines(a, placed);
         if (!a.finish()) return false;
         if (buf_.used() + a.size() + 64 > codeBytes_ || !buf_.makeWritable()) return false;
         uint8_t* at = buf_.alloc(a.size(), 64);
@@ -1281,6 +1283,7 @@
         std::memcpy(at, asmBuf_.data(), a.size());
         if (!buf_.makeExecutable()) return false;
         cm_ = {at, at + limitL.bound, at + exitL.bound, at + ret0L.bound};
+        for (const auto& [to, l] : placed) *to = at + l->bound;
         enter_ = reinterpret_cast<Enter>(at);
         cmReady_ = true;
         cc_.commons++;
@@ -2069,14 +2072,9 @@
             } else if constexpr (kChain && G::kICache) {
                 if (posts[idx].words) {
                     Label& none = *a.fresh();
-                    cpuArg(a);
-                    a.movRR(Sz::L, XReg::RSI, kIters);
-                    a.movRR(Sz::L, XReg::RDX, kPen);
-                    a.movRI64(XReg::RCX, reinterpret_cast<uint64_t>(&posts[idx]));
-                    callAbs(a, reinterpret_cast<uint64_t>(&hop));
-                    a.testRR(Sz::Q, XReg::RAX, XReg::RAX); a.jcc(Cc::E, none);
-                    a.movRI64(XReg::RCX, reinterpret_cast<uint64_t>(&chain_));
-                    a.movRM(Sz::Q, kHost, x64::mem(XReg::RCX, offsetof(Chain, page)));
+                    a.movRI64(T9, reinterpret_cast<uint64_t>(&posts[idx]));
+                    a.leaL(T10, none);
+                    a.movRI64(XReg::RAX, reinterpret_cast<uint64_t>(rt_.hop));
                     a.jmpR(XReg::RAX);
                     a.bind(none);
                 }

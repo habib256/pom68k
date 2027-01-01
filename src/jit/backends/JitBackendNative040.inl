@@ -1070,6 +1070,7 @@ private:
 #include "JitBackendNativeAuxA64.inl"
 #else
 #include "JitBackendNative040X64.inl"
+#include "JitBackendNative030RoutinesX64.inl"
 #include "JitBackendNative030X64.inl"
 #include "JitBackendNativeAuxX64.inl"
 #endif
