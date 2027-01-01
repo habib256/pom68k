@@ -262,8 +262,9 @@
 > `JitBackendNative030RoutinesX64.inl`), but the guest's registers stay in
 > memory, and of the flags the fast copy keeps the operands of the operation
 > that set them, made again by who reads them (`flushFlags()`, `condHot()`);
-> 5.7 to 15 and 6.3 to 13 times the interpreter's under Rosetta
-> (`CHANGELOG.md` 2027-01-01, 2027-01-01 (second)).
+> on GitHub's x86-64 runners, Linux and Windows, 4.9 to 18 times the
+> interpreter's on the 68030 and 6.0 to 26 on the 68040
+> (`CHANGELOG.md` 2027-01-01, (second), (third)).
 
 A **second execution engine**, living beside the Moira interpreter and never
 in front of it. It is the default on the fully proved 68040 family **and,

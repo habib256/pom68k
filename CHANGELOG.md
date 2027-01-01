@@ -635,6 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2027-01-01 (third) — The x86-64 JIT measured on real hosts: 4.9 to 26 times the interpreter on Linux, 7.7 to 20 on Windows](#2027-01-01-x64-real-hosts)
 - [2027-01-01 (second) — The fast copy, the auxiliary instructions, the shifts and the 68030's shared routines are in the x86-64 emitter](#2027-01-01-x64-fast-copy)
 - [2027-01-01 — An AArch64 run has a fast copy, its registers and flags in the host's: seven computing programs two to five times as fast as with 0.3.7's JIT; the Cuda's firmware runs on to its next port write](#2027-01-01-jit-fast-copy)
 - [2026-12-30 (third) — Floating point joins the runs (an LC II's Speedometer FPU mode in a third of the interpreter's time), and the native backends are the default on x86-64 and Windows too](#2026-12-30-jit-fpu)
@@ -1548,6 +1549,35 @@ Newest first.
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
 
 ---
+
+<a id="2027-01-01-x64-real-hosts"></a>
+## 2027-01-01 (third) — the x86-64 JIT measured on real hosts: 4.9 to 26 times the interpreter on Linux, 7.7 to 20 on Windows
+
+`jit_bench_compute` at `5ea0065a` on GitHub's runners (`compute-bench.yml`,
+run 53168732212), medians of three, times the interpreter's in the same
+process:
+
+| | 68030, Linux | 68030, Windows | 68040, Linux | 68040, Windows |
+|---|---:|---:|---:|---:|
+| sieve | 16.7 | 17.7 | 25.6 | 19.6 |
+| records, strings | 8.1 | 8.5 | 13.4 | 13.6 |
+| quicksort | 7.7 | 7.7 | 13.0 | 12.4 |
+| products, quotients | 10.1 | 9.9 | 17.1 | 13.3 |
+| shifted blit | 12.9 | 12.7 | 20.6 | 16.1 |
+| byte-code machine | 8.1 | 10.1 | 12.5 | 11.3 |
+| checksum, packer | 9.4 | 11.1 | 15.0 | 13.6 |
+| floating point | 4.9 | 8.4 | 6.0 | 9.1 |
+| geometric mean | 9.2 | 10.4 | 14.3 | 13.3 |
+
+Linux: AMD EPYC 7763; Windows: AMD EPYC 9V74. The runners are shared, and
+the build has neither LTO nor host tuning: read ratios, one run each, not
+percents. Floating point gains more on Windows because its interpreter is
+slower there (16.6 s against 11.0 s on the 68030), not because its runs are
+much faster.
+
+The same run held the engine to the interpreter on both systems:
+`jit_fpu_test`, `jit_run030_test` and four fuzz sets of 300 programs, no
+difference. Still to do: the ROM locksteps on a real x86-64 host.
 
 <a id="2027-01-01-x64-fast-copy"></a>
 ## 2027-01-01 (second) — the fast copy, the auxiliary instructions, the shifts and the 68030's shared routines are in the x86-64 emitter

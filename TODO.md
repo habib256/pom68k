@@ -66,9 +66,10 @@ copie rapide (registres et drapeaux dans ceux de l'hôte), les instructions
 auxiliaires et les décalages sont émis, les cas rares du 68030 sont des
 routines partagées : 7,8 à 18 fois l'interpréteur sur sept programmes de
 calcul, 4,4 et 5,1 en virgule flottante. Les quatre pièces sont aussi dans
-l'émetteur x86-64 (`CHANGELOG.md` 2027-01-01 (second)), mesurées sous Rosetta
-seulement. Suite : (a) cet émetteur **sous ASan/UBSan** et **sur un vrai hôte
-x86-64** ; (b) la virgule flottante, dont l'opérande mémoire et les gardes
+l'émetteur x86-64 (`CHANGELOG.md` 2027-01-01 (second)) : 4,9 à 26 fois
+l'interpréteur sur les hôtes Linux et Windows de la CI (2027-01-01 (third)).
+Suite : (a) cet émetteur **sous ASan/UBSan**, et ses locksteps avec ROM **sur
+un vrai hôte x86-64** ; (b) la virgule flottante, dont l'opérande mémoire et les gardes
 passent par C++.
 Le 2026-12-25 (`CHANGELOG.md` 2026-12-25) : JIT 68030 ouvert, étape S6a
 faite (chemin mémoire, correctif 25 : −34 % et −37 % sur `jit_bench_lcii`
