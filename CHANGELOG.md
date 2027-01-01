@@ -635,6 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2027-01-01 (second) — The fast copy, the auxiliary instructions, the shifts and the 68030's shared routines are in the x86-64 emitter](#2027-01-01-x64-fast-copy)
 - [2027-01-01 — An AArch64 run has a fast copy, its registers and flags in the host's: seven computing programs two to five times as fast as with 0.3.7's JIT; the Cuda's firmware runs on to its next port write](#2027-01-01-jit-fast-copy)
 - [2026-12-30 (third) — Floating point joins the runs (an LC II's Speedometer FPU mode in a third of the interpreter's time), and the native backends are the default on x86-64 and Windows too](#2026-12-30-jit-fpu)
 - [2026-12-30 (release) — 0.3.7](#2026-12-30-release-037)
@@ -1548,6 +1549,51 @@ Newest first.
 
 ---
 
+<a id="2027-01-01-x64-fast-copy"></a>
+## 2027-01-01 (second) — the fast copy, the auxiliary instructions, the shifts and the 68030's shared routines are in the x86-64 emitter
+
+The four pieces the AArch64 emitter got earlier that day, written for x86-64.
+The contract is the same; two things differ.
+
+- **The guest's registers stay in memory.** x86-64 has none to spare: a store
+  forwarded to the next load costs little. What the fast copy saves is the
+  limit's test, the 68030's fetches and the flags. The flags are not computed
+  where they are set: the operands of the last operation that set them are
+  kept (r13 and r12, free in this copy), and the operation is made again by
+  who reads them, a branch at once, an exit out of line. X goes to memory.
+- **The shared routines never call C++**
+  (`JitBackendNative030RoutinesX64.inl`). Where a page is not proved they
+  answer no, with nothing changed, and the caller asks the function it asked
+  before.
+
+**Speed, under Rosetta on the M4 only** (medians of three, the better of two
+runs), times the interpreter's:
+
+| | 68030 | 68040 |
+|---|---:|---:|
+| sieve | 15.0 | 13.4 |
+| records, strings | 8.3 | 11.7 |
+| quicksort | 6.6 | 9.0 |
+| products, quotients | 8.4 | 11.0 |
+| shifted blit | 11.2 | 12.9 |
+| byte-code machine | 7.2 | 7.8 |
+| checksum, packer | 9.3 | 9.5 |
+| floating point | 5.7 | 6.3 |
+
+Step by step, geometric means: the fast copy ×1.28 on the 68030 and ×1.10 on
+the 68040, the routines ×1.16 on the 68030. Rosetta translates the emitted
+code once more: a real x86-64 host's figures are to be taken
+(`compute-bench.yml`).
+
+**One fault found on the way**, by the fuzz sets at their first run: an
+instruction that writes its flags to memory itself, last of its run, left by
+an exit that still held the flags before it, and wrote them over its own.
+
+**Proof.** `jit_program_fuzz`: the twenty native gates, and 64 000 programs
+of wider modes (32 000 after each of the two last steps), no difference. Not
+run: the x86-64 emitter under AddressSanitizer on this host; the ROM
+locksteps on a real x86-64 host.
+
 <a id="2027-01-01-jit-fast-copy"></a>
 ## 2027-01-01 — an AArch64 run has a fast copy, its registers and flags in the host's: seven computing programs two to five times as fast as with 0.3.7's JIT; the Cuda's firmware runs on to its next port write
 
@@ -1601,8 +1647,8 @@ before, `7d0a8bef`, and this one):
 Boots, same fingerprints: Quadra 605 (`jit_bench`) 0.87 to 0.55 s, −36.8 %;
 LC II (`jit_bench_lcii`) 4.46 to 4.04 s, −9.4 %. A boot gains less than a
 program: much of it is code that runs once. **x86-64 has only EXTB.L, the
-arithmetic and the Cuda**; the rest is to be written for its emitter
-(`TODO.md`), and is not measured there.
+arithmetic and the Cuda** here; the rest is in the next entry (2027-01-01
+(second)).
 
 **Four faults found on the way.**
 
