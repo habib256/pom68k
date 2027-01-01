@@ -68,6 +68,7 @@
         it.d.op = Op::Aux; it.d.cycles = 0;
         if (op & 0x80) {
             // FBcc.W; condition F at any distance goes on, as FNOP
+            x.from = 0;                  // (no operand: nothing to prove)
             x.sub = op & 0x1F;
             x.kind = x.sub ? K::FpBranch : K::FpNop;
             if (x.sub) { it.d.op = Op::BccW; it.d.imm = 2; }
