@@ -221,6 +221,81 @@
         const uint16_t w = word(s, it.firstExt);
         return it.d.size == 4 ? uint32_t(w) << 16 | word(s, it.firstExt + 1) : uint32_t(int32_t(int16_t(w)));
     }
+    // shiftD() in host code, its cycles into r15, as the AArch64 emitter has
+    // it (false, a count in Dx for ROXL and ROXR: not emitted): the operand at
+    // the top of 64 bits for a shift left, extended for one right, X above it
+    // for ROX; x86 rotates at the operand's width. A count in rcx, the result
+    // r10, the last bit out r11, ASL's overflow dl.
+    bool shiftInline(Asm& a, const Item& it) const {
+        const uint16_t op = it.op;
+        const int size = 1 << (op >> 6 & 3);
+        const Sz z = szOf(size);
+        const unsigned bits = 8u * unsigned(size), type = op >> 3 & 3, dn = op & 7;   // 0 AS, 1 LS, 2 ROX, 3 RO
+        const bool left = op & 0x100, byReg = op & 0x20;
+        const unsigned cnt = (op >> 9 & 7) ? (op >> 9 & 7) : 8u;
+        if (byReg && type == 2) return false;
+        const bool rol = type == 3 || (type == 0 && left);
+        const unsigned cycles = byReg ? (rol ? 8 : 6) : type == 1 ? 4 : rol ? 8 : type == 2 ? 12 : 6;
+        constexpr int ROL = 0, ROR = 1, SHL = 4, SHR = 5, SAR = 7;
+        auto by = [&](XReg r, int ext, unsigned k) { if (k) a.shiftRI(Sz::Q, r, ext, uint8_t(k)); };
+        auto copy = [&](XReg to, XReg from) { a.movRR(Sz::Q, to, from); };
+        auto zeroExtended = [&] { if (size == 4) ldR(a, T10, dn); else a.movzx(z, T10, regAt(dn)); };
+        bool v = false;
+        if (byReg) { ldR(a, XReg::RCX, op >> 9 & 7); a.aluRI(AOp::AND, Sz::L, XReg::RCX, 63); }
+        if (type == 3) {
+            ldR(a, T11, dn);
+            if (byReg) a.shiftRCl(z, T11, left ? ROL : ROR); else a.shiftRI(z, T11, left ? ROL : ROR, uint8_t(cnt));
+            a.movRR(Sz::L, T12, T11);
+            if (!left) a.shiftRI(Sz::L, T12, SHR, uint8_t(bits - 1));
+            a.aluRI(AOp::AND, Sz::L, T12, 1);
+            if (byReg) { movImm(a, XReg::RAX, 0); a.testRR(Sz::L, XReg::RCX, XReg::RCX); a.cmovccRR(Cc::E, Sz::L, T12, XReg::RAX); }
+        } else if (type == 2) {
+            zeroExtended();
+            a.movzx(Sz::B, XReg::RAX, cpuAt(L_.srX));
+            by(XReg::RAX, SHL, bits); a.aluRR(AOp::OR, Sz::Q, T10, XReg::RAX);
+            copy(T11, T10);
+            by(T11, left ? SHL : SHR, cnt); by(T10, left ? SHR : SHL, bits + 1 - cnt);
+            a.aluRR(AOp::OR, Sz::Q, T11, T10);
+            copy(T12, T11); by(T12, SHR, bits); a.aluRI(AOp::AND, Sz::L, T12, 1);
+        } else if (left) {
+            ldR(a, T10, dn); by(T10, SHL, 64 - bits);
+            copy(T11, T10); copy(T12, T10);
+            if (byReg) {
+                a.shiftRCl(Sz::Q, T11, SHL);
+                a.aluRI(AOp::SUB, Sz::L, XReg::RCX, 1); a.shiftRCl(Sz::Q, T12, SHL); a.aluRI(AOp::ADD, Sz::L, XReg::RCX, 1);
+                by(T12, SHR, 63);   // (by 0: bit 0, clear)
+            } else { by(T11, SHL, cnt); by(T12, SHR, 64 - cnt); a.aluRI(AOp::AND, Sz::L, T12, 1); }
+            if ((v = type == 0)) {
+                copy(XReg::RDX, T11);
+                if (byReg) a.shiftRCl(Sz::Q, XReg::RDX, SAR); else by(XReg::RDX, SAR, cnt);
+                a.aluRR(AOp::CMP, Sz::Q, XReg::RDX, T10); a.setccR(Cc::NE, XReg::RDX);
+            }
+            by(T11, SHR, 64 - bits);
+        } else {
+            const int ext = type == 1 ? SHR : SAR;
+            if (type == 1) zeroExtended();
+            else { if (size == 4) ldR(a, T10, dn); else a.movsx(z, T10, regAt(dn)); a.movsxdRR(T10, T10); }
+            copy(T11, T10); copy(T12, T10);
+            if (byReg) { a.shiftRCl(Sz::Q, T11, ext); by(T12, SHL, 1); a.shiftRCl(Sz::Q, T12, ext); }
+            else { by(T11, ext, cnt); by(T12, ext, cnt - 1); }
+            a.aluRI(AOp::AND, Sz::L, T12, 1);
+        }
+        if (byReg) a.aluRR(AOp::ADD, Sz::Q, kSum, XReg::RCX);
+        a.aluRI(AOp::ADD, Sz::Q, kSum, int32_t(cycles));
+        if (v) stF(a, XReg::RDX, L_.srV, 1); else flagConst(a, L_.srV, false);
+        stF(a, T12, L_.srC, 1);
+        if (type == 2 || (type < 2 && !byReg)) stF(a, T12, L_.srX, 1);
+        else if (type < 2) {   // a count of zero keeps X
+            a.movzx(Sz::B, XReg::RAX, cpuAt(L_.srX));
+            a.testRR(Sz::L, XReg::RCX, XReg::RCX); a.cmovccRR(Cc::NE, Sz::L, XReg::RAX, T12);
+            stF(a, XReg::RAX, L_.srX, 1);
+        }
+        a.testRR(z, T11, T11);
+        flagSet(a, L_.srN, Cc::S);
+        flagSet(a, L_.srZ, Cc::E);
+        writeD(a, dn, size, T11);
+        return true;
+    }
     // The operation of a register instruction (runReg's switch)
     bool body(Asm& a, const Run& s, const Item& it) const {
         const DirectInstr& d = it.d;
@@ -325,8 +400,9 @@
                 return true;
             }
             case Op::ShiftD:
-                // shiftD(), direct040's own, out of line; its cycles (a count
-                // in Dx makes them dynamic) into budget.accumulated
+                if (shiftInline(a, it)) return true;
+                // ROXL and ROXR by a count in Dx: shiftD(), direct040's own, out
+                // of line; its cycles (dynamic) into budget.accumulated
                 cpuArg(a);
                 a.movRI(XReg::RSI, it.op);
                 callAbs(a, reinterpret_cast<uint64_t>(&shiftHelper));
