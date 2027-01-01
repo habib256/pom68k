@@ -84,11 +84,11 @@ public:
     void setIrqLine(bool asserted);                  // external /IRQ ($1FFA)
 
     // ── Debug / gate accessors ──
-    uint16_t pc() const { return pc_; }
-    uint8_t a() const { return a_; }
-    uint8_t x() const { return x_; }
-    uint8_t sp() const { return sp_; }
-    uint8_t cc() const { return cc_ | 0xE0; }
+    uint16_t pc() const { return r_.pc; }
+    uint8_t a() const { return r_.a; }
+    uint8_t x() const { return r_.x; }
+    uint8_t sp() const { return r_.sp; }
+    uint8_t cc() const { return r_.cc | 0xE0; }
     bool waiting() const { return waiting_; }
     bool illegal() const { return illegal_; }        // hit an undefined opcode
     uint16_t illegalPc() const { return illegalPc_; }
@@ -123,7 +123,7 @@ public:
     // reloaded by the machine) and `pullups_`/`forcedIn_` (board wiring the
     // integrator installs at construction).
     template <class Ar> void visit(Ar& ar) {
-        ar(pc_, a_, x_, sp_, cc_, ram_,
+        ar(r_.pc, r_.a, r_.x, r_.sp, r_.cc, ram_,
            ports_, ddrs_, pllCtrl_, timerCtrl_, onesec_,
            cycles_, progArmed_, onesecArmed_, progTimerAcc_, onesecAcc_,
            pending_, irqLine_, waiting_, illegal_, illegalPc_, illegalOp_,
@@ -135,31 +135,50 @@ private:
     enum { CC_H = 0x10, CC_I = 0x08, CC_N = 0x04, CC_Z = 0x02, CC_C = 0x01 };
     enum { INT_IRQ = 0x01, INT_TIMER = 0x02, INT_CPI = 0x04 };
 
+    struct Regs {
+        uint16_t pc = 0;
+        uint8_t a = 0, x = 0, sp = 0xFF, cc = CC_I;
+        void setNZ(uint8_t v) { cc = uint8_t((cc & ~(CC_N | CC_Z)) | (v & 0x80 ? CC_N : 0) | (v ? 0 : CC_Z)); }
+    };
+
+
+    // The registers go by reference, apart from the rest: foresee() keeps them
+    // in the host's.
     uint8_t read8(uint16_t addr);
     void write8(uint16_t addr, uint8_t v);
+    uint8_t load(uint16_t addr) {
+        addr &= 0x1FFF;
+        if (addr >= 0x0F00) return rom_[addr - 0x0F00];
+        if (addr >= 0x0090 && addr <= 0x01FF) return ram_[addr];
+        return read8(addr);
+    }
+    void store(uint16_t addr, uint8_t v) {
+        addr &= 0x1FFF;
+        if (addr >= 0x0090 && addr <= 0x01FF) ram_[addr] = v;
+        else write8(addr, v);
+    }
     uint16_t read16(uint16_t addr) { return uint16_t(read8(addr) << 8) | read8(addr + 1); }
 
-    uint8_t fetch8() { uint8_t v = read8(pc_); pc_ = (pc_ + 1) & 0x1FFF; return v; }
-    uint16_t fetch16() { uint16_t v = fetch8(); return uint16_t((v << 8) | fetch8()); }
+    uint8_t fetch8(Regs& r) { uint8_t v = load(r.pc); r.pc = (r.pc + 1) & 0x1FFF; return v; }
+    uint16_t fetch16(Regs& r) { uint16_t v = fetch8(r); return uint16_t((v << 8) | fetch8(r)); }
 
-    void push8(uint8_t v) { write8(0x00C0 | (sp_ & 0x3F), v); sp_--; }
-    uint8_t pop8() { sp_++; return read8(0x00C0 | (sp_ & 0x3F)); }
-    void pushState();                                // PCL,PCH,X,A,CC
+    void push8(Regs& r, uint8_t v) { ram_[0x00C0 | (r.sp & 0x3F)] = v; r.sp--; }
+    uint8_t pop8(Regs& r) { r.sp++; return ram_[0x00C0 | (r.sp & 0x3F)]; }
+    void pushState(Regs& r);                         // PCL,PCH,X,A,CC
     int  serviceInterrupts();                        // → cycles burned (11 / 0)
 
-    void setNZ(uint8_t v) {
-        cc_ = uint8_t((cc_ & ~(CC_N | CC_Z)) | (v & 0x80 ? CC_N : 0) | (v ? 0 : CC_Z));
-    }
-    uint8_t aluRmw(int op, uint8_t v);               // NEG..CLR group
-    void aluOp(int op, uint16_t ea, bool imm);       // SUB..STX group
-    int execOne();                                   // one instruction → cycles
+    static uint8_t aluRmw(Regs& r, int op, uint8_t v);          // NEG..CLR group
+    void aluOp(Regs& r, int op, uint16_t ea, bool imm);         // SUB..STX group
+    int execOne(Regs& r);                            // one instruction → cycles
     int step();                                      // interrupt, instruction, timers
+    void clock(int cyc);                             // the timers' part
     bool canSpin() const {
-        return cyclesMayWait && pc_ >= 0x0F00 && spins_[pc_ - 0x0F00].lap && !waiting_ && (!pending_ || (cc_ & CC_I));
+        return cyclesMayWait && r_.pc >= 0x0F00 && spins_[r_.pc - 0x0F00].lap && !waiting_ && (!pending_ || (r_.cc & CC_I));
     }
     enum Class : uint8_t {
         External,                                    // or refused
-        Internal,
+        Internal,                                    // registers, RAM and ROM
+        OnChip,                                      // internal too: a timer, the PLL
         StoresAtX,                                   // internal iff (X + xoff) is above $0006
         LoadsPort,
         LoadsAtX,                                    // as StoresAtX; below, it reads a port
@@ -171,8 +190,7 @@ private:
     void sendPort(int p, uint8_t data);              // DDR/pullup mix out
 
     // Registers.
-    uint16_t pc_ = 0;
-    uint8_t a_ = 0, x_ = 0, sp_ = 0xFF, cc_ = CC_I;
+    Regs r_;
 
     // Memory: E1 map — RAM $0090-$01FF (stack $C0-$FF), ROM $0F00-$1FFF.
     uint8_t ram_[0x200] = {};
@@ -214,5 +232,5 @@ private:
     uint8_t aheadClass_[0x1100] = {};                // classify(), by ROM offset
     uint16_t aheadXoff_[0x1100] = {};
 
-    static const uint8_t kCycles[256];               // MAME s_hc_cycles
+    template <uint8_t op> int exec(Regs& s);
 };

@@ -21,7 +21,7 @@
 static constexpr int64_t kSecond = 2097152;          // cycles (CudaLle::kMcuHz)
 
 // MAME m6805.cpp:327-345 s_hc_cycles — 0 marks an undefined opcode.
-const uint8_t M68hc05::kCycles[256] = {
+static constexpr uint8_t kCycles[256] = {
     /*0*/ 5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,
     /*1*/ 5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,
     /*2*/ 3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,
@@ -64,9 +64,9 @@ bool M68hc05::loadRom(const std::vector<uint8_t>& data) {
 }
 
 void M68hc05::reset() {
-    a_ = x_ = 0;
-    sp_ = 0xFF;
-    cc_ = CC_I;                                      // interrupts masked
+    r_.a = r_.x = 0;
+    r_.sp = 0xFF;
+    r_.cc = CC_I;                                      // interrupts masked
     std::memset(ports_, 0, sizeof(ports_));          // all ports input
     std::memset(ddrs_, 0, sizeof(ddrs_));
     pllCtrl_ = 0; timerCtrl_ = 0; onesec_ = 0;
@@ -74,7 +74,7 @@ void M68hc05::reset() {
     illegal_ = false; illegalPc_ = 0; illegalOp_ = 0;
     cycles_ = 0; progTimerAcc_ = 0; onesecAcc_ = 0;
     progArmed_ = onesecArmed_ = false;
-    pc_ = read16(0x1FFE);                            // device_reset rm16
+    r_.pc = read16(0x1FFE);                            // device_reset rm16
 }
 
 void M68hc05::setIrqLine(bool asserted) {
@@ -167,11 +167,11 @@ void M68hc05::write8(uint16_t addr, uint8_t v) {
 }
 
 // ── Interrupt entry (interrupt_vector :66-84, priority IRQ>TIMER>CPI) ──
-void M68hc05::pushState() {
-    push8(uint8_t(pc_));                             // PCL
-    push8(uint8_t(pc_ >> 8));                        // PCH
-    push8(x_);
-    push8(a_);
+void M68hc05::pushState(Regs& s) {
+    push8(s, uint8_t(s.pc));                             // PCL
+    push8(s, uint8_t(s.pc >> 8));                        // PCH
+    push8(s, s.x);
+    push8(s, s.a);
     // MAME-parity audit §2.10 (cosmetic, POM68K is MORE faithful — PIN,
     // 2026-08-06): the 6805 CCR is 5 bits wide and its top three bits read
     // as 1 on silicon (MC68HC05 family manual, CCR = 1 1 1 H I N Z C), so
@@ -180,7 +180,7 @@ void M68hc05::pushState() {
     // initialised to — i.e. 0. Keep cc()'s `| 0xE0`. A future parity diff
     // must NOT "fix" this toward MAME: the stacked byte is what RTI pops
     // back and what a firmware that walks its own stack frame sees.
-    push8(cc() /* 111HINZC */);
+    push8(s, s.cc | 0xE0 /* 111HINZC */);
 }
 
 // Returns the cycles the interrupt sequence burned, 0 if none was taken.
@@ -192,132 +192,131 @@ void M68hc05::pushState() {
 // peripheral batch, so the hardware cost is both affordable and stable.
 int M68hc05::serviceInterrupts() {
     if (!pending_) return 0;
-    if (cc_ & CC_I) return 0;
-    pushState();
-    cc_ |= CC_I;
-    if (pending_ & INT_IRQ)        { pending_ &= ~INT_IRQ;   pc_ = read16(0x1FFA); }
-    else if (pending_ & INT_TIMER) { pending_ &= ~INT_TIMER; pc_ = read16(0x1FF8); }
-    else                           { pending_ &= ~INT_CPI;   pc_ = read16(0x1FF6); }
+    if (r_.cc & CC_I) return 0;
+    pushState(r_);
+    r_.cc |= CC_I;
+    if (pending_ & INT_IRQ)        { pending_ &= ~INT_IRQ;   r_.pc = read16(0x1FFA); }
+    else if (pending_ & INT_TIMER) { pending_ &= ~INT_TIMER; r_.pc = read16(0x1FF8); }
+    else                           { pending_ &= ~INT_CPI;   r_.pc = read16(0x1FF6); }
     waiting_ = false;
     return 11;                       // M6805 interrupt entry cost (m6805.cpp:570)
 }
 
 // ── RMW group ($30 dir / $40 A / $50 X / $60 ix1 / $70 ix) ─────────────
-uint8_t M68hc05::aluRmw(int op, uint8_t v) {
+inline uint8_t M68hc05::aluRmw(Regs& s, int op, uint8_t v) {
     uint8_t r = v;
     switch (op) {
         case 0x0:                                    // NEG
             r = uint8_t(-v);
-            cc_ = uint8_t((cc_ & ~CC_C) | (v ? CC_C : 0));
-            setNZ(r);
+            s.cc = uint8_t((s.cc & ~CC_C) | (v ? CC_C : 0));
+            s.setNZ(r);
             break;
-        case 0x3: r = uint8_t(~v); cc_ |= CC_C; setNZ(r); break;      // COM
+        case 0x3: r = uint8_t(~v); s.cc |= CC_C; s.setNZ(r); break;      // COM
         case 0x4:                                    // LSR
-            cc_ = uint8_t((cc_ & ~CC_C) | (v & 1));
-            r = v >> 1; setNZ(r);
+            s.cc = uint8_t((s.cc & ~CC_C) | (v & 1));
+            r = v >> 1; s.setNZ(r);
             break;
         case 0x6: {                                  // ROR
-            uint8_t cin = uint8_t((cc_ & CC_C) << 7);
-            cc_ = uint8_t((cc_ & ~CC_C) | (v & 1));
-            r = uint8_t((v >> 1) | cin); setNZ(r);
+            uint8_t cin = uint8_t((s.cc & CC_C) << 7);
+            s.cc = uint8_t((s.cc & ~CC_C) | (v & 1));
+            r = uint8_t((v >> 1) | cin); s.setNZ(r);
             break;
         }
         case 0x7:                                    // ASR
-            cc_ = uint8_t((cc_ & ~CC_C) | (v & 1));
-            r = uint8_t((v >> 1) | (v & 0x80)); setNZ(r);
+            s.cc = uint8_t((s.cc & ~CC_C) | (v & 1));
+            r = uint8_t((v >> 1) | (v & 0x80)); s.setNZ(r);
             break;
         case 0x8:                                    // LSL/ASL
-            cc_ = uint8_t((cc_ & ~CC_C) | (v >> 7));
-            r = uint8_t(v << 1); setNZ(r);
+            s.cc = uint8_t((s.cc & ~CC_C) | (v >> 7));
+            r = uint8_t(v << 1); s.setNZ(r);
             break;
         case 0x9: {                                  // ROL
-            uint8_t cin = cc_ & CC_C;
-            cc_ = uint8_t((cc_ & ~CC_C) | (v >> 7));
-            r = uint8_t((v << 1) | cin); setNZ(r);
+            uint8_t cin = s.cc & CC_C;
+            s.cc = uint8_t((s.cc & ~CC_C) | (v >> 7));
+            r = uint8_t((v << 1) | cin); s.setNZ(r);
             break;
         }
-        case 0xA: r = uint8_t(v - 1); setNZ(r); break;                // DEC
-        case 0xC: r = uint8_t(v + 1); setNZ(r); break;                // INC
-        case 0xD: setNZ(v); break;                                    // TST
-        case 0xF: r = 0; cc_ = uint8_t((cc_ & ~CC_N) | CC_Z); break;  // CLR
+        case 0xA: r = uint8_t(v - 1); s.setNZ(r); break;                // DEC
+        case 0xC: r = uint8_t(v + 1); s.setNZ(r); break;                // INC
+        case 0xD: s.setNZ(v); break;                                    // TST
+        case 0xF: r = 0; s.cc = uint8_t((s.cc & ~CC_N) | CC_Z); break;  // CLR
         default: break;                              // holes guarded by kCycles
     }
     return r;
 }
 
 // ── ALU group ($A0-$FF): op = low nibble ───────────────────────────────
-void M68hc05::aluOp(int op, uint16_t ea, bool imm) {
+inline void M68hc05::aluOp(Regs& s, int op, uint16_t ea, bool imm) {
     // STA/STX/JMP/JSR write or jump; everything else reads the operand.
     switch (op) {
         case 0x7:                                    // STA
-            write8(ea, a_); setNZ(a_); return;
+            store(ea, s.a); s.setNZ(s.a); return;
         case 0xF:                                    // STX
-            write8(ea, x_); setNZ(x_); return;
-        case 0xC: pc_ = ea & 0x1FFF; return;         // JMP
+            store(ea, s.x); s.setNZ(s.x); return;
+        case 0xC: s.pc = ea & 0x1FFF; return;         // JMP
         case 0xD:                                    // JSR
-            push8(uint8_t(pc_));
-            push8(uint8_t(pc_ >> 8));
-            pc_ = ea & 0x1FFF;
+            push8(s, uint8_t(s.pc));
+            push8(s, uint8_t(s.pc >> 8));
+            s.pc = ea & 0x1FFF;
             return;
         default: break;
     }
-    uint8_t m = imm ? uint8_t(ea) : read8(ea);
+    uint8_t m = imm ? uint8_t(ea) : load(ea);
     switch (op) {
         case 0x0: {                                  // SUB
-            int r = a_ - m;
-            cc_ = uint8_t((cc_ & ~CC_C) | (r & 0x100 ? CC_C : 0));
-            a_ = uint8_t(r); setNZ(a_);
+            int r = s.a - m;
+            s.cc = uint8_t((s.cc & ~CC_C) | (r & 0x100 ? CC_C : 0));
+            s.a = uint8_t(r); s.setNZ(s.a);
             break;
         }
         case 0x1: {                                  // CMP
-            int r = a_ - m;
-            cc_ = uint8_t((cc_ & ~CC_C) | (r & 0x100 ? CC_C : 0));
-            setNZ(uint8_t(r));
+            int r = s.a - m;
+            s.cc = uint8_t((s.cc & ~CC_C) | (r & 0x100 ? CC_C : 0));
+            s.setNZ(uint8_t(r));
             break;
         }
         case 0x2: {                                  // SBC
-            int r = a_ - m - (cc_ & CC_C);
-            cc_ = uint8_t((cc_ & ~CC_C) | (r & 0x100 ? CC_C : 0));
-            a_ = uint8_t(r); setNZ(a_);
+            int r = s.a - m - (s.cc & CC_C);
+            s.cc = uint8_t((s.cc & ~CC_C) | (r & 0x100 ? CC_C : 0));
+            s.a = uint8_t(r); s.setNZ(s.a);
             break;
         }
         case 0x3: {                                  // CPX
-            int r = x_ - m;
-            cc_ = uint8_t((cc_ & ~CC_C) | (r & 0x100 ? CC_C : 0));
-            setNZ(uint8_t(r));
+            int r = s.x - m;
+            s.cc = uint8_t((s.cc & ~CC_C) | (r & 0x100 ? CC_C : 0));
+            s.setNZ(uint8_t(r));
             break;
         }
-        case 0x4: a_ &= m; setNZ(a_); break;         // AND
-        case 0x5: setNZ(uint8_t(a_ & m)); break;     // BIT
-        case 0x6: a_ = m; setNZ(a_); break;          // LDA
-        case 0x8: a_ ^= m; setNZ(a_); break;         // EOR
+        case 0x4: s.a &= m; s.setNZ(s.a); break;         // AND
+        case 0x5: s.setNZ(uint8_t(s.a & m)); break;     // BIT
+        case 0x6: s.a = m; s.setNZ(s.a); break;          // LDA
+        case 0x8: s.a ^= m; s.setNZ(s.a); break;         // EOR
         case 0x9: {                                  // ADC
-            int c = cc_ & CC_C;
-            int r = a_ + m + c;
-            cc_ = uint8_t((cc_ & ~(CC_H | CC_C))
-                          | (((a_ & 0xF) + (m & 0xF) + c) > 0xF ? CC_H : 0)
+            int c = s.cc & CC_C;
+            int r = s.a + m + c;
+            s.cc = uint8_t((s.cc & ~(CC_H | CC_C))
+                          | (((s.a & 0xF) + (m & 0xF) + c) > 0xF ? CC_H : 0)
                           | (r > 0xFF ? CC_C : 0));
-            a_ = uint8_t(r); setNZ(a_);
+            s.a = uint8_t(r); s.setNZ(s.a);
             break;
         }
-        case 0xA: a_ |= m; setNZ(a_); break;         // ORA
+        case 0xA: s.a |= m; s.setNZ(s.a); break;         // ORA
         case 0xB: {                                  // ADD
-            int r = a_ + m;
-            cc_ = uint8_t((cc_ & ~(CC_H | CC_C))
-                          | (((a_ & 0xF) + (m & 0xF)) > 0xF ? CC_H : 0)
+            int r = s.a + m;
+            s.cc = uint8_t((s.cc & ~(CC_H | CC_C))
+                          | (((s.a & 0xF) + (m & 0xF)) > 0xF ? CC_H : 0)
                           | (r > 0xFF ? CC_C : 0));
-            a_ = uint8_t(r); setNZ(a_);
+            s.a = uint8_t(r); s.setNZ(s.a);
             break;
         }
-        case 0xE: x_ = m; setNZ(x_); break;          // LDX
+        case 0xE: s.x = m; s.setNZ(s.x); break;          // LDX
         default: break;
     }
 }
 
-int M68hc05::execOne() {
-    uint8_t op = fetch8();
-    int cyc = kCycles[op];
-    if (cyc == 0) {                                  // undefined opcode
+template <uint8_t op> inline int M68hc05::exec(Regs& s) {
+    constexpr int cyc = kCycles[op];
+    if constexpr (cyc == 0) {                                // undefined opcode
         // MAME-parity audit §2.10 (cosmetic, DOCUMENT-SKIP 2026-08-06):
         // MAME's `illegal` handler (m6805.cpp:587-590, dispatched from the
         // s_hmos/s_cmos tables) only logerrors and falls through to the next
@@ -335,37 +334,36 @@ int M68hc05::execOne() {
         // Reopening condition: a firmware dump that legitimately executes an
         // undefined opcode (some 6805 masks alias them onto real ones).
         illegal_ = true;
-        illegalPc_ = uint16_t((pc_ - 1) & 0x1FFF);
+        illegalPc_ = uint16_t((s.pc - 1) & 0x1FFF);
         illegalOp_ = op;
         return 2;
     }
-    instructions++;
-    const int hi = op >> 4, lo = op & 0xF;
+    constexpr int hi = op >> 4, lo = op & 0xF;
 
     switch (hi) {
         case 0x0: {                                  // BRSET/BRCLR n,dir,rel
             int bit = lo >> 1;
-            uint8_t m = read8(fetch8());
-            int8_t rel = int8_t(fetch8());
+            uint8_t m = load(fetch8(s));
+            int8_t rel = int8_t(fetch8(s));
             bool set = (m >> bit) & 1;
-            cc_ = uint8_t((cc_ & ~CC_C) | (set ? CC_C : 0));  // C ← bit
+            s.cc = uint8_t((s.cc & ~CC_C) | (set ? CC_C : 0));  // C ← bit
             bool take = (lo & 1) ? !set : set;
-            if (take) pc_ = uint16_t((pc_ + rel) & 0x1FFF);
+            if (take) s.pc = uint16_t((s.pc + rel) & 0x1FFF);
             break;
         }
         case 0x1: {                                  // BSET/BCLR n,dir
             int bit = lo >> 1;
-            uint16_t ea = fetch8();
-            uint8_t m = read8(ea);
+            uint16_t ea = fetch8(s);
+            uint8_t m = load(ea);
             if (lo & 1) m &= uint8_t(~(1u << bit));
             else        m |= uint8_t(1u << bit);
-            write8(ea, m);
+            store(ea, m);
             break;
         }
         case 0x2: {                                  // Bcc rel
-            int8_t rel = int8_t(fetch8());
-            const bool C = cc_ & CC_C, Z = cc_ & CC_Z, N = cc_ & CC_N;
-            const bool H = cc_ & CC_H, I = cc_ & CC_I;
+            int8_t rel = int8_t(fetch8(s));
+            const bool C = s.cc & CC_C, Z = s.cc & CC_Z, N = s.cc & CC_N;
+            const bool H = s.cc & CC_H, I = s.cc & CC_I;
             bool take = false;
             switch (lo) {
                 case 0x0: take = true; break;                   // BRA
@@ -385,55 +383,55 @@ int M68hc05::execOne() {
                 case 0xE: take = irqLine_; break;               // BIL (/IRQ low)
                 case 0xF: take = !irqLine_; break;              // BIH
             }
-            if (take) pc_ = uint16_t((pc_ + rel) & 0x1FFF);
+            if (take) s.pc = uint16_t((s.pc + rel) & 0x1FFF);
             break;
         }
         case 0x3: {                                  // RMW dir
-            uint16_t ea = fetch8();
-            uint8_t r = aluRmw(lo, read8(ea));
-            if (lo != 0xD) write8(ea, r);            // TST doesn't write back
+            uint16_t ea = fetch8(s);
+            uint8_t r = aluRmw(s, lo, load(ea));
+            if (lo != 0xD) store(ea, r);            // TST doesn't write back
             break;
         }
         case 0x4:                                    // RMW A / MUL
             if (op == 0x42) {                        // MUL: X:A = X × A
-                uint16_t r = uint16_t(x_) * a_;
-                x_ = uint8_t(r >> 8);
-                a_ = uint8_t(r);
-                cc_ &= uint8_t(~(CC_H | CC_C));
+                uint16_t r = uint16_t(s.x) * s.a;
+                s.x = uint8_t(r >> 8);
+                s.a = uint8_t(r);
+                s.cc &= uint8_t(~(CC_H | CC_C));
             } else {
-                a_ = aluRmw(lo, a_);
+                s.a = aluRmw(s, lo, s.a);
             }
             break;
-        case 0x5: x_ = aluRmw(lo, x_); break;        // RMW X
+        case 0x5: s.x = aluRmw(s, lo, s.x); break;        // RMW X
         case 0x6: {                                  // RMW ix1
-            uint16_t ea = uint16_t((x_ + fetch8()) & 0x1FFF);
-            uint8_t r = aluRmw(lo, read8(ea));
-            if (lo != 0xD) write8(ea, r);
+            uint16_t ea = uint16_t((s.x + fetch8(s)) & 0x1FFF);
+            uint8_t r = aluRmw(s, lo, load(ea));
+            if (lo != 0xD) store(ea, r);
             break;
         }
         case 0x7: {                                  // RMW ix
-            uint16_t ea = x_;
-            uint8_t r = aluRmw(lo, read8(ea));
-            if (lo != 0xD) write8(ea, r);
+            uint16_t ea = s.x;
+            uint8_t r = aluRmw(s, lo, load(ea));
+            if (lo != 0xD) store(ea, r);
             break;
         }
         case 0x8:
             switch (op) {
                 case 0x80:                           // RTI
-                    cc_ = pop8();
-                    a_ = pop8();
-                    x_ = pop8();
-                    pc_ = uint16_t(pop8() << 8);
-                    pc_ = uint16_t((pc_ | pop8()) & 0x1FFF);
+                    s.cc = pop8(s);
+                    s.a = pop8(s);
+                    s.x = pop8(s);
+                    s.pc = uint16_t(pop8(s) << 8);
+                    s.pc = uint16_t((s.pc | pop8(s)) & 0x1FFF);
                     break;
                 case 0x81:                           // RTS
-                    pc_ = uint16_t(pop8() << 8);
-                    pc_ = uint16_t((pc_ | pop8()) & 0x1FFF);
+                    s.pc = uint16_t(pop8(s) << 8);
+                    s.pc = uint16_t((s.pc | pop8(s)) & 0x1FFF);
                     break;
                 case 0x83:                           // SWI
-                    pushState();
-                    cc_ |= CC_I;
-                    pc_ = read16(0x1FFC);
+                    pushState(s);
+                    s.cc |= CC_I;
+                    s.pc = read16(0x1FFC);
                     break;
                 // MAME-parity audit §2.10 (POM68K is MORE than MAME — PIN,
                 // 2026-08-06): MAME's `stop`/`wait` handlers are
@@ -446,40 +444,55 @@ int M68hc05::execOne() {
                 // gets woken by its timer instead of hanging forever.
                 case 0x8E:                           // STOP (clears I, sleeps)
                 case 0x8F:                           // WAIT
-                    cc_ &= uint8_t(~CC_I);
+                    s.cc &= uint8_t(~CC_I);
                     waiting_ = true;
                     break;
+                default: break;
             }
             break;
         case 0x9:
             switch (op) {
-                case 0x97: x_ = a_; break;                      // TAX
-                case 0x98: cc_ &= uint8_t(~CC_C); break;        // CLC
-                case 0x99: cc_ |= CC_C; break;                  // SEC
-                case 0x9A: cc_ &= uint8_t(~CC_I); break;        // CLI
-                case 0x9B: cc_ |= CC_I; break;                  // SEI
-                case 0x9C: sp_ = 0xFF; break;                   // RSP
+                case 0x97: s.x = s.a; break;                      // TAX
+                case 0x98: s.cc &= uint8_t(~CC_C); break;        // CLC
+                case 0x99: s.cc |= CC_C; break;                  // SEC
+                case 0x9A: s.cc &= uint8_t(~CC_I); break;        // CLI
+                case 0x9B: s.cc |= CC_I; break;                  // SEI
+                case 0x9C: s.sp = 0xFF; break;                   // RSP
                 case 0x9D: break;                               // NOP
-                case 0x9F: a_ = x_; break;                      // TXA
+                case 0x9F: s.a = s.x; break;                      // TXA
+                default: break;                                 // holes
             }
             break;
         case 0xA:                                    // ALU imm / BSR
             if (op == 0xAD) {                        // BSR rel
-                int8_t rel = int8_t(fetch8());
-                push8(uint8_t(pc_));
-                push8(uint8_t(pc_ >> 8));
-                pc_ = uint16_t((pc_ + rel) & 0x1FFF);
+                int8_t rel = int8_t(fetch8(s));
+                push8(s, uint8_t(s.pc));
+                push8(s, uint8_t(s.pc >> 8));
+                s.pc = uint16_t((s.pc + rel) & 0x1FFF);
             } else {
-                aluOp(lo, fetch8(), true);
+                aluOp(s, lo, fetch8(s), true);
             }
             break;
-        case 0xB: aluOp(lo, fetch8(), false); break;             // dir
-        case 0xC: aluOp(lo, fetch16(), false); break;            // ext
-        case 0xD: aluOp(lo, uint16_t(x_ + fetch16()), false); break;  // ix2
-        case 0xE: aluOp(lo, uint16_t(x_ + fetch8()), false); break;   // ix1
-        case 0xF: aluOp(lo, x_, false); break;                   // ix
+        case 0xB: aluOp(s, lo, fetch8(s), false); break;             // dir
+        case 0xC: aluOp(s, lo, fetch16(s), false); break;            // ext
+        case 0xD: aluOp(s, lo, uint16_t(s.x + fetch16(s)), false); break;  // ix2
+        case 0xE: aluOp(s, lo, uint16_t(s.x + fetch8(s)), false); break;   // ix1
+        case 0xF: aluOp(s, lo, s.x, false); break;                   // ix
     }
     return cyc;
+}
+
+int M68hc05::execOne(Regs& s) {
+    const uint8_t op = fetch8(s);
+#define POM_4(n)  case n: return exec<n>(s); case n + 1: return exec<n + 1>(s); \
+                  case n + 2: return exec<n + 2>(s); case n + 3: return exec<n + 3>(s);
+#define POM_16(n) POM_4(n) POM_4(n + 4) POM_4(n + 8) POM_4(n + 12)
+#define POM_64(n) POM_16(n) POM_16(n + 16) POM_16(n + 32) POM_16(n + 48)
+    switch (op) { POM_64(0) POM_64(64) POM_64(128) POM_64(192) }
+#undef POM_64
+#undef POM_16
+#undef POM_4
+    return 2;
 }
 
 // ── Run-ahead admission ────────────────────────────────────────────────
@@ -510,7 +523,8 @@ int M68hc05::classify(unsigned pc, uint16_t* xoff) const {
     const bool loads = hi == 0x0 || (lo == 0xD && hi >= 0x3 && hi <= 0x7) ||
                        (hi >= 0xB && lo != 0x7 && lo != 0xF && lo != 0xC && lo != 0xD);
     auto fixed = [loads](unsigned ea) {
-        return (ea & 0x1FFF) > 0x0006 ? Internal : loads ? LoadsPort : External;
+        ea &= 0x1FFF;
+        return ea >= 0x0090 ? Internal : ea > 0x0006 ? OnChip : loads ? LoadsPort : External;
     };
     const int atX = loads ? LoadsAtX : StoresAtX;
     switch (hi) {
@@ -528,9 +542,9 @@ int M68hc05::classify(unsigned pc, uint16_t* xoff) const {
 
 // With Reads, a port read is allowed too: nothing but the levels must hold.
 template <bool Reads> bool M68hc05::nextAllows() const {
-    unsigned pc = pc_ & 0x1FFF;
+    unsigned pc = r_.pc & 0x1FFF;
     if (pending_ || waiting_) [[unlikely]] {
-        const bool taken = pending_ && !(cc_ & CC_I);
+        const bool taken = pending_ && !(r_.cc & CC_I);
         if (waiting_ && !taken) return true;         // idle step
         if (taken) {                                 // serviceInterrupts()
             const unsigned vec = (pending_ & INT_IRQ) ? 0x1FFA
@@ -543,7 +557,7 @@ template <bool Reads> bool M68hc05::nextAllows() const {
     const uint8_t c = aheadClass_[i];
     if (c < StoresAtX) return c != External;
     if (Reads && c >= LoadsPort) return true;
-    return c != LoadsPort && ((unsigned(x_) + aheadXoff_[i]) & 0x1FFF) > 0x0006;
+    return c != LoadsPort && ((unsigned(r_.x) + aheadXoff_[i]) & 0x1FFF) > 0x0006;
 }
 
 bool M68hc05::nextWritesNoPort() const { return romLoaded_ && !illegal_ && nextAllows<true>(); }
@@ -552,15 +566,15 @@ bool M68hc05::nextWritesNoPort() const { return romLoaded_ && !illegal_ && nextA
 // instruction at a time would have it: `room` cycles at most, no timer's flag
 // among them. The registers, flags and counters are those of the lap's end.
 int M68hc05::spin(int room) {
-    const Spin s = spins_[pc_ - 0x0F00];
-    uint8_t& count = s.x ? x_ : a_;
+    const Spin s = spins_[r_.pc - 0x0F00];
+    uint8_t& count = s.x ? r_.x : r_.a;
     int64_t laps = std::min<int64_t>((count ? count : 256) - 1, room / s.lap);
     if (progArmed_) laps = std::min(laps, (511 - progTimerAcc_) / s.lap);
     if (onesecArmed_) laps = std::min(laps, (kSecond - 1 - onesecAcc_) / s.lap);
     if (laps <= 0) return 0;
     const int cyc = int(laps) * s.lap;
     count = uint8_t(count - laps);
-    setNZ(count);
+    r_.setNZ(count);
     instructions += long(laps) * s.ops;
     cycles_ += cyc;
     if (progArmed_) progTimerAcc_ += cyc;
@@ -579,9 +593,15 @@ inline int M68hc05::step() {
     if (waiting_) {
         cyc += 4;                                    // idle in WAIT/STOP
     } else {
-        cyc += execOne();
+        cyc += execOne(r_);
         if (illegal_) return cyc;
+        instructions++;
     }
+    clock(cyc);
+    return cyc;
+}
+
+inline void M68hc05::clock(int cyc) {
     cycles_ += cyc;
 
     // Programmable timer: overflow flag every 512 cycles (clock/1024 Hz
@@ -613,7 +633,6 @@ inline int M68hc05::step() {
             if (onesec_ & 0x10) { pending_ |= INT_CPI; waiting_ = false; }
         }
     }
-    return cyc;
 }
 
 int M68hc05::run(int budget) {
@@ -639,14 +658,41 @@ int M68hc05::run(int budget) {
     return used;
 }
 
+// Nine tenths of what the microcontroller runs goes through here: the firmware
+// waiting for the host. With no interrupt pending, the next timer event known
+// and no on-chip register touched, an instruction is its registers, RAM and
+// the levels of a port; the clocks follow for the lot.
 int M68hc05::foresee(int cap) {
     if (!romLoaded_ || illegal_) return 0;
     int used = 0;
-    while (used < cap && nextWritesNoPort()) {
-        int cyc = canSpin() ? spin(cap - used) : 0;
+    while (used < cap) {
+        int64_t room = pending_ || waiting_ ? 0 : cap - used;
+        if (progArmed_) room = std::min(room, 512 - progTimerAcc_);
+        if (onesecArmed_) room = std::min(room, kSecond - onesecAcc_);
+        Regs r = r_;
+        int cyc = 0;
+        long done = 0;
+        while (cyc < room && r.pc >= 0x0F00) {
+            const unsigned i = r.pc - 0x0F00;
+            const uint8_t c = aheadClass_[i];
+            if (c != Internal && c != LoadsPort &&
+                !(c >= StoresAtX && ((unsigned(r.x) + aheadXoff_[i]) & 0x1FFF) >= 0x0090)) break;
+            if (spins_[i].lap && room - cyc > spins_[i].lap) break;
+            cyc += execOne(r);
+            done++;
+            if (waiting_) break;
+        }
+        if (cyc) {
+            r_ = r;
+            instructions += done;
+            used += cyc;
+            clock(cyc);
+            continue;
+        }
+        if (!nextWritesNoPort()) break;
+        if (canSpin()) cyc = spin(cap - used);
         owed_ = 0;
-        if (!cyc) cyc = step();
-        used += cyc;
+        used += cyc ? cyc : step();
     }
     return used;
 }
