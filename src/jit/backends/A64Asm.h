@@ -273,6 +273,9 @@ public:
     void lsrVarW(unsigned rd, unsigned rn, unsigned rm) {
         emit(0x1AC02400u | (rm << 16) | (rn << 5) | rd);
     }
+    void lslVarX(unsigned rd, unsigned rn, unsigned rm) { emit(0x9AC02000u | (rm << 16) | (rn << 5) | rd); }
+    void lsrVarX(unsigned rd, unsigned rn, unsigned rm) { emit(0x9AC02400u | (rm << 16) | (rn << 5) | rd); }
+    void asrVarX(unsigned rd, unsigned rn, unsigned rm) { emit(0x9AC02800u | (rm << 16) | (rn << 5) | rd); }
     void sxtB(unsigned rd, unsigned rn) {
         emit(0x13001C00u | (rn << 5) | rd);
     }

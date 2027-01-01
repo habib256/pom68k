@@ -134,6 +134,81 @@
         const uint16_t w = word(s, it.firstExt);
         return it.d.size == 4 ? uint32_t(w) << 16 | word(s, it.firstExt + 1) : uint32_t(int32_t(int16_t(w)));
     }
+    // shiftD() in host code, its cycles into x28: a count in the opcode, and
+    // one in Dx but for ROXL and ROXR (false: not emitted). The operand is
+    // left-aligned in 64 bits for a shift left (the bits past it are the
+    // zeros shiftD() brings in), extended for one right, repeated to fill 32
+    // bits for a rotation. Result w11, last bit out w12, ASL's overflow w13.
+    bool shiftInline(Asm& a, const Item& it) const {
+        const uint16_t op = it.op;
+        const int size = 1 << (op >> 6 & 3);
+        const unsigned bits = 8u * unsigned(size), type = op >> 3 & 3, dn = op & 7;   // 0 AS, 1 LS, 2 ROX, 3 RO
+        const bool left = op & 0x100, byReg = op & 0x20;
+        const unsigned cnt = (op >> 9 & 7) ? (op >> 9 & 7) : 8u;
+        if (byReg && type == 2) return false;
+        const bool rol = type == 3 || (type == 0 && left);
+        const unsigned cycles = byReg ? (rol ? 8 : 6) : type == 1 ? 4 : rol ? 8 : type == 2 ? 12 : 6;
+        bool v = false;
+        if (byReg) { ldD(a, 9, op >> 9 & 7); a.ubfxW(9, 9, 0, 6); }
+        ldD(a, 10, dn);
+        if (type == 3) {
+            if (size == 1) { a.bfiW(10, 10, 8, 8); }
+            if (size <= 2) a.bfiW(10, 10, 16, 16);
+            if (byReg) {
+                if (left) { a.subW(13, 31, 9); a.rorVarW(11, 10, 13); } else a.rorVarW(11, 10, 9);
+                a.ubfxW(12, 11, left ? 0 : 31, 1);
+                a.cmpImmW(9, 0); a.cselW(12, 12, 31, Asm::NE);
+            } else {
+                a.rorW(11, 10, left ? 32 - cnt : cnt);
+                a.ubfxW(12, 11, left ? 0 : 31, 1);
+            }
+        } else if (type == 2) {
+            // X above the operand: a rotation of bits + 1
+            if (size < 4) a.ubfxW(10, 10, 0, bits);
+            ldrHot(a, L_, 9, L_.srX, 1);
+            a.addXlsl(10, 10, 9, bits);
+            if (left) { a.lslX(11, 10, cnt); a.lsrX(12, 10, bits + 1 - cnt); }
+            else { a.lsrX(11, 10, cnt); a.lslX(12, 10, bits + 1 - cnt); }
+            a.orrX(11, 11, 12);
+            a.lsrX(12, 11, bits); a.ubfxW(12, 12, 0, 1);
+        } else if (left) {
+            a.lslX(10, 10, 64 - bits);
+            if (byReg) { a.lslVarX(11, 10, 9); a.subImmW(12, 9, 1); a.lslVarX(12, 10, 12); a.lsrX(12, 12, 63); }   // (by 0: bit 0, clear)
+            else { a.lslX(11, 10, cnt); a.lsrX(12, 10, 64 - cnt); a.ubfxW(12, 12, 0, 1); }
+            if ((v = type == 0)) {
+                if (byReg) a.asrVarX(13, 11, 9); else { a.movW(13, cnt); a.asrVarX(13, 11, 13); }
+                a.cmpX(13, 10); a.csetW(13, Asm::NE);
+            }
+            a.lsrX(11, 11, 64 - bits);
+        } else {
+            if (type == 1) { if (size < 4) a.ubfxW(10, 10, 0, bits); }
+            else { if (size == 1) a.sxtB(10, 10); else if (size == 2) a.sxtH(10, 10); a.sxtW(10, 10); }
+            if (byReg) {
+                a.lslX(12, 10, 1);
+                if (type == 1) { a.lsrVarX(12, 12, 9); a.lsrVarX(11, 10, 9); }
+                else { a.asrVarX(12, 12, 9); a.asrVarX(11, 10, 9); }
+                a.ubfxW(12, 12, 0, 1);
+            } else {
+                a.ubfxW(12, 10, cnt - 1, 1);
+                if (type == 1) a.lsrW(11, 10, cnt); else a.asrW(11, 10, cnt);
+            }
+        }
+        if (byReg) a.addXuxtw(28, 28, 9);
+        a.addImmX(28, 28, cycles);
+        if (v) flag(a, L_.srV, 13); else flag(a, L_.srV, 31);
+        flag(a, L_.srC, 12);
+        if (type == 2 || (type < 2 && !byReg)) flag(a, L_.srX, 12);
+        else if (type < 2) {   // a count of zero keeps X
+            ldrHot(a, L_, 10, L_.srX, 1);
+            a.cmpImmW(9, 0); a.cselW(10, 12, 10, Asm::NE);
+            flag(a, L_.srX, 10);
+        }
+        if (size == 4) a.andsW(31, 11, 11); else { a.lslW(10, 11, 32 - bits); a.andsW(31, 10, 10); }
+        flagCond(a, L_.srN, Asm::MI);
+        flagCond(a, L_.srZ, Asm::EQ);
+        writeD(a, dn, size, 11);
+        return true;
+    }
     // The operation of a register instruction (runReg's switch)
     bool body(Asm& a, const Run& s, const Item& it) const {
         const DirectInstr& d = it.d;
@@ -237,8 +312,9 @@
                 return true;
             }
             case Op::ShiftD:
-                // shiftD(), direct040's own, out of line; its cycles (a count
-                // in Dx makes them dynamic) into budget.accumulated
+                if (shiftInline(a, it)) return true;
+                // ROXL and ROXR by a count in Dx: shiftD(), direct040's own, out
+                // of line; its cycles (dynamic) into budget.accumulated
                 a.movRegX(0, 19);
                 a.movW(1, it.op);
                 a.ldrLiteralX(9, reinterpret_cast<uint64_t>(&shiftHelper));
