@@ -1052,6 +1052,7 @@ private:
 #include "JitBackendNativeFpu.inl"
 #if defined(__aarch64__)
 #include "JitBackendNative040A64.inl"
+#include "JitBackendNative030RoutinesA64.inl"
 #include "JitBackendNative030A64.inl"
 #include "JitBackendNativeAuxA64.inl"
 #else

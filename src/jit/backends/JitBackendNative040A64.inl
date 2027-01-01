@@ -21,10 +21,8 @@
         return true;
     }
 
-    // No code shared between runs here (the x86-64 emitter's commons()):
-    // a run is a function with its own prologue and tails
-    void commonsDropped() {}
-    bool commons() { return true; }
+    // A run is a function with its own prologue and tails (the shared code:
+    // JitBackendNative030RoutinesA64.inl)
     static POM_DIRECT_INLINE int enterRun(CpuSeam& cpu, const RunRec& r) { return r.code(&cpu); }
 
     // ── Emission ────────────────────────────────────────────────────────

@@ -171,13 +171,8 @@
         a.bind(miss);
         fetches(a, s, f, it.pc0 + 4, it.fetches, stale, true);
         readAddress(a, s, it);
-        keepLive(a, v_, true);
-        a.movRegX(0, 19);
-        a.movW(2, uint32_t(it.d.size));
-        a.ldrLiteralX(9, reinterpret_cast<uint64_t>(&readHelper));
-        a.blr(9);
-        a.movRegX(17, 0);
-        keepLive(a, v_, false);
+        if ((s.mode & 5) == 1) routineCall(a, rt_.read[std::countr_zero(unsigned(it.d.size))]);
+        else { a.movW(9, uint32_t(it.d.size)); routineCall(a, rt_.readAny); }   // (off, or frozen)
         a.cbzX(17, refuseL);
         a.b(have);
     }
@@ -185,7 +180,7 @@
     // Out of line, after the run: a page not in stores_, a cache update over
     // two longwords, and a read (readCold()) with what the code knew before it
     struct Cold030 {
-        enum Kind : uint8_t { Page, Cache, Read } kind;
+        enum Kind : uint8_t { Page, Cache, Read, Movem } kind;
         int from, back, refuse = 0, stale = 0;
         unsigned size = 0, value = 0;
         const Item* it = nullptr;
@@ -392,26 +387,64 @@
             case Op::MovemLoad: case Op::MovemStore: {
                 const uint32_t list = word(s, it.firstExt), n = uint32_t(std::popcount(list));
                 const bool load = d.op == Op::MovemLoad;
-                auto call = [&](uint64_t fn) {
-                    if (d.mode == 4) { ldA(a, 1, d.an); a.subImmW(1, 1, n * sz); } else eaInto(a, s, it, sz);
-                    a.movRegX(0, 19);
-                    a.movW(2, list | sz << 16 | uint32_t(load) << 20 | uint32_t(d.mode) << 24 | uint32_t(d.an) << 28);
-                    uint32_t lo, hi;
-                    fetchRange(it, lo, hi);
-                    a.addImmX(3, 27, lo); a.movW(4, hi - lo);
-                    a.ldrLiteralX(9, fn);
-                    a.blr(9);
-                    v_.valid = 0;
-                };
-                call(reinterpret_cast<uint64_t>(&movemProof));
-                a.cbzX(0, refuseL);
+                if (sz != 4 || !n || (s.mode & 5) != 1) { movemAsk(a, s, it, refuseL, fetch); return true; }
+                // Longwords at an aligned address in one page proved: here
+                Cold030 c{Cold030::Movem, a.label(), a.label(), refuseL, stale()};
+                c.it = &it; c.before = f;
+                if (d.mode == 4) { ldA(a, 1, d.an); a.subImmW(1, 1, n * sz); } else eaInto(a, s, it, sz);
+                c.live = v_;
+                a.ubfxW(9, 1, 0, 2); a.cbnzW(9, c.from);
+                pageLookup(a, n * 4, load ? readPages_ : reinterpret_cast<uint64_t>(stores_.data()), c.from);
+                if (!load) {
+                    if (s.allocate()) { a.ldrW(5, 4, offsetof(CpuSeam::PomPage030, inhibited)); a.cbnzW(5, c.from); }
+                    ownFetches(a, it, n * 4, c.from);
+                }
+                a.strW(1, 31, kTarget); a.strX(17, 31, kScratch);
                 fetch();
-                call(reinterpret_cast<uint64_t>(&movemMake));
+                if (!v_.on) { a.ldrW(1, 31, kTarget); a.ldrX(17, 31, kScratch); }
+                a.ldrLiteralX(8, dcData_);
+                a.ldrLiteralX(10, load ? rt_.loadLong : rt_.storeLong[s.allocate()]);
+                for (unsigned i = 0; i < 16; i++) {
+                    if (!(list >> (d.mode == 4 ? 15 - i : i) & 1)) continue;   // -(An)'s list is reversed
+                    if (load) { a.blr(10); strHot(a, L_, 11, L_.r + 4 * i, 4); continue; }
+                    ldrHot(a, L_, 11, L_.r + 4 * i, 4);
+                    if (d.mode == 4 && i == 8u + d.an) a.subImmW(11, 11, 4);
+                    a.blr(10);
+                }
+                if (d.mode == 3 || d.mode == 4) {
+                    a.ldrW(9, 31, kTarget);
+                    if (d.mode == 3) a.addImmW(9, 9, n * 4);
+                    strHot(a, L_, 9, L_.r + 4 * (8u + d.an), 4);
+                }
+                v_.valid = 0;
+                a.bind(c.back);
+                cold030_.push_back(c);
                 return true;
             }
             default:
                 return false;
         }
+    }
+    // MOVEM by movemProof() and movemMake(), `fetch` between the two
+    template <class Fetched>
+    void movemAsk(Asm& a, const Run& s, const Item& it, int refuseL, Fetched fetch) const {
+        const DirectInstr& d = it.d;
+        const uint32_t sz = d.size, list = word(s, it.firstExt), n = uint32_t(std::popcount(list));
+        auto call = [&](uint64_t fn) {
+            if (d.mode == 4) { ldA(a, 1, d.an); a.subImmW(1, 1, n * sz); } else eaInto(a, s, it, sz);
+            a.movRegX(0, 19);
+            a.movW(2, list | sz << 16 | uint32_t(d.op == Op::MovemLoad) << 20 | uint32_t(d.mode) << 24 | uint32_t(d.an) << 28);
+            uint32_t lo, hi;
+            fetchRange(it, lo, hi);
+            a.addImmX(3, 27, lo); a.movW(4, hi - lo);
+            a.ldrLiteralX(9, fn);
+            a.blr(9);
+            v_.valid = 0;
+        };
+        call(reinterpret_cast<uint64_t>(&movemProof));
+        a.cbzX(0, refuseL);
+        fetch();
+        call(reinterpret_cast<uint64_t>(&movemMake));
     }
     // BSR, JSR, JMP and RTS end a run, at any target whose two fetches
     // pomNative030Target() proves: made there by the core's own cache
@@ -471,20 +504,21 @@
                 readCold(a, s, *c.it, c.before, c.from, c.back, c.refuse, [&] { return c.stale; });
                 continue;
             }
+            if (c.kind == Cold030::Movem) {
+                a.bind(c.from);
+                Fetch f = c.before;
+                movemAsk(a, s, *c.it, c.refuse, [&] { fetches(a, s, f, c.it->pc0 + 4, c.it->fetches, [&] { return c.stale; }); });
+                a.b(c.back);
+                continue;
+            }
             a.bind(c.from);
-            keepLive(a, v_, true);
-            if (c.kind == Cold030::Page) a.strW(1, 31, kTarget);
-            else { a.movRegW(3, c.value); a.movRegW(1, 8); }
-            a.movRegX(0, 19);
-            a.movW(2, c.size);
-            a.ldrLiteralX(9, c.kind == Cold030::Page ? reinterpret_cast<uint64_t>(&storePage)
-                                                     : reinterpret_cast<uint64_t>(&storeCache));
-            a.blr(9);
-            if (c.kind == Cold030::Page) a.movRegX(17, 0);
-            keepLive(a, v_, false);
             if (c.kind == Cold030::Page) {
+                a.movW(9, c.size);
+                routineCall(a, rt_.page);
                 a.cbzX(17, c.refuse);
-                a.ldrW(8, 31, kTarget);
+            } else {
+                a.movRegW(9, c.value);
+                routineCall(a, rt_.cache[s.allocate()][c.size == 4]);
             }
             a.b(c.back);
         }

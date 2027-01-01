@@ -398,6 +398,7 @@ public:
     void smullX(unsigned rd, unsigned wn, unsigned wm) { emit(0x9B207C00u | (wm << 16) | (wn << 5) | rd); }
     void umullX(unsigned rd, unsigned wn, unsigned wm) { emit(0x9BA07C00u | (wm << 16) | (wn << 5) | rd); }
     void andsX(unsigned rd, unsigned rn, unsigned rm) { emit(0xEA000000u | (rm << 16) | (rn << 5) | rd); }
+    void orrBit32X(unsigned rd, unsigned rn) { emit(0xB2600000u | (rn << 5) | rd); }   // rn | 1 << 32
     void eorX(unsigned rd, unsigned rn, unsigned rm) { emit(0xCA000000u | (rm << 16) | (rn << 5) | rd); }
     void cbnzX(unsigned rt, int l) {
         fixes_.push_back({code_.size(), l, true, 20, rt});
