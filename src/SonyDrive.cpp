@@ -904,13 +904,15 @@ void SonyDrive::flushWrite(bool side1) {
     gcrWrBuf_.clear();
 }
 
+bool SonyDrive::validSector(int track, int side, int sector) const {
+    return !image_.empty() && track >= 0 && track < 80 &&
+           side >= 0 && side <= (doubleSided_ ? 1 : 0) &&
+           sector >= 0 && sector < (hd_ ? sectorsInTrackHd() : sectorsInTrack(track));
+}
+
 bool SonyDrive::writeSector(int track, int side, int sector,
                             const uint8_t data[512]) {
-    if (!hasDisk() || writeProtected_) return false;
-    int ns = hd_ ? sectorsInTrackHd() : sectorsInTrack(track);
-    if (track < 0 || track > 79 || side < 0 || side > (doubleSided_ ? 1 : 0) ||
-        sector < 0 || sector >= ns)
-        return false;
+    if (writeProtected_ || !validSector(track, side, sector)) return false;
     size_t off = imageOffset(track, side, sector);
     if (off + 512 > image_.size()) return false;
     std::memcpy(&image_[off], data, 512);
@@ -934,9 +936,7 @@ bool SonyDrive::writeSector(int track, int side, int sector,
 
 bool SonyDrive::readSector(int track, int side, int sector,
                            uint8_t data[512]) const {
-    if (!hasDisk()) return false;
-    int ns = hd_ ? sectorsInTrackHd() : sectorsInTrack(track);
-    if (track < 0 || track > 79 || sector < 0 || sector >= ns) return false;
+    if (!validSector(track, side, sector)) return false;
     size_t off = imageOffset(track, side, sector);
     if (off + 512 > image_.size()) return false;
     std::memcpy(data, &image_[off], 512);

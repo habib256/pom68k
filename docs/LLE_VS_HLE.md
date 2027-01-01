@@ -618,7 +618,7 @@ TSS half-cycle times too (`flush_write`), the PLL write side belongs to
 the WD-style FDCs.
 
 *Not a gap (corrected 2026-07-31)*: **host-file persistence exists.**
-`SonyDrive::flushToFile` (`SonyDriveMedia.cpp:113`) writes committed sectors back on
+`SonyDrive::flushToFile` (`SonyDriveMedia.cpp:122`) writes committed sectors back on
 eject and at exit via temp+rename, regenerating the DiskCopy 4.2 header and
 data checksum. It is **on by default in every floppy-capable GUI path** —
 the runners call the shared

@@ -11,7 +11,6 @@
 
 #include <cctype>
 #include <cstdio>
-#include <cstdlib>
 #include <iterator>
 #include <utility>
 
@@ -123,6 +122,7 @@ std::optional<std::uint64_t> parseHexValue(const char* text, int digits) {
     std::uint64_t v = 0;
     int n = 0;
     for (; std::isxdigit(static_cast<unsigned char>(*text)); ++text, ++n) {
+        if (n == digits) return std::nullopt;
         const unsigned char c = static_cast<unsigned char>(*text);
         v = v << 4 | std::uint64_t(std::isdigit(c) ? c - '0' : std::tolower(c) - 'a' + 10);
     }
@@ -516,38 +516,35 @@ void drawMemory(GuiDebuggerState& state, const Snapshot& s) {
 } // namespace
 
 std::optional<std::uint32_t> parseGuestAddress(const char* text) {
-    if (!text) return std::nullopt;
-    while (std::isspace(static_cast<unsigned char>(*text))) ++text;
-    if (*text == '$') ++text;
-    else if (text[0] == '0' && (text[1] == 'x' || text[1] == 'X')) text += 2;
-    if (!std::isxdigit(static_cast<unsigned char>(*text))) return std::nullopt;
-    char* end = nullptr;
-    const unsigned long long v = std::strtoull(text, &end, 16);
-    while (end && std::isspace(static_cast<unsigned char>(*end))) ++end;
-    if (!end || *end || v > 0xFFFFFFFFull) return std::nullopt;
-    return static_cast<std::uint32_t>(v);
+    if (auto v = parseHexValue(text, 8)) return static_cast<std::uint32_t>(*v);
+    return std::nullopt;
 }
 
 std::optional<std::vector<std::uint8_t>> parseHexBytes(const char* text) {
     if (!text) return std::nullopt;
     std::vector<std::uint8_t> out;
-    int nibbles = 0, acc = 0;
-    for (const char* p = text;; ++p) {
-        const unsigned char ch = static_cast<unsigned char>(*p);
-        if (std::isxdigit(ch)) {
-            acc = acc << 4 | (std::isdigit(ch) ? ch - '0' : std::tolower(ch) - 'a' + 10);
-            if (++nibbles == 2) {
-                out.push_back(static_cast<std::uint8_t>(acc));
-                nibbles = acc = 0;
-            }
-            continue;
-        }
-        // A separator ends a byte; half a byte is malformed.
-        if (nibbles) return std::nullopt;
-        if (!ch) break;
-        if (!std::isspace(ch) && ch != '$' && ch != ',') return std::nullopt;
+    auto spaces = [&] {
+        while (std::isspace(static_cast<unsigned char>(*text))) ++text;
+    };
+    auto hex = [](unsigned char ch) {
+        return std::isdigit(ch) ? ch - '0' : std::tolower(ch) - 'a' + 10;
+    };
+    spaces();
+    for (;;) {
+        if (*text == '$') ++text;
+        if (!std::isxdigit(static_cast<unsigned char>(*text))) return std::nullopt;
+        do {
+            if (out.size() == dbg::kMaxEditBytes ||
+                !std::isxdigit(static_cast<unsigned char>(text[1]))) return std::nullopt;
+            out.push_back(std::uint8_t(hex(text[0]) * 16 + hex(text[1])));
+            text += 2;
+        } while (std::isxdigit(static_cast<unsigned char>(*text)));
+        if (*text && *text != ',' && !std::isspace(static_cast<unsigned char>(*text)))
+            return std::nullopt;
+        spaces();
+        if (!*text) break;
+        if (*text == ',') { ++text; spaces(); }
     }
-    if (out.empty() || out.size() > pom68k::dbg::kMaxEditBytes) return std::nullopt;
     return out;
 }
 

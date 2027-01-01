@@ -6,6 +6,7 @@
 // and the argument list all read it, so they cannot drift apart.
 
 #include "SessionFile.h"
+#include "CrtParams.h"
 
 #include "MachineCatalog.h"
 #include "MachineFactory.h"
@@ -15,6 +16,8 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cstdio>
+#include <cerrno>
 #include <fstream>
 #include <iterator>
 #include <sstream>
@@ -266,9 +269,15 @@ SessionParse parseSession(std::string_view text, const fs::path& source,
         text.remove_prefix(newline == std::string_view::npos
                                ? text.size() : newline + 1);
         if (line.empty() || line.front() == '#') continue;
+        if (line.find_first_of("\r\0", 0, 2) != std::string_view::npos) {
+            fail(lineNumber, "embedded CR or NUL in session line");
+            continue;
+        }
         if (!header) {
             header = true;
-            if (!line.starts_with(kSessionHeader)) {
+            if (!line.starts_with(kSessionHeader) ||
+                (line.size() > kSessionHeader.size() &&
+                 line[kSessionHeader.size()] != ' ' && line[kSessionHeader.size()] != '\t')) {
                 fail(lineNumber, "not a POM68K session: the first line must "
                                  "be `pom68k-session 1`");
                 break;
@@ -356,6 +365,8 @@ SessionParse parseSession(std::string_view text, const fs::path& source,
                                  "2-6, got `" + value + "`");
                 continue;
             }
+            // CLI values starting with zero disable the card.
+            value = std::to_string(*id);
             break;
         }
         case Rule::Firmware: {
@@ -549,7 +560,7 @@ std::vector<SessionEntry> SessionCapture::entries() const {
     if (monitorWidth) add("monitor", std::to_string(*monitorWidth));
     add("video-card", displayCard824 ? "8-24" : "toby");
     add("kiosk", flag(kiosk));
-    if (!crtPreset.empty()) add("crt", crtPreset);
+    if (!crtPreset.empty()) add("crt", gui::canonicalCrtPreset(crtPreset));
     add("turbo", flag(turbo));
     add("audio", flag(audio));
     add("drive-sounds", flag(driveSounds));
@@ -593,22 +604,46 @@ std::string writeSessionFile(const fs::path& destination,
     const fs::path target = fs::absolute(destination, error).lexically_normal();
     if (target.extension() != pathFromUtf8(kSessionExtension))
         return "a session file name ends in " + std::string(kSessionExtension);
+    for (const auto& entry : entries) {
+        if (!keySpec(entry.key) ||
+            entry.value.find_first_of("\r\n\0", 0, 3) != std::string::npos)
+            return "invalid session key or multiline or NUL-containing value";
+    }
+    const auto text = serializeSession(entries, target);
     fs::create_directories(target.parent_path(), error);
-    fs::path temporary = target;
-    temporary += ".tmp";
-    {
-        std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
-        output << serializeSession(entries, target);
-        if (!output.flush())
-            return "cannot write " + utf8FromPath(temporary);
+    if (error) return "cannot create " + utf8FromPath(target.parent_path());
+    // Exclusive creation leaves stale files and concurrent writers alone.
+    fs::path temporary;
+    std::FILE* output = nullptr;
+    for (int attempt = 0; attempt < 100; ++attempt) {
+        temporary = target;
+        temporary += ".tmp." + std::to_string(attempt);
+#ifdef _WIN32
+        output = _wfopen(temporary.c_str(), L"wbx");
+#else
+        output = std::fopen(temporary.c_str(), "wbx");
+#endif
+        if (output || errno != EEXIST) break;
+    }
+    if (!output) return "cannot create " + utf8FromPath(temporary);
+    const bool written = std::fwrite(text.data(), 1, text.size(), output) == text.size();
+    if (std::fclose(output) != 0 || !written) {
+        fs::remove(temporary, error);
+        return "cannot write " + utf8FromPath(temporary);
+    }
+    // Same directory, hence the same resolution of relative media paths.
+    auto reloaded = loadSession(temporary);
+    if (!reloaded.session) {
+        fs::remove(temporary, error);
+        reloaded.source = target;
+        return describeSessionErrors(reloaded);
     }
     fs::rename(temporary, target, error);
     if (error) {
         fs::remove(temporary, error);
         return "cannot replace " + utf8FromPath(target);
     }
-    const SessionParse reloaded = loadSession(target);
-    return reloaded.session ? std::string() : describeSessionErrors(reloaded);
+    return {};
 }
 
 std::vector<fs::path> listSessions(const fs::path& directory) {

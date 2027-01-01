@@ -68,6 +68,12 @@ public:
                 return false;
             }
         }
+        // The last byte may have unused bits, but the caller supplies
+        // exactly one compressed stream, including its final block.
+        if (pos_ != n_) {
+            err = "trailing bytes after final deflate block";
+            return false;
+        }
         return true;
     }
 
@@ -251,7 +257,9 @@ bool inflate(const std::uint8_t* in, std::size_t n, std::vector<std::uint8_t>& o
              std::size_t maxBytes, std::string& err) {
     out.clear();
     Inflater inf(in, n, out, maxBytes);
-    return inf.run(err);
+    if (inf.run(err)) return true;
+    out.clear();
+    return false;
 }
 
 bool looksLikeZip(const std::vector<std::uint8_t>& bytes) {
@@ -274,17 +282,33 @@ bool listEntries(const std::vector<std::uint8_t>& z, std::vector<Entry>& entries
         err = "zip64 archives are not supported";
         return false;
     }
+    if (le16(z, eocd + 4) || le16(z, eocd + 6) || le16(z, eocd + 8) != count) {
+        err = "split archive or inconsistent zip entry counts";
+        return false;
+    }
     if (cd > eocd || eocd - cd < cdSize) {
         err = "zip central directory lies outside the archive";
         return false;
     }
-    entries.reserve(count);
+    const std::size_t directoryStart = cd;
+    const std::size_t directoryEnd = cd + cdSize; // bounded by eocd above
+    if (count > cdSize / 46) {
+        err = "zip entry count exceeds directory size";
+        return false;
+    }
+    std::vector<Entry> parsed;
+    parsed.reserve(count);
     for (std::uint32_t i = 0; i < count; ++i) {
-        if (cd > z.size() || z.size() - cd < 46 || le32(z, cd) != 0x02014B50u) {
+        if (directoryEnd - cd < 46 || le32(z, cd) != 0x02014B50u) {
             err = "malformed zip central directory";
             return false;
         }
+        if (le16(z, cd + 34)) {
+            err = "zip member on a different disk";
+            return false;
+        }
         Entry e;
+        e.directoryStart = directoryStart;
         e.flags = std::uint16_t(le16(z, cd + 8));
         e.method = std::uint16_t(le16(z, cd + 10));
         e.crc32 = le32(z, cd + 16);
@@ -300,14 +324,23 @@ bool listEntries(const std::vector<std::uint8_t>& z, std::vector<Entry>& entries
             return false;
         }
         const std::size_t tail = nameLen + extraLen + commentLen;
-        if (z.size() - cd - 46 < tail) {
+        if (directoryEnd - cd - 46 < tail) {
             err = "malformed zip central directory";
             return false;
         }
         e.name.assign(reinterpret_cast<const char*>(z.data() + cd + 46), nameLen);
         cd += 46 + tail;
-        entries.push_back(std::move(e));
+        parsed.push_back(std::move(e));
     }
+    // APPNOTE § 4.3.13 permits an optional digital signature record.
+    // Recognize its extent only. ROM identity is checked by the importer.
+    if (cd != directoryEnd &&
+        (directoryEnd - cd < 6 || le32(z, cd) != 0x05054b50u ||
+         le16(z, cd + 4) != directoryEnd - cd - 6)) {
+        err = "zip directory size disagrees with entry count";
+        return false;
+    }
+    entries.swap(parsed);
     return true;
 }
 
@@ -333,15 +366,41 @@ bool readEntry(const std::vector<std::uint8_t>& z, const Entry& e,
         return false;
     }
     const std::size_t lh = e.localHeader;
-    if (lh > z.size() || z.size() - lh < 30 || le32(z, lh) != 0x04034B50u) {
+    const std::size_t limit = std::min(z.size(), e.directoryStart);
+    if (lh > limit || limit - lh < 30 || le32(z, lh) != 0x04034B50u) {
         err = e.name + ": bad local header";
         return false;
     }
     // The local header's name/extra lengths may differ from the central
     // directory's (§ 4.4.11): only the local ones locate the data.
     const std::size_t skip = 30 + std::size_t(le16(z, lh + 26)) + le16(z, lh + 28);
-    if (z.size() - lh < skip || z.size() - lh - skip < e.compressedSize) {
+    if (limit - lh < skip || limit - lh - skip < e.compressedSize) {
         err = e.name + ": truncated member";
+        return false;
+    }
+    constexpr unsigned descriptor = 1u << 3;
+    if (le16(z, lh + 8) != e.method ||
+        ((le16(z, lh + 6) ^ e.flags) & (1u | descriptor))) {
+        err = e.name + ": local method or flags disagree with directory";
+        return false;
+    }
+    // Streaming writers put the CRC and sizes after the data instead
+    // of filling in the local header (APPNOTE § 4.3.9).
+    auto metadataMatches = [&](std::size_t off) {
+        return le32(z, off) == e.crc32 && le32(z, off + 4) == e.compressedSize &&
+               le32(z, off + 8) == e.size;
+    };
+    if (e.flags & descriptor) {
+        const auto off = lh + skip + std::size_t(e.compressedSize);
+        const auto remaining = limit - off;
+        // A bare descriptor's CRC can itself equal the signature.
+        if (!(remaining >= 12 && metadataMatches(off)) &&
+            !(remaining >= 16 && le32(z, off) == 0x08074b50u && metadataMatches(off + 4))) {
+            err = e.name + ": missing or inconsistent data descriptor";
+            return false;
+        }
+    } else if (!metadataMatches(lh + 14)) {
+        err = e.name + ": local CRC or sizes disagree with directory";
         return false;
     }
     const std::uint8_t* data = z.data() + lh + skip;
@@ -375,6 +434,7 @@ bool readEntry(const std::vector<std::uint8_t>& z, const Entry& e,
 bool readMember(const std::vector<std::uint8_t>& zip, const std::string& name,
                 std::vector<std::uint8_t>& out, std::string& err,
                 std::size_t maxBytes) {
+    out.clear();
     std::vector<Entry> entries;
     if (!listEntries(zip, entries, err)) return false;
     for (const Entry& e : entries)

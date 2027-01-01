@@ -191,6 +191,15 @@ LC III / IIvx black screens. Fixed on every 030 wrapper (five today —
 040 family is likewise boost-invariant, which is what let the default rise
 from 1 to 4 (CHANGELOG 2026-07-25).
 
+`via_eclock::syncTarget` computes the phase within a single second, then
+adds back the whole seconds in machine cycles. Both frequencies are
+integral in Hz, so this preserves the exact grid even across a second
+boundary. Multiplying the absolute half-cycle count by 40 MHz overflowed
+after about 41 hours of emulated time. The default grid is 783,360 Hz.
+PowerBook 030 boards pass their own 1,566,720 Hz. A deadline beyond the
+scheduler's signed 32-bit range saturates at its existing `INT_MAX`
+sentinel. See `via6522_parity_test`.
+
 **Unmapped I/O reads back 0, not open-bus `$FF`.** MAME parity
 (`iosb.cpp:54-65`) for the whole V8 / VASP / Sonora / RBV / IOSB line. An
 open-bus `$FF` hard-wedges the LC III+ ProductInfo RAM-device poll at
@@ -390,6 +399,17 @@ JIT translations directly, via `jitMapChanged()` ([§4](#4-jit--the-second-execu
   `SonyDrive`, including raw media in memory. DC42 import/export preserves
   them; raw-file write-back persists data only (tags stay in memory/states).
   `gcr_test` and `floppy_persist_test` check the physical fields and persistence.
+  For sector images, explicit `.dart` selects DART. Otherwise exact 400,
+  800 and 1440 KiB sizes select raw media even if boot bytes 82–83 look
+  like a DC42 signature. A failed speculative DART decode can fall back
+  to DC42. Its 84-byte header, data and optional tags must fill the file
+  exactly so write-back cannot silently drop a trailer.
+  With write-back enabled, a failed save blocks eject and replacement of
+  file-backed media. The drive retains the dirty image for a retry.
+  Run `ctest --test-dir build -V -R '^(floppy_persist|moof_image)_test$'`
+  for the numbered cases. Cases 001–072 repeat sector, DC42 and DART
+  checks across the three geometries, 073–082 exercise drive changes
+  and persistence, and 083–100 cover MOOF import and export.
 - **Format v21** restores ATA's PIO buffer, selected geometry and modified
   sectors together. `ata_disk_test` checks continuation into a fresh drive
   and repeated rewind. (Since v28 a restore also rewinds the write-back file,
@@ -1404,6 +1424,15 @@ Boots System 6 from a raw Apple SCSI image (`hdv/*.vhd`, 512-byte blocks,
     `:2857-2918`, BSD-3-Clause). MAME's `nscsi_hd` models none of it, so
     for this one area RaSCSI outranks the usual source order.
   - Gate: `scsi_target_test` (builds its own image — no asset, never skips).
+- **SCSI media checks** (`scsi_cdrom_test`, `cd_audio_test`). WRITE(6),
+  WRITE(10) and WRITE AND VERIFY(10) reject incomplete DATA OUT on a fixed
+  disk with ILLEGAL REQUEST / `$1A` before updating the image, counters or
+  timeline. Both 512-byte removable dumps and 2048-byte CDs report write
+  protection in MODE SENSE and refuse all three writes with DATA PROTECT /
+  `$27`. VERIFY with BytChk compares whole logical blocks. On mixed discs
+  READ and VERIFY use absolute disc addresses and subtract the data track's
+  start when indexing the image. An audio-only disc counts as present even
+  with zero data blocks. Removing the disc stops playback and clears its TOC.
 - **DATA OUT sizing belongs to the target**, not the controller
   (`ScsiTarget::writeByteCount` / `::extendDataOut`). Both engines used to
   carry their own partial copy of that table and they disagreed: the 5380
@@ -1424,7 +1453,11 @@ models the wiring:
   swapped on read) and WAVE (RIFF PCM, 16-bit stereo 44.1 kHz only; a
   partial last sector is padded). INDEX 00 is a stored pregap, as are the
   leading sectors of a file whose first INDEX 01 is past 0; PREGAP and
-  POSTGAP add silence that is in no file; INDEX 02+ are accepted. FLAGS
+  POSTGAP add silence that is in no file. INDEX 02+ must stay within the
+  track's stored sectors and precede POSTGAP. CUE numbers use unsigned
+  decimal fields. The reader checks chunk boundaries against the declared
+  RIFF size, verifies four bytes per frame and 176400 bytes per second,
+  and checks the full PCM GUID and 16 valid bits for extensible WAVE. FLAGS
   DCP/PRE/4CH become the track's Q control bits, which READ TOC and READ
   SUB-CHANNEL report, and a PRE track is de-emphasized on its way to the
   sink (`CdDeemphasis.h`, 50/15 µs). Refused, each with a reason: other WAVE
@@ -1435,8 +1468,16 @@ models the wiring:
   `scsi_cdrom_test`; `q605_cdaudio_etalon` presents a two-file disc to
   Mac OS itself.
 - `PLAY AUDIO (10)` `$45`, `PLAY AUDIO MSF` `$47`, `PAUSE/RESUME` `$4B`
-  and `READ SUB-CHANNEL` `$42`. A play aimed at a data track is refused
-  (ILLEGAL REQUEST / `$64`), never faked.
+  and `READ SUB-CHANNEL` `$42`. PLAY validates the whole interval before
+  moving the head. It may cross audio tracks and end exactly at the start
+  of a data track or at lead-out. Including a data sector returns ILLEGAL
+  REQUEST / `$64`. Reversed ranges, positions past the disc and invalid
+  MSF seconds or frames return `$24`. A refusal preserves the previous
+  play. A new play resets both fractional clocks. Pause preserves them.
+  The current-position reply is 16 bytes, including its four-byte header.
+  A short allocation returns the requested prefix with the original length
+  field. A status-only reply ends at four bytes. `CdTransportCases.h`
+  exercises these boundaries in `cd_audio_test`.
 - The head advances on **machine time**, 75 sectors a second. Every board
   pumps its transports from its own `tick()` in 1 ms grains
   (`CdAudioPump` — a board's tick is the bus-access path on the 68000
@@ -1454,6 +1495,11 @@ models the wiring:
 - The host end (`CdAudioSource`) is an `AudioFxSource`, mixed beside the
   mechanical sounds rather than through the ASC: lock-free SPSC ring,
   44.1 kHz → host DAC through `HostAudioResampler`, stereo.
+  A full ring counts every discarded output frame, including several
+  generated by one input interval. STOP advances the read cursor to the
+  current write position. The callback validates its cursor before mixing
+  a frame so an overlapping STOP cannot restore the old read position.
+  A change in DAC rate discards queued samples at the previous rate.
 - `READ TOC` answers formats 0 (track list), 1 (session) and **2 (full
   TOC)**. Format 2 used to be refused, copying MAME — until Mac OS 8.1's
   own CD-ROM driver was observed asking for it on every disc, and taking
@@ -1466,14 +1512,22 @@ models the wiring:
   against a control arm with an empty tray. `docs_test` holds every board
   with SCSI disks to advancing and cabling its transport.
 
-**ATA/IDE (`AtaDisk.h`, `Q630Memory`).** The F108 machines (Quadra 630,
-LC/Performa 580) are the only 68k Macs whose internal disk is ATA, and their
-ROM carries the driver for it. The port is at `+$1A000` with a four-byte
+**ATA/IDE (`AtaDisk.h`, `Q630Memory`, `MscMemory`).** The F108 machines
+(Quadra 630, LC/Performa 580) and the PowerBook 150 share the ATA target.
+On F108 the ROM carries the driver and the port is at `+$1A000` with a four-byte
 stride — `+$00` Data … `+$1C` Status, and the control block's Device Control
 / Alternate Status at `+$38`. `AtaDisk` is a PIO task-file target: SRST and
 the post-reset signature, IDENTIFY DEVICE, READ/WRITE SECTORS (LBA or CHS),
 READ/WRITE BUFFER, EXECUTE DEVICE DIAGNOSTIC and INITIALIZE DEVICE
-PARAMETERS. The board puts a sector's FIRST byte on D15-D8 — measured, and since
+PARAMETERS. READ, WRITE and READ VERIFY check the whole range before any
+transfer. A count of zero requests 256 sectors. CHS sectors start at one
+and heads at zero. An invalid head, sector or range reports ID NOT FOUND.
+The count tracks remaining sectors and the address ends on the last sector
+transferred. Only accesses in the requested direction while DRQ is set
+advance the data port. A replacement command discards any unfinished
+transfer. The 100 cases in `ata_disk_test` exercise these boundaries.
+
+The F108 board puts a sector's FIRST byte on D15-D8 — measured, and since
 confirmed by MAME's `cs0_swap`/`cs1_swap` accessors (`f108.cpp:39-41`).
 The ATA interrupt takes `via2_irq_w<0x10>` into the active-low NuBus set
 and the slot IRQ (`iosb.cpp:712-716`, `:354-373`), and it must be forwarded
@@ -1814,18 +1868,35 @@ typed into the guest goes through the keyboard like a user's keys. It never
 writes into the guest's memory. `planTyping` turns UTF-8 into physical key
 transitions for a layout the user chooses explicitly, US or Apple French
 AZERTY (`src/GuestKeyboard.h`; the guest's KCHR cannot be located from low
-memory). Every character without a key is counted and listed, never guessed.
+memory). The planner counts each unsupported character and lists distinct
+ones in first-seen order. Each malformed UTF-8 byte counts as one skipped
+U+FFFD. Overlong encodings cannot produce keystrokes.
 `MachineHost` polls a `TextTyper` before every quantum. It emits at most one
 transition per quantum, each a fixed machine-time delay after the previous
 (about 9 characters a second), so typing does not depend on the GPU frame
-rate. Each emitted key is journaled as an ordinary `key` event; the
+rate. Delays round up to whole cycles. A paste queued behind another
+keeps its own inter-character gap. Even cancellation releases wait for
+the clock to advance. Each emitted key is journaled as an ordinary `key` event; the
 `TypeText` request itself is not, so a recorded paste replays as typing.
 The way back: `readGuestScrapText` reads ScrapSize/ScrapHandle/ScrapCount/
 ScrapState (`$0960`-`$096A`) and the TEXT entry through the debugger's
 side-effect-free logical read, on the machine thread between quanta. It
 follows the master pointer as it is now and masks 24-bit flags, and it
 refuses by name a scrap on disk, uninitialized, purged, unreadable or
-malformed. The TEXT is bounded and converted from MacRoman to UTF-8.
+malformed. Both the four-byte handle read and the declared block must fit
+the active 24- or 32-bit address space. A partial entry header encountered
+while looking for TEXT is malformed. The final odd-length payload can end
+without padding. The TEXT is bounded and converted from MacRoman to UTF-8.
+
+The Type text window samples the host clipboard once per paste. Its
+65,536-byte editor and 4,096-byte guest preview both stop at UTF-8
+character boundaries. The typing plan still has its own 16,384-character
+limit. Copy to host uses the full converted result. While a guest read
+is pending, the window disables the read button and hides the previous
+result. A change from the sequence number recorded at request time
+signals completion, including a wrap to zero. `TypingWindowCases.h`
+exercises these paths in 100 headless UI cases.
+
 Gates: `clipboard_typing_test`, `guest_scrap_test`,
 `gui_machine_window_test`, and `q605_clipboard_etalon` (the round trip on
 Mac OS 8.1: typed into SimpleText, Cmd-A Cmd-C, read back identical).
@@ -1858,6 +1929,14 @@ firmware, so they are exact by construction.
   co-stepping — bit cell 1564 cyc ≈ 99.8 µs, attention 12410 ≈ 792 µs, i.e.
   the ADB spec values, because the firmware's delay loops **are** the
   reference. Gate: `adbline_test`.
+
+  A stationary secondary press or release produces a Talk R0 reply under
+  handler 4. A one-button poll leaves a held secondary button available
+  for a later switch to handler 4. The serial ADB, command-level ADB and
+  quadrature mice add host deltas in 64 bits before limiting each queue
+  to ±256 steps. The Duo trackball retains its wider signed 32-bit queue
+  and latches up to 127 steps in either direction per frame.
+
   The **device registers** are completed against DingusPPC's
   `adbkeyboard.cpp`/`adbmouse.cpp` (2026-08-02), MAME modelling none of
   them: the handler ID is a real register selected by a Listen R3 activator
@@ -2052,7 +2131,11 @@ the position alone: it is modulo, so a whole elapsed frame reads identically
 to no time at all and the row cursor never advances. Every memory class that
 owns a frame accumulator therefore carries a completed-frame counter, and it
 is real machine state (serialized). The beam treats a position decrease *or*
-a sequence change as a wrap.
+a sequence change as a wrap. A wrap stays pending through later position
+samples until `pumpRows()` emits the old tail and the new head. Repeating
+the same geometry after clamping the active span preserves the cursor.
+A mode change or loss of valid geometry discards the old cursor and any
+pending tail.
 
 The row cursor inside `VideoBeam` is **not** serialized — a pure cache,
 re-derivable from the accumulator and the surface (`SaveState.h`'s rule); a
@@ -2301,7 +2384,12 @@ startup values replace the environment's (`0` *removes* a presence knob, the
 trap above), and positional ROM/media on the command line replace the
 session's whole set. Relative paths resolve against the file; the writer
 keeps paths below the file's directory relative, so a directory moved whole
-reopens. `MachineFactory` refuses a session whose ROM starts another profile
+reopens. The writer validates the temporary file in that same directory
+before replacing an existing session. A missing medium or invalid setting
+leaves the previous session intact. Keys and values occupy one line and
+cannot contain NUL. The session parser converts decimal DaynaPort IDs to
+canonical text so that `02` selects ID 2 even though a leading zero disables
+the card on the command line. `MachineFactory` refuses a session whose ROM starts another profile
 than the one it names. The relaunch line carries `--session=<file>`, not its
 expansion, and a disk-swap relaunch keeps it. « Machine → Session » saves
 the running machine (`SessionCapture`: the startup configuration with the
@@ -2394,9 +2482,14 @@ endpoint is printed. Printer serial is refused while AppleTalk or LToUDP owns
 channel B, and the window says so, as it does for a port already in use. The
 window's terminal OBSERVES a pty/tcp port, mirroring only the bytes the SCC
 actually took, so it never draws from what the bridge is owed. It is the
-ENDPOINT of a `terminal` port, with a bounded input queue that refuses when
-full and drains only into free slots of the SCC's three-byte FIFO, like a
-transport's (`pumpSerialChannel`). `scc_serial_host_test` gates PTY and TCP
+ENDPOINT of a `terminal` port. Its 4096-byte queue drains only into free
+slots of the SCC's three-byte FIFO (`pumpSerialChannel`). The byte-stream
+API `send` returns the number of bytes accepted. The window uses `sendLine`
+to reserve space for the whole line and optional CR under the queue lock.
+Only adjacent CR and LF from the same direction share a line ending.
+Clearing the 16 KiB history resets its eviction count and preserves the
+port's lifetime traffic and transport loss counts. The 100 scenarios in
+`tests/SerialTerminalCases.h` run under `gui_windows_test`. `scc_serial_host_test` gates PTY and TCP
 round trips, disconnect/reconnect, partial writes, saturation and both
 terminal roles; it also passes as a Windows build, under wine and on a
 Windows host under MSVC. `q605_serial_etalon` has a real Serial Driver client
@@ -2525,6 +2618,16 @@ and the menu form derives `<state base>-YYYYMMDD-HHMMSS.journal` beside the
 boot volume so successive recordings never overwrite one another. Sessions
 recorded with the AppleTalk hub or the LToUDP cable active carry a
 `network 1` note — outside traffic does not replay.
+
+The v1 reader accepts LF and CRLF, with up to 65,536 bytes per record
+excluding LF. Use single spaces between event fields. The path retains
+all spaces after its separator. Clocks are nonnegative decimal integers
+in signed 64-bit range and may repeat or increase. Event arguments are
+signed 32-bit decimal integers. Only emitted keys represent a paste.
+A missing `end` leaves an incomplete session ending at the last event
+(or `start` for an empty session). A malformed record or any nonempty
+record after `end` rejects the whole journal and clears the result.
+
 `POM68K_AUDIO` = 0 disables the host device and its audio-clocked pacing as an
 attribution arm; it is not a product-speed result. The reproducible Pi/GUI
 protocol is in `docs/RASPBERRY_PI.md` § 3.
@@ -3027,6 +3130,16 @@ side of this loop.
 
 ### The GUI ↔ machine-thread contract (`src/MachineHost.h`)
 
+`SaveStateSlot::request` captures the action, path and profile under the
+slot mutex. Between quanta, `apply` takes the queued requests in order,
+releases the mutex and performs file I/O. Requests arriving during I/O
+wait for the next batch. Each result appears in the batch message, even
+when a later operation succeeds. The return mask records successful
+saves (bit 0) and restores (bit 1) for the host's restore callbacks.
+A failed open leaves the temporary path alone. Replacement requires a
+complete write and a successful close. `savestate_68k_test` checks all
+100 ordered pairs in `tests/SaveSlotCases.h` on a synthetic 512Ke.
+
 All fifteen platform kinds run on one CRTP host:
 `MachineHost<Derived, Mem, Cpu, Audio>`. It owns the thread, the command
 queue, the framebuffer double buffer, the status atomics, the `SaveStateSlot`
@@ -3065,6 +3178,17 @@ When sound is active, the queued frame count becomes the pacer: its target is
 frames. `HostAudioResampler` carries a rational phase across guest quanta;
 `audio_resampler_test` proves chunk identity plus 600 seconds of 22 257 →
 48 000 Hz duration and pitch without requiring an audio device.
+On an exact source boundary the converter forwards both channels unchanged.
+Between boundaries it interpolates without overflowing on opposite finite
+peaks. After a refused output it advances the phase to the next input interval.
+
+**Drive sounds** (`FloppySound`). Motor spin-up, steady rotation, spin-down
+and the final seek click can change within a single audio buffer. One-shot
+sounds hold their last sample for its full duration. Muting lets playback
+and timeouts advance silently. Reset drops active and queued sounds and
+clears the previous step timestamp before the next gesture. A backwards
+timestamp also starts a fresh gesture. `floppy_sound_test` first uses
+synthetic PCM at four output rates, then checks the optional drive samples.
 
 Per-platform variations that are not worth a hook go to
 `if constexpr (requires { … })` in `applyCmds()` — the CD bay
@@ -3129,8 +3253,27 @@ texture handed to the rasterizer under the runner's GL name, whose pixels
 are read back where the window puts them (aspect kept, letterboxed in
 kiosk mode), hover and click translated into `MouseMove`/`MouseButton` at
 the zoom factor, capture by middle click with the fake host cursor and its
-release by Delete, the compact keyboard down to the Mac key code. The window
-side (`GlfwScreenHost`, the monitor switch, `relaunch.closeWindow`) stays in
+release by Delete, and the keyboard down to the Mac key code.
+
+In windowed mode, `ScreenInput` tracks each button pressed over the screen.
+ImGui can drop the active item on the release frame, so the previous drag
+state keeps the final delta and button release routed to the Mac. The first
+hover frame establishes a new starting point. Fractional deltas accumulate
+during continuous tracking and reset on exit or a capture change.
+`MouseFrameCases.h` exercises both buttons across all four edges, capture
+transitions, re-entry and fractional movement at five scales.
+
+`GuestKeyTransitions` translates the physical Command and Control keys
+back from ImGui's macOS shortcut mapping. It tracks which physical presses
+were forwarded and combines keys sharing one guest code before emitting
+changes. A chord arriving in one frame sends modifiers down first and
+releases them last. Opening a menu or editing text releases the guest keys.
+A physical key held across that change must be pressed again to reach the
+guest. `KeyboardFrameCases.h` checks the machine queue and diagnostic
+trace on the compact, standard ADB and legacy ADB paths with both ImGui
+shortcut settings. The legacy table retains Escape and omits the keypad.
+
+The window side (`GlfwScreenHost`, the monitor switch, `relaunch.closeWindow`) stays in
 `GuiShell.cpp`. The gate found two defects the day it was written: the
 Dashboard placed at y = 830 in an 800 px window (a sliver of title bar — it
 now docks below the Disk Library) and the kiosk chord's Ctrl read as Cmd on
@@ -3324,9 +3467,13 @@ Rules the adapter (`CpuTarget<Cpu, Mem>`) keeps:
   (`MoiraDebugSeam::debugSetPc`); `Debugger::jump` is not used because it
   refills through the live, timed bus. An SR edit swaps the active stack
   like the CPU does but arms neither the 68040 one-shot trace nor the
-  post-RTE IRQ delay (`debugSetSr`). Registers a model lacks are refused;
-  MMU and cache control registers are not editable. Memory edits are all
-  or nothing through `dataSpan(phys, len, true)` — RAM and framebuffer
+  post-RTE IRQ delay (`debugSetSr`). The adapter checks register availability
+  and applies the MMU and cache rules below. The window accepts all 16
+  hexadecimal digits of the 68030 CRP and SRP. Addresses take one to eight
+  digits with an optional `$` or `0x` prefix. A write accepts 1–256 whole
+  bytes in groups such as `5481`, `54 81` or `$54, $81`. An empty group or
+  incomplete byte cancels the entire write. Memory edits are all or
+  nothing through `dataSpan(phys, len, true)` — RAM and framebuffer
   only, ROM and devices refused — and drop every translated block
   (`JitEngine::flushAll`).
 
@@ -3368,7 +3515,12 @@ Rules the adapter (`CpuTarget<Cpu, Mem>`) keeps:
   drop is always counted. The snapshot carries the newest 32 of each; the
   export (`src/DebugHistory.h`, format v1) writes whole rings from the
   machine thread under the session identity the runner gave
-  (`GuiHostServices::armInputRecording`). `Target::maintain()` re-asserts
+  (`GuiHostServices::armInputRecording`). Identity keys are single tokens.
+  The format reserves `model`, `instructions` and `exceptions`. Fields must
+  fit on one line without NUL. The exporter closes a temporary file in
+  the destination directory before replacing a regular file. It refuses
+  symbolic links and preserves the previous export on failure.
+  `Target::maintain()` re-asserts
   the soft stop after every command batch and at every quantum boundary,
   because a breakpoint-list edit or a reset recomputes `CHECK_BP` without
   it — which also used to strand a running step out.
@@ -3383,8 +3535,11 @@ Rules the adapter (`CpuTarget<Cpu, Mem>`) keeps:
   `kLowMemSpan` (64 bytes). ROM-internal labels are only true of one ROM:
   `src/DebugSymbols.*` accepts a file (format v1) only if it declares the
   running ROM's checksum — the first longword, `romChecksum()` on every
-  map — and its source; addresses are ROM offsets mapped through the
-  file's declared windows. No ROM symbols ship. The session annotates each
+  map — and its source. Give the version header, eight-digit hexadecimal
+  checksum, source and nonzero size once each. Mirrors must fit in the
+  32-bit address space without overlap. Each symbol line holds a hexadecimal
+  offset below the declared size and a single name. A failed load preserves
+  the active table. No ROM symbols ship. The session annotates each
   published disassembly and history line (`DisasmLine::label`, `comment`).
 
 - **MMU and cache registers are edited like the instructions that write
@@ -3722,6 +3877,20 @@ renames. A symlink in the way is replaced by a file; its target is never
 written. `writableRomsDir` is `<cwd>/roms`, else `<cwd>/../roms`, else a new
 `<cwd>/roms`; packaged builds start in their data directory, so downloads land
 there, and a folder inside a macOS `.app` or a read-only one is refused.
+
+**ZIP reader.** The ROM importer and downloader use `zip::listEntries`
+to check the single-disk directory counts and byte extent before extraction.
+`readEntry` bounds member data at the directory start and compares the
+method, encryption and descriptor flags with the local header. CRC and
+sizes must agree with the directory, either in the local header or in a
+streaming data descriptor with or without its signature. DEFLATE accepts
+unused bits in the last byte and rejects extra whole bytes. A failed
+list, read or inflate leaves its output vector empty.
+
+Run `ctest --test-dir build -V -R '^zip_reader_test$'` to see the 100
+numbered cases. Each group of 20 covers one area in order, from the end
+record through directory entries, member reads, raw DEFLATE and valid
+archive variants. All fixtures are synthetic.
 
 **Sources.** Primary: `https://archive.org/download/pom68k_firm/pom68k_firm.zip`
 (one zip, members named by catalogue path). Secondary: RetroBIOS

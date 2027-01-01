@@ -12,7 +12,9 @@
 // The disc is synthesized, not found: a flat 2048-byte image cannot carry
 // an audio track, and real mixed discs are other people's music.
 
+#include "AudioStreamCases.h"
 #include "CdAudioPump.h"
+#include "CdTransportCases.h"
 #include "CdAudioSource.h"
 #include "ScsiDisk.h"
 #include "SaveState.h"
@@ -96,6 +98,8 @@ static void checkPregap(const char* path, uint32_t gap, uint32_t start, uint8_t 
 }
 
 int main() {
+    audio_stream_test::cd(check);
+    CdTransportCases transport{check,0,{}};
     std::printf("CD audio: the drive's own lead to the host mixer\n");
 
     // ── A mixed disc whose audio sectors are identifiable ───────────────
@@ -408,6 +412,23 @@ int main() {
         check(chunkedSink.sectors == clockSink.sectors && chunked.audioState() == 3,
               "irregular ticks deliver the identical two seconds of audio");
 
+        // A bad MSF field must not carry into the next second or minute.
+        for (int field : {4,5,7,8}) {
+            uint8_t bad[10] = {0x47,0,0,0,2,0,0,5,0,0};
+            bad[field] = field == 4 || field == 7 ? 60 : 75;
+            check(chunked.command(bad,10,out,in) == 2 && chunked.audioState() == 3,
+                  "PLAY MSF rejects a non-canonical seconds or frames field");
+        }
+        const uint8_t backwards[10] = {0x47,0,0,0,4,0,0,3,0,0};
+        check(chunked.command(backwards,10,out,in) == 2 && chunked.audioState() == 3,
+              "an end before the start cannot move the play head");
+        const uint8_t noRoom[10] = {0x42,2,0x40,1};
+        check(!chunked.command(noRoom,10,out,in) && out.empty(),
+              "zero allocation returns no position bytes");
+        const uint8_t statusOnly[10] = {0x42,0,0,0,0,0,0,0,32};
+        check(!chunked.command(statusOnly,10,out,in) && out.size() == 4 && out[1] == 0x13,
+              "a status-only request returns just the four-byte header");
+        transport.audio("cd_audio_only.cue");
         std::remove("cd_audio_only.bin");
         std::remove("cd_audio_only.cue");
     }
@@ -461,6 +482,16 @@ int main() {
         check(extra.command(rd, 10, out, in) == 0 && out.size() == 2048 &&
               out[0] == 0x70,
               "READ at the data track's absolute LBA returns its first block");
+        const uint8_t verify[] = {0x2F,2,0,0,0,uint8_t(dataStart),0,0,1,0};
+        std::vector<uint8_t> comparison(2048,0x70);
+        check(extra.command(verify,10,out,comparison) == 0,
+              "VERIFY translates the absolute LBA to the start of the data image");
+        comparison.back() ^= 1;
+        check(extra.command(verify,10,out,comparison) == 2,
+              "VERIFY compares the full 2048-byte sector after the audio tracks");
+        const uint8_t verifyAudio[] = {0x2F,0,0,0,0,0,0,0,1,0};
+        check(extra.command(verifyAudio,10,out,in) == 2,
+              "VERIFY refuses an audio sector before the data track");
         const uint8_t rd0[10] = { 0x28, 0, 0, 0, 0, 0, 0, 0, 1, 0 };
         check(extra.command(rd0, 10, out, in) == 2,
               "a READ inside the audio region is refused, not zero-filled");
@@ -493,6 +524,7 @@ int main() {
         check(extra.command(tur2, 6, out, in) == 2,
               "after eject the drive reports an empty tray");
 
+        transport.mixed("cd_audio_extra.cue");
         std::remove("cd_audio_extra.bin");
         std::remove("cd_audio_extra.cue");
     }

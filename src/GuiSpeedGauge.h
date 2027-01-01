@@ -22,7 +22,9 @@ class RealtimeGauge {
 public:
     RealtimeReading observe(long long machineClock, long long machineHz,
                             double wallSeconds) {
-        if (!armed_ || machineClock < lastMachineClock_) {
+        if (!armed_ || machineClock < lastMachineClock_ ||
+            wallSeconds < lastWall_ || machineHz != lastHz_) {
+            lastHz_ = machineHz;
             armed_ = true;
             lastMachineClock_ = machineClock;
             lastWall_ = wallSeconds;
@@ -40,6 +42,7 @@ public:
     }
 
 private:
+    long long lastHz_ = 0;
     long long lastMachineClock_ = 0;
     double lastWall_ = 0.0;
     double ratio_ = 0.0;

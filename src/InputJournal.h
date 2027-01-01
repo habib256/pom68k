@@ -32,7 +32,8 @@
 
 #include <cstdint>
 #include <cstdio>
-#include <cstdlib>
+#include <charconv>
+#include <string_view>
 #include <string>
 #include <utility>
 #include <vector>
@@ -163,12 +164,14 @@ struct InputJournal {
     }
 };
 
-inline bool loadInputJournal(const std::string& path, InputJournal& out,
+inline bool loadInputJournal(const std::string& path, InputJournal& result,
                              std::string& err) {
-    out = InputJournal{};
+    result = InputJournal{};
+    err.clear();
+    InputJournal out;
     std::FILE* f = std::fopen(path.c_str(), "rb");
     if (!f) { err = "cannot open " + path; return false; }
-    char line[4096];
+    std::string s;
     bool sawHeader = false, sawStart = false;
     long long lastClk = 0;
     int lineNo = 0;
@@ -177,11 +180,26 @@ inline bool loadInputJournal(const std::string& path, InputJournal& out,
         std::fclose(f);
         return false;
     };
-    while (std::fgets(line, sizeof line, f)) {
-        lineNo++;
-        std::string s(line);
-        while (!s.empty() && (s.back() == '\n' || s.back() == '\r'))
-            s.pop_back();
+    auto decimal = [](std::string_view token, auto& value) {
+        if (token.empty()) return false;
+        const auto end = token.data() + token.size();
+        const auto parsed = std::from_chars(token.data(), end, value);
+        return parsed.ec == std::errc{} && parsed.ptr == end;
+    };
+    for (;;) {
+        ++lineNo;
+        s.clear();
+        int c;
+        while ((c = std::fgetc(f)) != EOF && c != '\n') {
+            if (c == 0) return fail("NUL in record");
+            if (s.size() >= 65536) return fail("record too long");
+            s.push_back(char(c));
+        }
+        if (c == EOF && std::ferror(f)) return fail("read error");
+        if (c == EOF && s.empty()) break;
+        if (!s.empty() && s.back() == '\r') s.pop_back();
+        if (s.find('\r') != std::string::npos) return fail("embedded CR");
+        if (!s.empty() && out.complete) return fail("record after end");
         if (s.empty()) continue;
         if (!sawHeader) {
             if (s != "# POM68K input journal v1")
@@ -195,26 +213,36 @@ inline bool loadInputJournal(const std::string& path, InputJournal& out,
         if (head == "ev") {
             if (!sawStart) return fail("event before start");
             // ev <clk> <name> <a> <b> [<path…>]
-            char name[64] = {};
-            long long clk = 0; int a = 0, b = 0, consumed = 0;
-            if (std::sscanf(rest.c_str(), "%lld %63s %d %d%n",
-                            &clk, name, &a, &b, &consumed) != 4)
-                return fail("malformed event line");
-            const int type = inputEventTypeFromName(name);
-            if (type < 0) return fail(std::string("unknown event: ") + name);
-            if (clk < lastClk) return fail("event clock goes backwards");
-            lastClk = clk;
-            std::string p = rest.substr(size_t(consumed));
-            if (!p.empty() && p.front() == ' ') p.erase(0, 1);
-            out.events.push_back({clk, type, a, b, std::move(p)});
+            std::string_view fields(rest);
+            auto take = [&]() {
+                const auto pos = fields.find(' ');
+                auto part = fields.substr(0, pos);
+                fields.remove_prefix(pos == fields.npos ? fields.size() : pos + 1);
+                return part;
+            };
+            InputEvent event;
+            if (!decimal(take(), event.clk)) return fail("invalid event clock");
+            const std::string name(take());
+            event.type = inputEventTypeFromName(name);
+            if (event.type < 0 || event.type == int(InputEventType::TypeText) ||
+                event.type == int(InputEventType::CancelTyping))
+                return fail("unsupported event: " + name);
+            if (!decimal(take(), event.a) || !decimal(take(), event.b))
+                return fail("malformed event arguments");
+            if (event.clk < lastClk) return fail("event clock goes backwards");
+            lastClk = event.clk;
+            event.path = fields;
+            out.events.push_back(std::move(event));
         } else if (head == "start") {
             if (sawStart) return fail("duplicate start");
-            out.startClk = std::strtoll(rest.c_str(), nullptr, 10);
+            if (!decimal(rest, out.startClk) || out.startClk < 0)
+                return fail("invalid start clock");
             lastClk = out.startClk;
             sawStart = true;
         } else if (head == "end") {
             if (!sawStart) return fail("end before start");
-            out.endClk = std::strtoll(rest.c_str(), nullptr, 10);
+            if (!decimal(rest, out.endClk) || out.endClk < lastClk)
+                return fail("invalid end clock");
             out.complete = true;
         } else {
             if (sawStart) return fail("note after start: " + head);
@@ -227,6 +255,7 @@ inline bool loadInputJournal(const std::string& path, InputJournal& out,
     if (!out.complete)
         out.endClk = out.events.empty() ? out.startClk
                                         : out.events.back().clk;
+    result = std::move(out);
     return true;
 }
 

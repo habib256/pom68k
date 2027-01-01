@@ -44,6 +44,8 @@ public:
     // ── Audio host (before start) ───────────────────────────────────────
     void setSampleRate(std::uint32_t hz) override {
         if (!hz) return;
+        if (outputRate_ == hz) return;
+        reset();
         outputRate_ = hz;
         resampler_.configure(kDiscRate, hz);
     }
@@ -56,7 +58,10 @@ public:
             const auto r = std::int16_t(raw[i * 4 + 2] | (raw[i * 4 + 3] << 8));
             resampler_.push(float(l) / 32768.0f, float(r) / 32768.0f,
                             [this](float left, float right) {
-                                return push(left, right);
+                                push(left, right);
+                                // Count every discarded host frame, including
+                                // multiple outputs from one source interval.
+                                return true;
                             });
         }
     }
@@ -77,13 +82,14 @@ public:
     // Drop everything in flight: STOP, an eject, a machine reset. The
     // resampler's phase goes with it — the next play starts a new stream.
     void reset() {
-        read_.store(0, std::memory_order_relaxed);
-        write_.store(0, std::memory_order_relaxed);
+        // Producer flush: keep the write sequence monotonic. A callback
+        // already reading an old slot must not publish its stale cursor.
+        read_.store(write_.load(std::memory_order_relaxed), std::memory_order_release);
         resampler_.reset();
     }
 
     // ── UI thread ───────────────────────────────────────────────────────
-    void  setVolume(float v) { volume_.store(v < 0 ? 0 : (v > 1 ? 1 : v),
+    void  setVolume(float v) { volume_.store(!(v > 0) ? 0 : (v > 1 ? 1 : v),
                                              std::memory_order_relaxed); }
     float getVolume() const { return volume_.load(std::memory_order_relaxed); }
     void  setMuted(bool m) { muted_.store(m, std::memory_order_relaxed); }
@@ -98,20 +104,25 @@ public:
         const float gl = gain * float(guestLeft_.load(std::memory_order_relaxed)) / 255.0f;
         const float gr = gain * float(guestRight_.load(std::memory_order_relaxed)) / 255.0f;
         for (int i = 0; i < frames; i++) {
-            const std::size_t r = read_.load(std::memory_order_relaxed);
-            if (r == write_.load(std::memory_order_acquire)) return;  // dry
+            auto r = read_.load(std::memory_order_acquire);
+            if (r == write_.load(std::memory_order_acquire)) return;
+            const auto& slot = ring_[r % kRing];
+            const float left = slot.left.load(std::memory_order_relaxed);
+            const float right = slot.right.load(std::memory_order_relaxed);
+            if (!read_.compare_exchange_strong(r, r + 1, std::memory_order_release,
+                                               std::memory_order_relaxed)) return;
             if (gain > 0.0f) {
-                out[i * 2]     += ring_[r].left  * gl;
-                out[i * 2 + 1] += ring_[r].right * gr;
+                out[i * 2]     += left * gl;
+                out[i * 2 + 1] += right * gr;
             }
-            read_.store((r + 1) % kRing, std::memory_order_release);
         }
     }
 
-    // Diagnostics (gate: tests/cd_audio_source_test.cpp).
+    // Diagnostics (gate: tests/cd_audio_test.cpp).
     std::size_t buffered() const {
-        return (write_.load(std::memory_order_acquire) + kRing
-              - read_.load(std::memory_order_acquire)) % kRing;
+        const auto r = read_.load(std::memory_order_acquire);
+        const auto count = write_.load(std::memory_order_acquire) - r;
+        return count < kRing ? count : kRing - 1;
     }
     std::size_t droppedFrames() const {
         return dropped_.load(std::memory_order_relaxed);
@@ -119,18 +130,20 @@ public:
 
 private:
     static constexpr std::size_t kRing = 1 << 15;   // ~0.74 s at 44.1 kHz
-    struct Frame { float left, right; };
+    // A flush can free a slot while the callback is copying it. Atomic
+    // samples make that speculative copy safe until the cursor check.
+    struct Frame { std::atomic<float> left{0}, right{0}; };
 
-    bool push(float left, float right) {
-        const std::size_t w = write_.load(std::memory_order_relaxed);
-        const std::size_t next = (w + 1) % kRing;
-        if (next == read_.load(std::memory_order_acquire)) {
+    void push(float left, float right) {
+        const auto w = write_.load(std::memory_order_relaxed);
+        if (w - read_.load(std::memory_order_acquire) >= kRing - 1) {
             dropped_.fetch_add(1, std::memory_order_relaxed);
-            return false;
+            return;
         }
-        ring_[w] = { left, right };
-        write_.store(next, std::memory_order_release);
-        return true;
+        auto& slot = ring_[w % kRing];
+        slot.left.store(left, std::memory_order_relaxed);
+        slot.right.store(right, std::memory_order_relaxed);
+        write_.store(w + 1, std::memory_order_release);
     }
 
     std::array<Frame, kRing> ring_{};

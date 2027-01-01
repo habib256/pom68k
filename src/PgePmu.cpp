@@ -2,6 +2,7 @@
 // VERHILLE Arnaud — Copyright (C) 2026 — GPLv3 (see LICENSE)
 
 #include "PgePmu.h"
+#include "MouseMotion.h"
 #include <algorithm>
 #include "Via6522.h"
 #include <cstdio>
@@ -188,8 +189,8 @@ void PgePmu::keyEvent(uint8_t code, bool down) {
 // counters carry (measured on the guest's pointer, all four directions).
 
 void PgePmu::mouseMove(int dx, int dy) {
-    tbAccX_ += dx;
-    tbAccY_ += dy;                   // +y is DOWN, both here and on screen
+    tbAccX_ = pom68k::accumulateMotion(tbAccX_, dx, INT32_MIN, INT32_MAX);
+    tbAccY_ = pom68k::accumulateMotion(tbAccY_, dy, INT32_MIN, INT32_MAX);                   // +y is DOWN, both here and on screen
 }
 
 // One frame's worth of accumulated motion becomes what the firmware reads,

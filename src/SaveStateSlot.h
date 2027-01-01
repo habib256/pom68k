@@ -1,10 +1,8 @@
 // POM68K — Macintosh 68k emulator
 // VERHILLE Arnaud — Copyright (C) 2026 — GPLv3 (see LICENSE)
 //
-// The GUI ↔ machine-thread save/restore slot, lifted out of the former
-// monolithic GUI entry point unchanged (2026-08-09) so it can be reached by
-// a gate. This carries no GUI dependency and never did — the ImGui row that
-// drives it now lives in `GuiShell.cpp`.
+// GUI ↔ machine-thread save/restore requests. GuiMachineControls.cpp
+// queues them and MachineHost.h applies them between quanta.
 
 #pragma once
 
@@ -50,7 +48,7 @@ struct SaveStateSlot {
 
     void request(bool load) {
         std::lock_guard<std::mutex> l(mu_);
-        pending_ |= load ? 2 : 1;
+        requests_.push_back({load, path_, kind});
     }
     std::string message() {
         std::lock_guard<std::mutex> l(mu_);
@@ -60,7 +58,9 @@ struct SaveStateSlot {
     // (bit 0 = save, bit 1 = load) — gui_machine_window_test reads it.
     int pending() {
         std::lock_guard<std::mutex> l(mu_);
-        return pending_;
+        int mask = 0;
+        for (const auto& r : requests_) mask |= r.load ? 2 : 1;
+        return mask;
     }
 
     // Machine-thread side, called from applyCmds() (between quanta).
@@ -69,97 +69,106 @@ struct SaveStateSlot {
     // after a restore.
     template <class Mem, class Cpu>
     int apply(Mem& mem, Cpu& cpu) {
-        int p;
-        std::string path;                  // snapshot: the GUI owns the member
+        std::vector<Request> batch;
         {
             std::lock_guard<std::mutex> l(mu_);
-            p = pending_;
-            pending_ = 0;
-            path = path_;
+            batch.swap(requests_);
         }
-        if (!p) return 0;
+        if (batch.empty()) return 0;
         int done = 0;
-        if (kind == pom68k::SnapMachine{} || path.empty()) {
-            post("Save states: unsupported profile");
-            return 0;
-        }
-        if (p & 1) {
-            std::vector<uint8_t> blob;
-            pom68k::save(mem, cpu, kind, blob);
-            // Atomic temp+rename, the floppy write-back convention: a crash
-            // mid-write must never leave a truncated state file behind.
-            const std::string tmp = path + ".tmp";
-            // Report errno with the refusal. `gui_smoke_test` failed exactly
-            // once in a 228-gate parallel run on 2026-08-27 with "rename
-            // impossible" and nothing else — 50 further runs, loaded and
-            // idle, never reproduced it. A guard that cannot say WHY it
-            // refused makes its own flake un-diagnosable (method rule R5).
-            const auto why = [] {
-                const char* e = std::strerror(errno);
-                return std::string(e ? e : "?");
-            };
-            errno = 0;
-            std::FILE* f = std::fopen(tmp.c_str(), "wb");
-            if (!f || std::fwrite(blob.data(), 1, blob.size(), f) != blob.size()) {
-                const std::string reason = why();
-                if (f) std::fclose(f);
-                std::remove(tmp.c_str());
-                post("State NOT saved: write failed (" + tmp + ") — " + reason);
-            } else {
-                errno = 0;
-                std::fclose(f);
-                if (!atomicReplaceFile(tmp, path)) {
-                    const std::string reason = why();
-                    std::remove(tmp.c_str());
-                    post("State NOT saved: rename failed (" + path + ") — "
-                         + reason);
-                } else {
-                    post("State saved → " + path + " ("
-                         + std::to_string((blob.size() + 512) / 1024) + " KB)");
-                    done |= 1;
-                }
+        std::string report;
+        for (const auto& r : batch) {
+            if (!report.empty()) report += " | ";
+            if (r.kind == pom68k::SnapMachine{} || r.path.empty()) {
+                report += "Save states: unsupported profile or empty path";
+                continue;
             }
-        }
-        if (p & 2) {
             std::vector<uint8_t> blob;
-            std::FILE* f = std::fopen(path.c_str(), "rb");
-            if (!f) {
-                post("No state to restore (" + path + ")");
-            } else {
-                std::fseek(f, 0, SEEK_END);
-                long n = std::ftell(f);
-                std::fseek(f, 0, SEEK_SET);
-                blob.resize(n > 0 ? size_t(n) : 0);
-                size_t got = blob.empty() ? 0
-                           : std::fread(blob.data(), 1, blob.size(), f);
-                std::fclose(f);
+            if (!r.load) {
+                pom68k::save(mem, cpu, r.kind, blob);
+                if (writeState(r.path, blob, report)) done |= 1;
+            } else if (readState(r.path, blob, report)) {
                 std::string err;
-                if (got != blob.size()) {
-                    post("State NOT restored: truncated read (" + path + ")");
-                } else if (!pom68k::load(mem, cpu, kind,
-                                         blob.data(), blob.size(), err)) {
-                    // A refused snapshot leaves the machine untouched — the
-                    // reason (profile/ROM/RAM mismatch, corruption) is
-                    // load()'s own explanation.
-                    post("State NOT restored: " + err);
+                if (!pom68k::load(mem, cpu, r.kind, blob.data(), blob.size(), err)) {
+                    report += "State NOT restored (" + r.path + "): " + err;
                 } else {
-                    post(err.empty() ? "State restored ← " + path
-                                     : "State restored (" + err + ")");
+                    report += "State restored ← " + r.path;
+                    if (!err.empty()) report += " (" + err + ")";
                     done |= 2;
                 }
             }
         }
+        post(std::move(report));
         return done;
     }
 
 private:
+    struct Request {
+        bool load;
+        std::string path;
+        pom68k::SnapMachine kind;
+    };
+
+    static bool writeState(const std::string& path, const std::vector<uint8_t>& blob,
+                           std::string& report) {
+        const std::string tmp = path + ".tmp";
+        std::FILE* f = std::fopen(tmp.c_str(), "wb");
+        if (!f) {
+            const std::string reason = std::strerror(errno);
+            report += "State NOT saved: open failed (" + tmp + ") — " + reason;
+            return false;
+        }
+        // A buffered write can fail at close. Only publish a complete file.
+        const bool written = std::fwrite(blob.data(), 1, blob.size(), f) == blob.size();
+        const int writeError = errno;
+        const int closed = std::fclose(f);
+        if (!written || closed != 0) {
+            const std::string reason = std::strerror(written ? errno : writeError);
+            std::remove(tmp.c_str());
+            report += "State NOT saved: write failed (" + tmp + ") — " + reason;
+            return false;
+        }
+        if (!atomicReplaceFile(tmp, path)) {
+            const std::string reason = std::strerror(errno);
+            std::remove(tmp.c_str());
+            report += "State NOT saved: rename failed (" + path + ") — " + reason;
+            return false;
+        }
+        report += "State saved → " + path + " (" +
+                  std::to_string((blob.size() + 512) / 1024) + " KB)";
+        return true;
+    }
+
+    static bool readState(const std::string& path, std::vector<uint8_t>& blob,
+                          std::string& report) {
+        std::FILE* f = std::fopen(path.c_str(), "rb");
+        if (!f) {
+            report += "No state to restore (" + path + ")";
+            return false;
+        }
+        const long n = std::fseek(f, 0, SEEK_END) == 0 ? std::ftell(f) : -1;
+        if (n < 0 || std::fseek(f, 0, SEEK_SET) != 0) {
+            std::fclose(f);
+            report += "State NOT restored: seek failed (" + path + ")";
+            return false;
+        }
+        blob.resize(size_t(n));
+        const size_t got = blob.empty() ? 0 : std::fread(blob.data(), 1, blob.size(), f);
+        std::fclose(f);
+        if (got != blob.size()) {
+            report += "State NOT restored: truncated read (" + path + ")";
+            return false;
+        }
+        return true;
+    }
+
     void post(std::string m) {
         std::lock_guard<std::mutex> l(mu_);
         message_ = std::move(m);
         std::printf("SaveState: %s\n", message_.c_str());
     }
     std::mutex mu_;
-    int pending_ = 0;                  // bit 0 = save, bit 1 = load
+    std::vector<Request> requests_;
     std::string message_;
     std::string path_;
 };

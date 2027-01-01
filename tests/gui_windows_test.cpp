@@ -26,13 +26,17 @@
 #include "GuiDebuggerWindow.h"
 #include "GuiAbstractionWindow.h"
 #include "GuiDisplay.h"
+#include "DisplayBoundaryCases.h"
 #include "GuiEngineWindow.h"
 #include "GuiSerialWindow.h"
+#include "SerialTerminalCases.h"
 #include "GuiSessionState.h"
 #include "NetworkWindow.h"
 #include "PeripheralWindow.h"
 #include "AssetFingerprint.h"
 #include "MacMemory.h"
+
+#include "DebuggerInputCases.h"
 
 #include <cmath>
 #include <cstdio>
@@ -144,7 +148,7 @@ struct FakeDebugTarget final : pom68k::dbg::Target {
     int stepOvers = 0, stepOuts = 0;
     bool stopsArmed() const override { return !bps.empty(); }
     bool setRegister(pom68k::dbg::Reg r, std::uint64_t v, std::string&) override {
-        edits.push_back({int(r), std::uint32_t(v)});
+        edits.push_back({int(r), v});
         return true;
     }
     bool writeMemory(pom68k::dbg::Space, std::uint32_t addr, const std::uint8_t* d,
@@ -170,7 +174,7 @@ struct FakeDebugTarget final : pom68k::dbg::Target {
     void removeCatch(const pom68k::dbg::Catch& c) override { std::erase(catchList, c); }
     void clearCatches() override { catchList.clear(); }
     std::vector<pom68k::dbg::Catch> catches() const override { return catchList; }
-    std::vector<std::pair<int, std::uint32_t>> edits;
+    std::vector<std::pair<int, std::uint64_t>> edits;
     std::vector<std::pair<std::uint32_t, std::vector<std::uint8_t>>> pokes;
 };
 
@@ -181,6 +185,10 @@ void capture(headless::Context& ui, const char* name) {
 } // namespace
 
 int main() {
+    displayBoundaryCases(check);
+    debuggerInputCases(check);
+    FakeDebugTarget historyTarget;
+    debuggerHistoryCases(historyTarget, check);
     std::printf("gui_windows_test — the product windows, headless\n");
     headless::Context ui(1024, 768);
 
@@ -349,6 +357,14 @@ int main() {
         check(target.edits.size() == 1 && target.edits[0].first == 11 &&
                   target.edits[0].second == 0xCAFE,
               "« Apply » posts A3 = $CAFE to the machine thread");
+        state.editRegister = int(pom68k::dbg::Reg::CRP);
+        std::snprintf(state.editValue.data(), state.editValue.size(), "0xFEDCBA9876543210");
+        const bool applied = ui.click("Apply", draw);
+        session.atBoundary(target);
+        check(applied && target.edits.size() == 2 &&
+                  target.edits.back().first == int(pom68k::dbg::Reg::CRP) &&
+                  target.edits.back().second == 0xFEDCBA9876543210ULL,
+              "the debugger delivers all 64 bits of a prefixed CRP edit");
         // Plain Text lines register no item; the sections and the
         // disassembly's selectable rows do.
         check(ui.find("Registers") != nullptr && ui.find("Breakpoints") != nullptr,
@@ -786,6 +802,7 @@ int main() {
               "a full queue refuses the line, says so, and keeps it in the field");
         capture(ui, "serial");
         dumpLabels("serial");
+        serialTerminalCases(ui, check);
     }
 
     // ── Display: the CRT presets and the kiosk letterbox (pure) ──────

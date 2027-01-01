@@ -299,6 +299,10 @@ Examples:
 **Machine → Type text...** types text into the guest as key presses
 (paste the host clipboard, choose the guest's keyboard, US or French AZERTY)
 and reads the guest's own clipboard back for copying to the host.
+**Paste clipboard** keeps whole UTF-8 characters and warns if the editor
+fills up. **Read guest clipboard** waits for the Mac to respond before
+accepting another request. **Copy to host** copies all the retrieved text,
+even when the preview shows only the beginning.
 
 A configured machine can be saved as a session file (**Machine → Session →
 Save session...**) and reopened from the same submenu or with
@@ -446,7 +450,9 @@ without it. From that list POM68K can fill your `roms/` folder in two ways:
   a folder, or a zip such as a MAME romset or a ROM collection; every file is
   recognised by its content, not its name, and installed under the name
   POM68K looks for. MAME's two-chip images of the 128K, 512K and Plus ROMs
-  are recombined.
+  are recombined. For ZIP import, use a single archive with stored or
+  DEFLATE-compressed members. Split archives, ZIP64 and encrypted members
+  are unsupported.
 
 Both live in the **ROM Status** window (**Machine → ROM Status…**). It
 lists every dump with its state — *Verified*, *Shadowed* (another file is
@@ -505,8 +511,11 @@ is available as `HD20SC.vhd`, `boot.vhd`, or through
 `POM68K_SCSI_DDM_TEMPLATE=<path>`. [`tools/wrap_hfs.py`](tools/wrap_hfs.py)
 can make that wrapping permanent.
 
-Floppy changes are persisted on eject and exit using an atomic replacement;
-DiskCopy 4.2 checksums are regenerated. DART imports support Macintosh 400K,
+Floppy changes are saved on eject, replacement and exit using an atomic
+replacement. If saving fails during eject or replacement, the disk stays
+mounted. Check free space and write permissions, then retry before quitting.
+DiskCopy 4.2 checksums are regenerated. DiskCopy data and tags must account
+for the entire file. DART imports support Macintosh 400K,
 800K and 1.44 MB images with stored, RLE or LZH chunks. Writes retain DART
 using fast-mode stored chunks and preserve GCR tags. Resource-fork metadata
 and its checksums are not imported or regenerated. Use `POM68K_FLOPPY_RO=1` to prevent
@@ -542,8 +551,11 @@ copy-protection schemes. The game image remains user-provided and is never
 modified or included in the repository.
 
 PRAM is stored beside the boot volume as `<disk>.<profile>.pram`. Save states
-use `<disk>.<profile>.pomss`; incompatible profile, ROM or RAM configurations
-are refused without modifying the running machine. The current format is
+use `<disk>.<profile>.pomss`. Save and restore requests run in click order,
+each using the file selected when you clicked. If a restore fails, the
+machine keeps its current state and a later queued save still runs.
+Incompatible profile, ROM or RAM configurations are refused without
+modifying the running machine. The current format is
 v45: the CPU travels through Moira's own serializer, including the 68020/68030
 cache contents and the translation caches of both MMUs (the 68040's caches are
 not emulated by this core). Any other format is refused, including the v28
@@ -573,12 +585,18 @@ large inputs are split at 1,900 MB by default. Run
 
 ## Controls and menus
 
-- **Mouse:** hover the Macintosh screen to control it. Middle click,
-  `Ctrl+Alt+G`, or `Delete` toggles full mouse capture; releasing capture does
-  not require the pointer to remain over the screen. The menu bar shows when
-  the mouse is captured and reminds you that `Delete` releases it.
+- **Mouse:** hover the Macintosh screen to control it. A left or right drag
+  started there continues until you release the button, even beyond the edge.
+  Moving across the host desktop between visits won't move the Mac pointer.
+  Middle click, `Ctrl+Alt+G`, or `Delete` toggles full mouse capture in windowed
+  mode. You can release capture anywhere. This releases both buttons on the
+  Mac even if you are still holding them. The menu bar shows when the mouse
+  is captured and reminds you that `Delete` releases it.
 - **Keyboard:** host menus and text fields take keyboard focus while open.
-  The Mac receives keys again after you close them or leave the field.
+  After you close a menu or leave a field, press any held keys again
+  to send them to the Mac. Both Command keys (Super on other hosts)
+  send Mac Command. On macOS, Control stays separate from Command.
+  The compact keyboard has no Control key.
 - **Machine:** **Set Up a Macintosh…** guides model, ROM and system-media
   selection. Search the grouped model list by name or family, then choose
   your ROM and startup disk. **ROM Status…** shows which ROMs and firmware
@@ -645,14 +663,16 @@ large inputs are split at 1,900 MB by default. Run
   Library gets the space left above a compact Dashboard by default.
 
 - **Display:** **Kiosk mode** (`Ctrl+Alt+F`, the twin of `Ctrl+Alt+G`) — exclusive full screen on the
-  primary monitor, no menu bar, no window, the mouse captured; `Ctrl+Alt+F` again,
-  `Alt+F4` or `Ctrl+Shift+Q` held for a moment leaves. **CRT effects** —
+  primary monitor, no menu bar, no window. The mouse stays captured until
+  you leave kiosk mode with `Ctrl+Alt+F`. To quit the application in kiosk
+  mode, press `Alt+F4` or hold `Ctrl+Shift+Q` for 0.7 seconds. **CRT effects** —
   the glass of an old monitor in front of the pixels: barrel geometry,
   scanlines, shadow mask, phosphor persistence, with the presets *Light*,
   *Arcade* and *Phosphor* and every slider live in **CRT settings**. Both
   start from the command line too: `POM68K_KIOSK=1` and
   `POM68K_CRT=light|arcade|phosphor`. If the shader cannot compile you
-  simply get the raw screen.
+  simply get the raw screen. Sessions save the selected preset or `off`
+  when effects are disabled. Custom slider values are not saved.
 
 The right edge of the menu bar reads live: the LLE qualification badge when a
 strict session asked for one, the speed ratio, and the mouse-capture reminder.
@@ -764,8 +784,12 @@ POM68K_APPLETALK=0 POM68K_SERIAL_PRINTER=pty ./build/POM68K
 
 The **Serial ports** window shows each port's endpoint, its connection, the
 byte counters and a terminal. On a `pty`/`tcp` port the terminal only
-watches the traffic; on a `terminal` port it is the far end of the line and
-what you type is sent to the guest. A session file carries the choice
+watches the traffic. On a `terminal` port, **Send** or Enter queues the
+whole line for the guest, including a carriage return when **CR** is
+checked. If the line will not fit, the field keeps your text and no bytes
+from that line are queued. Retry after the guest has read some input.
+**Clear history** clears the log and its overflow notice. Pending input
+and port counters are preserved. A session file carries the port choice
 (`serial-modem = terminal`).
 
 The process prints the created PTY slave path or `127.0.0.1:<port>` endpoint;

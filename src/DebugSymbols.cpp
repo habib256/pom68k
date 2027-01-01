@@ -30,6 +30,11 @@ bool parseHex(const std::string& s, std::uint32_t& out) {
 
 bool RomSymbols::load(const std::string& path, std::uint32_t romChecksum,
                       std::string& why) {
+    why.clear();
+    if (path.find('\0') != path.npos) {
+        why = "Symbols: invalid path";
+        return false;
+    }
     std::ifstream in(path);
     if (!in) {
         why = "Symbols: unreadable file " + path;
@@ -38,34 +43,50 @@ bool RomSymbols::load(const std::string& path, std::uint32_t romChecksum,
     RomSymbols t;
     bool magic = false, haveSum = false;
     std::string line;
-    int n = 0;
+    std::size_t n = 0;
+    auto invalid = [&](const char* reason) {
+        why = "Symbols: line " + std::to_string(n) + ": " + reason;
+        return false;
+    };
     while (std::getline(in, line)) {
         ++n;
         if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.find_first_of("\r\0", 0, 2) != line.npos)
+            return invalid("embedded CR or NUL");
         if (line.empty()) continue;
         std::istringstream ls(line);
         if (line[0] == '#') {
             std::string hash, key, value;
             ls >> hash >> key;
             std::getline(ls >> std::ws, value);
-            if (line == "# POM68K ROM symbols v1") magic = true;
-            else if (key == "rom-checksum") haveSum = parseHex(value, t.checksum_);
-            else if (key == "source") t.source_ = value;
-            else if (key == "size") parseHex(value, t.romSize_);
-            else if (key == "window") {
+            if (hash != "#") continue;
+            if (line == "# POM68K ROM symbols v1") {
+                if (magic) return invalid("duplicate header");
+                magic = true;
+            } else if (key == "rom-checksum") {
+                if (haveSum || value.size() != 8 || !parseHex(value, t.checksum_))
+                    return invalid("expected one eight-digit ROM checksum");
+                haveSum = true;
+            } else if (key == "source") {
+                if (!t.source_.empty() || value.empty()) return invalid("invalid or duplicate source");
+                t.source_ = value;
+            } else if (key == "size") {
+                if (t.romSize_ || !parseHex(value, t.romSize_) || !t.romSize_)
+                    return invalid("invalid or duplicate ROM size");
+            } else if (key == "window") {
                 std::uint32_t w = 0;
-                if (parseHex(value, w)) t.windows_.push_back(w);
+                if (!parseHex(value, w)) return invalid("invalid ROM window");
+                t.windows_.push_back(w);
             }
             continue;
         }
-        std::string off, name;
+        std::string off, name, extra;
         std::uint32_t o = 0;
-        if (!(ls >> off >> name) || !parseHex(off, o)) {
-            why = "Symbols: unreadable line " + std::to_string(n);
-            return false;
-        }
+        if (!(ls >> off >> name) || !parseHex(off, o) || (ls >> extra))
+            return invalid("expected a hexadecimal offset and a name");
         t.symbols_.emplace_back(o, name);
     }
+    if (in.bad()) return invalid("file read failed");
     char sum[16];
     std::snprintf(sum, sizeof sum, "%08X", romChecksum);
     std::string err;
@@ -81,7 +102,22 @@ bool RomSymbols::load(const std::string& path, std::uint32_t romChecksum,
         why = err;
         return false;
     }
+    // Check the whole table before replacing the current one. Use the
+    // last included byte so a mirror can end exactly at $FFFFFFFF.
+    std::sort(t.windows_.begin(), t.windows_.end());
+    for (std::size_t i = 0; i < t.windows_.size(); ++i) {
+        const auto w = t.windows_[i];
+        if (w > UINT32_MAX - (t.romSize_ - 1) ||
+            (i && w - t.windows_[i - 1] < t.romSize_)) {
+            why = "Symbols: overlapping ROM windows or window outside address space";
+            return false;
+        }
+    }
     std::sort(t.symbols_.begin(), t.symbols_.end());
+    if (t.symbols_.back().first >= t.romSize_) {
+        why = "Symbols: offset outside ROM";
+        return false;
+    }
     *this = std::move(t);
     return true;
 }

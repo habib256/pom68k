@@ -9,7 +9,7 @@
 //     silence), a MOTOROLA source swapped to CD-DA order, and synthesized
 //     gaps as silence; nothing past the lead-out;
 //   • refusals — short and missing backing files, WAVE encodings other
-//     than 16-bit stereo 44.1 kHz, unknown FILE types, MODE2, FLAGS PRE,
+//     than 16-bit stereo 44.1 kHz, unknown FILE types, MODE2, misplaced FLAGS,
 //     PREGAP with INDEX 00, a stored track-1 pregap, two data tracks and
 //     malformed timing are each refused with a reason;
 //   • flags — FLAGS DCP / PRE / 4CH become the Q control bits READ TOC
@@ -100,6 +100,97 @@ std::uint32_t be32(const std::uint8_t* p) {
            std::uint32_t(p[2]) << 8 | p[3];
 }
 
+// Reuse one reader so every refusal must also discard the previous layout.
+void adversarialDiscs() {
+    CdImage disc;
+    int id = 0;
+    auto probe = [&](const std::string& cue, bool accept, const std::string& what) {
+        writeText("probe.cue", cue);
+        const bool opened = disc.open(path("probe.cue"));
+        const bool state = opened
+            ? disc.error().empty() && disc.leadOut() && !disc.tracks().empty()
+            : !disc.error().empty() && !disc.leadOut() && disc.tracks().empty();
+        check(opened == accept && state,
+              ("H" + std::to_string(++id) + " " + what).c_str());
+    };
+    const std::string file = "FILE music.bin BINARY\n";
+    const std::string track = file + "TRACK 01 AUDIO\n";
+    const std::string index = "INDEX 01 00:00:00\n";
+    const std::string base = track + index;
+    for (const char* time : {"00:00:74", "99:59:74", "0:0:1"})
+        probe(base + "POSTGAP " + time, true, std::string("POSTGAP ") + time);
+    for (const char* time : {
+            "00:00:00", "100:00:00",
+            "00:60:00", "00:00:75", "00:00", "00::01", "00:01:",
+            "00:01:01x", "+0:00:01", "00:-0:01", "00:00:+1", "-0:00:01",
+            "4294967296:00:01", "00:4294967296:01", "00:00:4294967297",
+            "00:00:-4294967295", "00:00:01 extra"}) {
+        probe(base + "POSTGAP " + time, false, std::string("POSTGAP ") + time);
+    }
+    const std::string next = "TRACK 02 AUDIO\nINDEX 01 00:00:10\n";
+    const std::string second = "FILE swap.bin MOTOROLA\nTRACK 02 AUDIO\n" + index;
+    probe(base + "INDEX 02 00:00:29", true, "last stored frame");
+    probe(base + "INDEX 02 00:00:30", false, "sub-index at EOF");
+    probe(base + "INDEX 02 00:00:31", false, "sub-index beyond EOF");
+    probe(base + "INDEX 02 00:00:10\n" + next, false, "sub-index in next track");
+    probe(base + "INDEX 02 00:00:09\n" + next, true, "last frame before next track");
+    probe(base + "INDEX 02 00:00:09\nTRACK 02 AUDIO\nINDEX 00 00:00:08\n"
+          "INDEX 01 00:00:10", false, "sub-index in stored pregap");
+    probe(base + "POSTGAP 00:00:01\nINDEX 02 00:00:02", false, "index after POSTGAP");
+    probe(base + second, true, "new FILE resets time");
+    probe(base + "FILE swap.bin MOTOROLA\nPOSTGAP 00:00:01\nTRACK 02 AUDIO\n" +
+          index, false, "POSTGAP outside current FILE track");
+    probe(track + "FLAGS\n" + index, false, "empty FLAGS");
+    probe(file + "TRACK +1 AUDIO\n" + index, false, "signed track");
+    probe(file + "TRACK 01AUDIO\n" + index, false, "joined track and type");
+    probe(file + "TRACK 01 AUDIO extra\n" + index, false, "extra track field");
+    probe(track + "INDEX +1 00:00:00", false, "signed index");
+    probe(track + "INDEX 01 00:00:00 extra", false, "extra index field");
+    probe("REM SESSION 1x\n" + base, false, "session suffix");
+    probe("REM SESSION 01\n" + base, true, "decimal session");
+    probe("FILE music.bin BINARY extra\nTRACK 01 AUDIO\n" + index, false, "extra FILE field");
+    probe(base + "POSTGAP 00:00:01" + char(0) + "x", false, "embedded NUL");
+    probe(track + "PREGAP 00:00:01 extra\n" + index, false, "extra pregap field");
+    check(id == 40, "40 sheet cases");
+
+    // The fixture's LIST chunk puts fmt at 24 and the PCM payload at 56.
+    const auto pcm = wave({1, 2, 3, 4});
+    auto extended = pcm;
+    extended.insert(extended.begin() + 48, {
+        22,0, 16,0, 3,0,0,0, 1,0,0,0, 0,0, 16,0, 128,0,0,170,0,56,155,113});
+    extended[4] += 24;
+    extended[28] += 24;
+    auto wav = [&](std::vector<std::uint8_t> bytes, int pos, int value,
+                   bool valid, const char* name) {
+        bytes.at(pos) = std::uint8_t(value);
+        writeBytes("probe.wav", bytes);
+        probe("FILE probe.wav WAVE\nTRACK 01 AUDIO\n" + index, valid, name);
+    };
+    wav(pcm, 4, 52, true, "one stereo frame");
+    wav(pcm, 4, 51, false, "data crosses RIFF boundary");
+    wav(pcm, 4, 53, false, "RIFF exceeds file");
+    wav(pcm, 4, 4, false, "chunks outside RIFF");
+    wav(pcm, 40, 0, false, "wrong byte rate");
+    wav(pcm, 44, 2, false, "wrong frame alignment");
+    wav(pcm, 52, 0, false, "empty data");
+    wav(pcm, 52, 3, false, "incomplete frame");
+    wav(pcm, 52, 8, false, "declared data too long");
+    wav(pcm, 28, 15, false, "short format");
+    wav(extended, 32, 254, false, "unknown format tag");
+    extended[32] = 254;
+    extended[33] = 255;
+    wav(extended, 48, 22, true, "complete PCM GUID");
+    wav(extended, 48, 21, false, "short extension");
+    wav(extended, 48, 23, false, "extension past fmt");
+    wav(extended, 50, 24, false, "valid bits exceed container");
+    wav(extended, 56, 3, false, "float GUID");
+    wav(extended, 58, 1, false, "different GUID Data1");
+    wav(extended, 62, 0, false, "different GUID Data3");
+    wav(extended, 71, 0, false, "different GUID tail");
+    wav(extended, 52, 0, true, "unspecified channel mask");
+    check(id == 60, "20 WAVE cases");
+}
+
 } // namespace
 
 int main() {
@@ -124,6 +215,7 @@ int main() {
     writeBytes("music.bin", music);
     writeBytes("song.wav", wave(pcm));
     writeBytes("swap.bin", swapped);
+    adversarialDiscs();
     writeText("disc.cue",
         "REM SESSION 1\n"
         "FILE \"data.bin\" BINARY\n"

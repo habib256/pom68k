@@ -5,7 +5,8 @@
 
 #include <algorithm>
 #include <array>
-#include <cstdio>
+#include <charconv>
+#include <string_view>
 #include <cstring>
 #include <filesystem>
 #include <iomanip>
@@ -17,12 +18,27 @@ namespace {
 
 constexpr std::uint32_t kRawSector = 2352;
 
+bool decimal(std::string_view text, unsigned& value) {
+    if (text.empty()) return false;
+    const auto end = text.data() + text.size();
+    const auto result = std::from_chars(text.data(), end, value);
+    return result.ec == std::errc{} && result.ptr == end;
+}
+
+bool readNumber(std::istream& row, unsigned& value) {
+    std::string token;
+    return (row >> token) && decimal(token, value);
+}
+
 // mm:ss:ff, 75 frames a second.
-std::optional<std::uint32_t> msf(const std::string& text) {
+std::optional<std::uint32_t> msf(std::string_view text) {
+    const auto first = text.find(':');
+    if (first == text.npos) return std::nullopt;
+    const auto second = text.find(':', first + 1);
     unsigned m = 0, s = 0, f = 0;
-    char trailing = 0;
-    if (std::sscanf(text.c_str(), "%u:%u:%u%c", &m, &s, &f, &trailing) != 3 ||
-        m > 99 || s >= 60 || f >= 75)
+    if (second == text.npos || !decimal(text.substr(0, first), m) ||
+        !decimal(text.substr(first + 1, second - first - 1), s) ||
+        !decimal(text.substr(second + 1), f) || m > 99 || s >= 60 || f >= 75)
         return std::nullopt;
     return (m * 60 + s) * 75 + f;
 }
@@ -91,21 +107,34 @@ bool CdImage::openSource(Source& source) {
         if (!in.read(reinterpret_cast<char*>(riff.data()), riff.size()) ||
             std::memcmp(riff.data(), "RIFF", 4) || std::memcmp(riff.data() + 8, "WAVE", 4))
             return fail(source.path + " is not a RIFF/WAVE file");
+        const std::uint64_t riffEnd = 8ULL + le32(riff.data() + 4);
+        if (riffEnd > size) return fail(source.path + ": RIFF runs past the file");
         bool format = false;
         std::uint64_t offset = 12;
-        while (offset + 8 <= size) {
+        while (offset + 8 <= riffEnd) {
             std::array<std::uint8_t, 8> head{};
             in.seekg(std::streamoff(offset));
             if (!in.read(reinterpret_cast<char*>(head.data()), head.size())) break;
             const std::uint64_t bytes = le32(head.data() + 4);
             const std::uint64_t body = offset + 8;
+            if (body + bytes + (bytes & 1) > riffEnd)
+                return fail(source.path + ": WAVE chunk runs past the file or RIFF boundary");
             if (!std::memcmp(head.data(), "fmt ", 4)) {
                 std::array<std::uint8_t, 40> fmt{};
                 const std::size_t want = std::size_t(std::min<std::uint64_t>(bytes, fmt.size()));
                 if (bytes < 16 || !in.read(reinterpret_cast<char*>(fmt.data()), std::streamsize(want)))
                     return fail(source.path + ": malformed WAVE format chunk");
                 std::uint16_t tag = le16(fmt.data());
-                if (tag == 0xFFFE && bytes >= 40) tag = le16(fmt.data() + 24);
+                if (tag == 0xFFFE) {
+                    constexpr std::uint8_t pcmGuid[] = {
+                        1,0,0,0, 0,0, 16,0, 128,0,0,170,0,56,155,113};
+                    const auto extension = le16(fmt.data() + 16);
+                    if (bytes < 40 || extension < 22 || 18u + extension > bytes ||
+                        le16(fmt.data() + 18) != 16 ||
+                        std::memcmp(fmt.data() + 24, pcmGuid, sizeof pcmGuid))
+                        return fail(source.path + ": unsupported WAVE encoding (extensible PCM required)");
+                    tag = 1;
+                }
                 const unsigned channels = le16(fmt.data() + 2);
                 const std::uint32_t rate = le32(fmt.data() + 4);
                 const unsigned bits = le16(fmt.data() + 14);
@@ -115,11 +144,11 @@ bool CdImage::openSource(Source& source) {
                         " channel(s), " + std::to_string(rate) + " Hz, " +
                         std::to_string(bits) + "-bit); CD audio is 16-bit PCM "
                         "stereo at 44100 Hz");
+                if (le16(fmt.data() + 12) != 4 || le32(fmt.data() + 8) != rate * 4)
+                    return fail(source.path + ": inconsistent PCM alignment or byte rate");
                 format = true;
             } else if (!std::memcmp(head.data(), "data", 4)) {
                 if (!format) return fail(source.path + ": WAVE data before its format");
-                if (body + bytes > size)
-                    return fail(source.path + ": WAVE data chunk runs past the file");
                 if (!bytes || bytes % 4)
                     return fail(source.path + ": WAVE data is not whole stereo frames");
                 source.dataOffset = body;
@@ -152,12 +181,15 @@ bool CdImage::open(const std::string& cuePath) {
     while (std::getline(in, line)) {
         ++lineNumber;
         if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.find('\0') != line.npos) return bad("embedded NUL");
         std::istringstream row(line);
+        auto extra = [&] { return !(row >> std::ws).eof(); };
+        const bool current = !sheet.empty() && sheet.back().source == sources_.size() - 1;
         std::string command;
         row >> command;
         if (command == "FILE") {
             std::string name, type;
-            if (!(row >> std::quoted(name) >> type) || name.empty())
+            if (!(row >> std::quoted(name) >> type) || name.empty() || extra())
                 return bad("FILE needs a name and a type");
             Source source;
             source.path = (base / name).string();
@@ -171,8 +203,8 @@ bool CdImage::open(const std::string& cuePath) {
             unsigned number = 0;
             std::string type;
             if (sources_.empty()) return bad("TRACK before any FILE");
-            if (!(row >> number >> type) || number < 1 || number > 99 ||
-                number != sheet.size() + 1)
+            if (!readNumber(row, number) || !(row >> type) || extra() ||
+                number < 1 || number > 99 || number != sheet.size() + 1)
                 return bad("tracks must be numbered 1, 2, 3… in order");
             const std::uint32_t bytes = type == "MODE1/2048" ? 2048u
                 : (type == "MODE1/2352" || type == "AUDIO") ? kRawSector : 0u;
@@ -192,11 +224,13 @@ bool CdImage::open(const std::string& cuePath) {
         } else if (command == "INDEX") {
             unsigned index = 0;
             std::string time;
-            if (sheet.empty() || sheet.back().source != sources_.size() - 1)
+            if (!current)
                 return bad("INDEX outside a track of the current FILE");
-            const auto offset = (row >> index >> time) ? msf(time) : std::nullopt;
+            const auto offset = readNumber(row, index) && (row >> time) && !extra()
+                ? msf(time) : std::nullopt;
             if (!offset || index > 99) return bad("INDEX needs nn mm:ss:ff");
             SheetTrack& track = sheet.back();
+            if (track.postgap) return bad("INDEX after POSTGAP");
             const bool ordered = index == 0
                 ? !track.index0 && !track.index1
                 : index == 1 ? !track.index1 && (!track.index0 || *track.index0 <= *offset)
@@ -213,8 +247,8 @@ bool CdImage::open(const std::string& cuePath) {
             track.lastIndexTime = *offset;
         } else if (command == "PREGAP" || command == "POSTGAP") {
             std::string time;
-            const auto length = (row >> time) ? msf(time) : std::nullopt;
-            if (sheet.empty() || !length || !*length)
+            const auto length = (row >> time) && !extra() ? msf(time) : std::nullopt;
+            if (!current || !length || !*length)
                 return bad(command + " needs a track and a nonzero mm:ss:ff");
             SheetTrack& track = sheet.back();
             if (command == "PREGAP") {
@@ -227,8 +261,9 @@ bool CdImage::open(const std::string& cuePath) {
                 track.postgap = length;
             }
         } else if (command == "FLAGS") {
-            if (sheet.empty() || sheet.back().index1)
+            if (!current || sheet.back().index1)
                 return bad("FLAGS belongs to a track, before its INDEX 01");
+            if (!extra()) return bad("FLAGS needs at least one flag");
             std::string flag;
             while (row >> flag) {
                 if (flag == "DCP") sheet.back().flags |= kFlagDcp;
@@ -241,7 +276,7 @@ bool CdImage::open(const std::string& cuePath) {
             std::string key;
             row >> key;
             unsigned session = 0;
-            if (key == "SESSION" && (!(row >> session) || session != 1))
+            if (key == "SESSION" && (!readNumber(row, session) || session != 1 || extra()))
                 return bad("only single-session discs are read");
         } else if (!command.empty() && command != "TITLE" && command != "PERFORMER" &&
                    command != "SONGWRITER" && command != "CATALOG" &&
@@ -249,6 +284,7 @@ bool CdImage::open(const std::string& cuePath) {
             return bad("unknown command " + command);
         }
     }
+    if (in.bad()) return bad("error reading sheet");
     lineNumber = 0;
     if (sheet.empty()) return bad("no TRACK");
     for (std::size_t i = 0; i < sources_.size(); ++i) {
@@ -279,6 +315,9 @@ bool CdImage::open(const std::string& cuePath) {
             : sheet[i + 1].index0.value_or(sheet[i + 1].index1.value_or(0));
         if (*t.index1 >= end)
             return fail(cuePath + ": " + name + "INDEX 01 at or past the end of its sectors");
+
+        if (t.lastIndexTime >= end)
+            return fail(cuePath + ": " + name + "sub-index outside its stored sectors");
 
         Track track;
         track.number = t.number;

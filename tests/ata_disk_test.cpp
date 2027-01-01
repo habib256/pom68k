@@ -113,6 +113,142 @@ static void snapshots() {
           "reopening a drive clears the previous medium's write log");
 }
 
+// Each case starts with eight known sectors. Two heads and two sectors per
+// track make both kinds of CHS carry observable without a large image.
+static void adversarialTransfers() {
+    using D = AtaDisk;
+    int cases = 0;
+    auto expect = [&](bool ok, const char* name, unsigned op = 0) {
+        ++cases;
+        if (!ok) {
+            std::printf("  FAIL ATA case %d: %s ($%02X)\n", cases, name, op);
+            ++failures;
+        }
+    };
+    auto init = [](D& d) {
+        if (!d.open("ata_disk_test.img")) return false;
+        d.writeRegister(D::kDevice, 1);
+        d.writeRegister(D::kSectorCount, 2);
+        d.writeRegister(D::kCommand, 0x91);
+        return !(d.readRegister(D::kStatus) & D::kErr);
+    };
+    struct Request {
+        const char* name;
+        uint8_t device, sector, mid, high, count;
+        int first; // -1 for IDNF
+    };
+    constexpr Request requests[] = {
+        {"sector zero", 0,0,0,0,1,-1},
+        {"sector aliases next head", 0,3,0,0,1,-1},
+        {"sector aliases next cylinder", 1,3,0,0,1,-1},
+        {"head aliases next cylinder", 2,1,0,0,1,-1},
+        {"cylinder past end", 0,1,2,0,1,-1},
+        {"high cylinder byte", 0,1,0,1,1,-1},
+        {"CHS crosses end", 1,2,1,0,2,-1},
+        {"LBA past end", 0x40,8,0,0,1,-1},
+        {"LBA crosses end", 0x40,6,0,0,3,-1},
+        {"zero count means 256", 0x40,0,0,0,0,-1},
+        {"maximum LBA", 0x4f,255,255,255,1,-1},
+        {"last LBA", 0x40,7,0,0,1,7},
+        {"head carry", 0,2,0,0,2,1},
+        {"cylinder carry", 1,2,0,0,2,3},
+    };
+    for (int op : {0x20, 0x21, 0x30, 0x31, 0x40, 0x41}) {
+        for (const auto& r : requests) {
+            D d;
+            bool ok = init(d);
+            d.writeRegister(D::kDevice, r.device);
+            d.writeRegister(D::kLbaLow, r.sector);
+            d.writeRegister(D::kLbaMid, r.mid);
+            d.writeRegister(D::kLbaHigh, r.high);
+            d.writeRegister(D::kSectorCount, r.count);
+            d.writeRegister(D::kCommand, op);
+            if (r.first < 0) {
+                ok &= d.irq() && (d.readRegister(D::kStatus) & (D::kErr | D::kDrq)) == D::kErr
+                    && d.readRegister(D::kError) == D::kIdnf;
+                for (int i = 0; i < 256; ++i) d.writeData(0xffff);
+                ok &= !d.sectorsRead && !d.sectorsWritten && !d.dirtySectors();
+            } else {
+                const bool write = (op & 0xf0) == 0x30;
+                if (op < 0x40) {
+                    for (int i = 0; i < r.count; ++i) {
+                        ok &= (d.readRegister(D::kStatus) & D::kDrq) != 0;
+                        for (int j = 0; j < 256; ++j) {
+                            if (write) d.writeData(0xbe00 + i);
+                            else {
+                                const int word = d.readData();
+                                ok &= word == (j ? (0xa0 + r.first + i) * 257 : 0x5a00 + r.first + i);
+                            }
+                        }
+                        ok &= d.readRegister(D::kSectorCount) == r.count - i - 1;
+                    }
+                }
+                const int last = r.first + r.count - 1;
+                ok &= !(d.readRegister(D::kStatus) & (D::kErr | D::kDrq))
+                    && !d.readRegister(D::kSectorCount)
+                    && d.readRegister(D::kLbaLow) == (r.device & 0x40 ? last : last % 2 + 1)
+                    && d.readRegister(D::kDevice) == (r.device & 0x40 ? 0x40 : last / 2 % 2)
+                    && d.readRegister(D::kLbaMid) == (r.device & 0x40 ? 0 : last / 4);
+                for (int i = 0; i < 8; ++i) {
+                    uint8_t bytes[512]{};
+                    ok &= d.hostRead(i, bytes);
+                    const bool changed = write && i >= r.first && i <= last;
+                    ok &= bytes[0] == (changed ? i - r.first : i)
+                        && bytes[1] == (changed ? 0xbe : 0x5a);
+                }
+            }
+            expect(ok, r.name, op);
+        }
+    }
+
+    for (int op : {0x90, 0x91, 0xe7, 0xea, 0xef}) {
+        for (bool write : {false, true}) {
+            D d;
+            bool ok = init(d);
+            transfer(d, write ? 0x30 : 0x20, 3, 2);
+            if (write) d.writeData(1);
+            else d.readData();
+            d.writeRegister(D::kCommand, op);
+            for (int i = 0; i < 256; ++i) {
+                if (write) d.writeData(2);
+                else ok &= !d.readData();
+            }
+            expect(ok && !(d.readRegister(D::kStatus) & D::kDrq)
+                   && !d.sectorsWritten && !d.dirtySectors() && d.dataWords == (write ? 0 : 1),
+                   write ? "replace partial write" : "replace partial read", op);
+        }
+    }
+    D d;
+    bool ok = init(d);
+    transfer(d, 0x30, 3);
+    d.readData();
+    for (int i = 0; i < 256; ++i) d.writeData(i + 1);
+    uint8_t bytes[512]{};
+    expect(ok && !d.dataWords && d.hostRead(3, bytes) && bytes[0] == 1 && bytes[511] == 1,
+           "read during write does not steal a word");
+    transfer(d, 0x20, 2);
+    transfer(d, 0x30, 4);
+    expect(!d.irq(), "first write DRQ clears prior IRQ");
+    d.reset();
+    transfer(d, 0x20, 2);
+    d.writeRegister(D::kDeviceControl, 2);
+    expect(!d.irq(), "mask asserted IRQ");
+    ok = init(d);
+    d.writeRegister(D::kCommand, 0xec);
+    expect(ok && d.irq(),
+           "reopen clears previous interrupt mask");
+    for (int op : {0xec, 0xe4}) {
+        ok = init(d);
+        transfer(d, 0x20, 5);
+        for (int i = 0; i < 256; ++i) d.readData();
+        d.writeRegister(D::kLbaLow, 7);
+        d.writeRegister(D::kCommand, op);
+        for (int i = 0; i < 256; ++i) d.readData();
+        expect(ok && d.readRegister(D::kLbaLow) == 7, "non-media read preserves address", op);
+    }
+    check(cases == 100, "100 ATA boundary and command sequence cases executed");
+}
+
 int main() {
     std::printf("ATA: the task file a Quadra 630's ROM driver speaks\n");
 
@@ -253,6 +389,7 @@ int main() {
     ata.readRegister(AtaDisk::kAltStatus);
     check(ata.irq(), "while Alternate Status leaves it asserted");
 
+    adversarialTransfers();
     snapshots();
     std::remove("ata_disk_test.img");
     std::printf(failures ? "FAIL\n" : "PASS\n");

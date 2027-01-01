@@ -218,14 +218,12 @@ bool ScsiDisk::open(const std::string& path, bool writeBack) {
     in.seekg(0, std::ios::end);
     const std::streamoff n = in.tellg();
     in.seekg(0, std::ios::beg);
-    image_.resize(n > 0 ? size_t(n) : 0);
-    if (!image_.empty() &&
-        !in.read(reinterpret_cast<char*>(image_.data()), image_.size()))
-        return false;
-    hfsPrefixBlocks_ = 0;
-    if (file_.is_open()) file_.close();
-    timeline_.detach();
-    writeBack_ = false;
+    if (n < kBlockSize) return false;
+    std::vector<uint8_t> next(static_cast<size_t>(n));
+    if (!in.read(reinterpret_cast<char*>(next.data()), n)) return false;
+    // Retire the old medium only once the replacement has been read.
+    close();
+    image_.swap(next);
     if (unwrapDriverless512Dump(image_)) {
         writeBack = false;
         std::fprintf(stderr, "SCSI: %s: driverless 512 dump → HFS, read-only\n",
@@ -289,23 +287,8 @@ bool ScsiDisk::openCdrom(const std::string& path) {
     // not-ready-to-ready) or it will never mount the new disc. The first
     // attach (boot-time bus population) owes nothing.
     const bool mediumChange = attached_ && kind_ != Kind::Disk;
-    kind_ = Kind::Cdrom;                             // re-decided below
-    attached_ = true;
-    unitAttention_ = false;
-    if (file_.is_open()) file_.close();
-    timeline_.detach();
-    writeBack_ = false;
-    hfsPrefixBlocks_ = 0;
-    image_.clear();
-    blocks_ = 0;
-    tracks_.clear();
-    discLba_ = 0;
-    cd_.clear();
-    audioOnly_ = false;
-    dataStartLba_ = 0;
-    if (cdAudio_ && audio_ != Audio::Stopped) cdAudio_->cdAudioStopped();
-    audio_ = Audio::Stopped;
-    audioLba_ = audioEnd_ = 0;
+    attachCdromEmpty();
+    setSense(kNoSense, 0);
 
     std::string data = path;
     uint32_t cueSectorBytes = 0;
@@ -414,17 +397,9 @@ bool ScsiDisk::openCdrom(const std::string& path) {
 }
 
 void ScsiDisk::attachCdromEmpty() {
+    eject();
     kind_ = Kind::Cdrom;
     attached_ = true;
-    audioOnly_ = false;
-    unitAttention_ = false;
-    if (file_.is_open()) file_.close();
-    timeline_.detach();
-    writeBack_ = false;
-    hfsPrefixBlocks_ = 0;
-    image_.clear();
-    blocks_ = 0;
-    setSense(kNotReady, 0x3A);                   // MEDIUM NOT PRESENT
 }
 
 // The track a disc LBA belongs to (its extent, INDEX 00 included) says
@@ -473,6 +448,8 @@ void ScsiDisk::eject() {
     if (cdAudio_ && audio_ != Audio::Stopped) cdAudio_->cdAudioStopped();
     audio_ = Audio::Stopped;
     audioLba_ = audioEnd_ = 0;
+    audioFrac_ = 0;
+    audioCycAcc_ = 0;
     hfsPrefixBlocks_ = 0;
     if (file_.is_open()) file_.close();
     timeline_.detach();
@@ -484,17 +461,11 @@ void ScsiDisk::eject() {
 }
 
 void ScsiDisk::close() {
-    if (file_.is_open()) file_.close();
-    writeBack_ = false;
+    eject();
     kind_ = Kind::Disk;
     attached_ = false;
-    unitAttention_ = false;
-    image_.clear();
     image_.shrink_to_fit();              // hundreds of MB: give them back now
-    blocks_ = 0;
-    hfsPrefixBlocks_ = 0;
     identifyLun_ = kNoIdentify;
-    timeline_.detach();
     setSense(0, 0);
 }
 
@@ -821,8 +792,8 @@ uint8_t ScsiDisk::modeSense(const uint8_t* cdb, bool ten,
 
     const size_t hdr = ten ? 8 : 4;
     out.assign(hdr, 0);
-    out[ten ? 3 : 2] = cd ? 0x80 : 0x00;             // device-specific: a disc
-                                                     // is write-protected
+    // Both CD sectors and removable 512-byte dumps are read-only.
+    out[ten ? 3 : 2] = kind_ == Kind::Disk ? 0x00 : 0x80;
     if (!dbd) {
         // The block descriptor is how the driver learns the block size.
         // Omitting it (DBD clear) is what made Mac OS 8.1 probe the Apple
@@ -1034,30 +1005,48 @@ uint8_t ScsiDisk::command(const uint8_t* cdb, int cdbLen,
             case 0x45:                               // PLAY AUDIO (10)
             case 0x47: {                             // PLAY AUDIO MSF
                 if (!discLoaded()) { setSense(kNotReady, 0x3A); return kCheck; }
-                uint32_t start = 0, end = discLba_ ? discLba_ : blocks_;
+                const uint32_t leadOut = discLba_ ? discLba_ : blocks_;
+                uint32_t start = 0, end = leadOut;
                 if (cdb[0] == 0x45) {
                     start = uint32_t(cdb[2]) << 24 | uint32_t(cdb[3]) << 16 |
                             uint32_t(cdb[4]) << 8 | cdb[5];
                     const uint32_t len = uint32_t(cdb[7]) << 8 | cdb[8];
+                    if (uint64_t(start) + len > leadOut) {
+                        setSense(kIllegalRequest, 0x24);
+                        return kCheck;
+                    }
                     if (len) end = start + len;
                 } else {
                     auto msfLba = [](const uint8_t* p) -> uint32_t {
                         const uint32_t f = (uint32_t(p[0]) * 60 + p[1]) * 75 + p[2];
                         return f >= 150 ? f - 150 : 0;
                     };
+                    if (cdb[4] >= 60 || cdb[5] >= 75 || cdb[7] >= 60 || cdb[8] >= 75) {
+                        setSense(kIllegalRequest, 0x24);
+                        return kCheck;
+                    }
                     start = msfLba(&cdb[3]);
                     end = msfLba(&cdb[6]);
                 }
-                // A play that names no audio is refused rather than faked:
-                // ILLEGAL REQUEST / $64 "illegal mode for this track".
-                bool onAudio = false;
-                for (const CdTrack& t : tracks_)
-                    if (start >= t.extentLba) onAudio = t.audio;
-                if (!onAudio) { setSense(kIllegalRequest, 0x64); return kCheck; }
+                if (start >= leadOut || end > leadOut || end < start) {
+                    setSense(kIllegalRequest, 0x24);
+                    return kCheck;
+                }
+                // Validate the entire half-open interval before moving the
+                // head. INDEX 00 belongs to the upcoming track, and a raw
+                // MODE1 sector must never reach the audio lead.
+                bool audio = false;
+                for (const auto& track : tracks_) {
+                    if (track.extentLba <= start) audio = track.audio;
+                    else if (track.extentLba >= end) break;
+                    else if (!track.audio) { audio = false; break; }
+                }
+                if (!audio) { setSense(kIllegalRequest, 0x64); return kCheck; }
                 audioLba_ = start;
                 deemphasis_.reset();
-                audioEnd_ = std::max(end, start);
+                audioEnd_ = end;
                 audioFrac_ = 0;
+                audioCycAcc_ = 0;
                 audio_ = audioLba_ < audioEnd_ ? Audio::Playing : Audio::Completed;
                 return kGood;
             }
@@ -1198,14 +1187,16 @@ uint8_t ScsiDisk::command(const uint8_t* cdb, int cdbLen,
                 const bool msf  = (cdb[1] & 0x02) != 0;
                 const bool subq = (cdb[2] & 0x40) != 0;
                 const uint8_t param = cdb[3];
-                uint16_t alloc = uint16_t(cdb[7] << 8 | cdb[8]);
-                dataOut.assign(alloc ? alloc : 4, 0);
-                if (dataOut.size() > 1)
-                    dataOut[1] = audio_ == Audio::Playing   ? 0x11
-                               : audio_ == Audio::Paused    ? 0x12
-                               : audio_ == Audio::Completed ? 0x13
-                                                            : 0x15;
-                if (subq && param == 0x01 && dataOut.size() >= 16) {
+                const size_t alloc = (cdb[7] << 8) | cdb[8];
+                const bool position = subq && param == 0x01;
+                // The header describes the complete reply even when the
+                // initiator asks for just its first few bytes.
+                dataOut.assign(position ? 16 : 4, 0);
+                dataOut[1] = audio_ == Audio::Playing   ? 0x11
+                           : audio_ == Audio::Paused    ? 0x12
+                           : audio_ == Audio::Completed ? 0x13
+                                                        : 0x15;
+                if (position) {
                     dataOut[3] = 12;                 // sub-channel data length
                     dataOut[4] = 0x01;               // format: current position
                     // T10 97-104R0 §5.1: INDEX 00 belongs to the upcoming track.
@@ -1229,6 +1220,7 @@ uint8_t ScsiDisk::command(const uint8_t* cdb, int cdbLen,
                     put(audioLba_ + (msf ? 150 : 0), &dataOut[8]); // absolute MSF bias only
                     put(msf && audioLba_ < base ? base - audioLba_ : audioLba_ - base, &dataOut[12]);
                 }
+                if (alloc < dataOut.size()) dataOut.resize(alloc);
                 return kGood;
             }
 
@@ -1246,11 +1238,6 @@ uint8_t ScsiDisk::command(const uint8_t* cdb, int cdbLen,
             case 0x2B:                               // SEEK(10)
                 return kGood;
 
-            case 0x0A: case 0x2A: case 0x2E:         // WRITE(6)/(10),
-                                                     // WRITE AND VERIFY(10)
-                setSense(kDataProtect, 0x27);        // WRITE PROTECTED
-                return kCheck;
-
             case 0x07:                               // REASSIGN BLOCKS
             case 0x37:                               // READ DEFECT DATA(10)
                 // Defect management on a read-only medium: real drives
@@ -1258,22 +1245,7 @@ uint8_t ScsiDisk::command(const uint8_t* cdb, int cdbLen,
                 setSense(kIllegalRequest, 0x20);
                 return kCheck;
 
-            case 0x2F: {                             // VERIFY(10)
-                // Range check against 2048-byte blocks. BytChk is accepted
-                // and not compared — the shared path's comparison indexes
-                // 512-byte blocks, which would be silently wrong here, and a
-                // disc that reads at all reads correctly.
-                if (!discLoaded()) { setSense(kNotReady, 0x3A); return kCheck; }
-                uint32_t lba = (uint32_t(cdb[2]) << 24) | (uint32_t(cdb[3]) << 16)
-                             | (uint32_t(cdb[4]) << 8) | cdb[5];
-                uint32_t cnt = (uint32_t(cdb[7]) << 8) | cdb[8];
-                if (uint64_t(lba) + cnt > dataEndLba()) {
-                    setSense(kIllegalRequest, 0x24);
-                    return kCheck;
-                }
-                return kGood;
-            }
-
+            case 0x2F:                               // VERIFY(10)
             case 0x08: case 0x28: {                  // READ(6)/(10)
                 if (!discLoaded()) { setSense(kNotReady, 0x3A); return kCheck; }
                 const uint32_t at = cdb[0] == 0x08
@@ -1397,39 +1369,30 @@ uint8_t ScsiDisk::command(const uint8_t* cdb, int cdbLen,
         case 0x5A:                                   // MODE SENSE(10)
             return modeSense(cdb, true, dataOut);
 
-        case 0x0A: {                                 // WRITE(6)
-            // A 512-byte disc dump is media, not a disk: read-only, the same
-            // answer the CD branch gives.
-            if (kind_ == Kind::Removable) {
-                setSense(kDataProtect, 0x27);        // WRITE PROTECTED
+        case 0x0A:                                   // WRITE(6)
+        case 0x2A:                                   // WRITE(10)
+        case 0x2E: {                                 // WRITE AND VERIFY(10)
+            if (kind_ != Kind::Disk) {
+                setSense(kDataProtect, 0x27);
                 return kCheck;
             }
-            uint32_t lba = (uint32_t(cdb[1] & 0x1F) << 16) | (uint32_t(cdb[2]) << 8) | cdb[3];
-            uint32_t cnt = cdb[4] ? cdb[4] : 256;
-            // Out-of-range: CHECK CONDITION instead of the old silent clamp
-            // (MAME hd.cpp:225-241). The 5380 has already collected the
-            // DATA OUT bytes by the time this runs — the status byte is
-            // where the initiator learns the write never landed.
+            const bool six = cdb[0] == 0x0A;
+            const uint32_t lba = six
+                ? (uint32_t(cdb[1] & 0x1F) << 16) | (uint32_t(cdb[2]) << 8) | cdb[3]
+                : (uint32_t(cdb[2]) << 24) | (uint32_t(cdb[3]) << 16)
+                    | (uint32_t(cdb[4]) << 8) | cdb[5];
+            const uint32_t cnt = six ? (cdb[4] ? cdb[4] : 256)
+                                     : (uint32_t(cdb[7]) << 8) | cdb[8];
             if (uint64_t(lba) + cnt > dataEndLba()) {
                 setSense(kIllegalRequest, 0x24);
                 return kCheck;
             }
-            write(lba, cnt, dataIn);
-            return kGood;
-        }
-        case 0x2A: {                                 // WRITE(10)
-            if (kind_ == Kind::Removable) {          // read-only medium
-                setSense(kDataProtect, 0x27);
+            // A short DATA OUT must not commit a prefix or enter the timeline.
+            if (dataIn.size() < size_t(cnt) * kBlockSize) {
+                setSense(kIllegalRequest, 0x1A);      // PARAMETER LIST LENGTH ERROR
                 return kCheck;
             }
-            uint32_t lba = (uint32_t(cdb[2]) << 24) | (uint32_t(cdb[3]) << 16)
-                         | (uint32_t(cdb[4]) << 8) | cdb[5];
-            uint32_t cnt = (uint32_t(cdb[7]) << 8) | cdb[8];
-            if (uint64_t(lba) + cnt > dataEndLba()) {     // MAME hd.cpp:584-600
-                setSense(kIllegalRequest, 0x24);
-                return kCheck;
-            }
-            write(lba, cnt, dataIn);
+            if (cnt) write(lba, cnt, dataIn);
             return kGood;
         }
 
@@ -1484,20 +1447,6 @@ uint8_t ScsiDisk::command(const uint8_t* cdb, int cdbLen,
             return kGood;
         }
 
-        case 0x2E: {                                 // WRITE AND VERIFY(10)
-            // Same wire shape as WRITE(10); the verify is free because the
-            // write cannot half-land — it is a memcpy into an image.
-            uint32_t lba = (uint32_t(cdb[2]) << 24) | (uint32_t(cdb[3]) << 16)
-                         | (uint32_t(cdb[4]) << 8) | cdb[5];
-            uint32_t cnt = (uint32_t(cdb[7]) << 8) | cdb[8];
-            if (uint64_t(lba) + cnt > dataEndLba()) {
-                setSense(kIllegalRequest, 0x24);
-                return kCheck;
-            }
-            write(lba, cnt, dataIn);
-            return kGood;
-        }
-
         case 0x2F: {                                 // VERIFY(10)
             uint32_t lba = (uint32_t(cdb[2]) << 24) | (uint32_t(cdb[3]) << 16)
                          | (uint32_t(cdb[4]) << 8) | cdb[5];
@@ -1511,9 +1460,10 @@ uint8_t ScsiDisk::command(const uint8_t* cdb, int cdbLen,
             // a real MISCOMPARE ($1D) is the only useful answer. Reporting
             // GOOD unconditionally would make a formatter's verify pass a
             // test that never ran.
-            if (cdb[1] & 0x02) {
-                const uint64_t off = uint64_t(lba) * kBlockSize;
-                const uint64_t n = uint64_t(cnt) * kBlockSize;
+            if (cnt && (cdb[1] & 0x02)) {
+                // As in READ, a CD's image starts at its first data sector.
+                const uint64_t off = uint64_t(lba - dataStartLba_) * blockSize();
+                const uint64_t n = uint64_t(cnt) * blockSize();
                 if (off + n > image_.size() || dataIn.size() < n ||
                     std::memcmp(image_.data() + off, dataIn.data(), size_t(n)) != 0) {
                     setSense(kMiscompare, 0x1D);

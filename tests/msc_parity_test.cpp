@@ -129,6 +129,11 @@ static void testPorteReset() {
     pmu.tick(200000);                        // ~12.7k MCU cycles, plenty
     check(!pmu.cpuHeld(), "final bit-2 high releases the CPU");
     check(resets == 2, "onCpuReset fired on each rising edge (2)");
+    pmu.mouseMove(1, -1);
+    pmu.mouseMove(INT32_MAX, INT32_MIN);
+    pmu.tick(MscMemory::kCpuHz230 / 60);
+    check(pmu.mcu().tbX() == 127 && pmu.mcu().tbY() == 0x81,
+          "Duo trackball preserves direction through saturation");
     std::filesystem::remove(path);
 }
 

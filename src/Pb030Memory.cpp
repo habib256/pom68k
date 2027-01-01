@@ -1,5 +1,6 @@
 // POM68K — PowerBook 140/170 memory and peripheral graph (GPLv3).
 #include "Pb030Memory.h"
+#include "ViaEClock.h"
 #include "Pb030Cpu.h"
 #include <algorithm>
 
@@ -58,8 +59,8 @@ void Pb030Memory::mapChanged() {
 }
 void Pb030Memory::viaSync() {
     if(!cpu_) return;
-    const auto now=cpu_->machineClock(),cycle=now*kViaHz/cpuHz_;
-    const auto end=(cycle*2+3)*cpuHz_/(2*kViaHz)+1;
+    const auto now=cpu_->machineClock();
+    const auto end=via_eclock::syncTarget(now, cpuHz_, kViaHz);
     if(end>now) cpu_->stall(int(end-now));
 }
 Pb030Memory::Rearm::~Rearm() {

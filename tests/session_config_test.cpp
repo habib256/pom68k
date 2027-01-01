@@ -89,6 +89,50 @@ struct RecordingRuntime final : MachineSessionRuntime {
     }
 };
 
+void adversarialSessions(const fs::path& root) {
+    const auto file = root / "replace.pomsession";
+    int id = 60;
+    auto expect = [&](bool ok, const std::string& label) {
+        check(ok, ("H" + std::to_string(++id) + " " + label).c_str());
+    };
+    auto parse = [&](const std::string& text) {
+        return parseSession(text, file, [](const fs::path&) { return true; });
+    };
+    const std::string header = "pom68k-session 1\n";
+    expect(!parse("pom68k-session1").session, "missing version separator");
+    expect(parse("pom68k-session\t1\r\n").session.has_value(), "tab and CRLF");
+    expect(!parse(header + "rom=a" + char(0) + "b").session, "NUL in path");
+    expect(!parse(header + "atalk-server=a" + char(0)).session, "NUL in label");
+    expect(!parse(header + "media=a\rb").session, "bare CR inside path");
+    for (const char* raw : {"02", "0006", "-0", "0", "4"}) {
+        const auto result = parse(header + "daynaport=" + raw);
+        const std::string canonical = std::to_string(std::stoi(raw));
+        expect(result.session && result.session->arguments() ==
+               std::vector<std::string>{"--daynaport=" + canonical},
+               std::string("DaynaPort decimal ") + raw);
+    }
+    expect(!parse(header + "serial-modem=tcp:65536").session, "port overflow");
+    expect(parse(header + "serial-printer=tcp:65535").session.has_value(), "maximum port");
+    expect(!parse(header + "monitor=2147483648").session, "monitor overflow");
+    expect(!parse(header + "engine=jit\nengine=interp").session, "duplicate engine");
+    auto preserve = [&](const std::vector<SessionEntry>& entries, const char* label) {
+        writeFile(file, header + "audio=1\n");
+        const auto error = writeSessionFile(file, entries);
+        const auto old = loadSession(file);
+        expect(!error.empty() && old.session && valueOf(*old.session, "audio") == "1", label);
+    };
+    preserve({{"media", "missing.img"}}, "missing medium preserves previous file");
+    preserve({{"audio", "2"}}, "invalid boolean preserves previous file");
+    preserve({{"turbo", "0"}, {"turbo", "1"}}, "duplicate preserves previous file");
+    preserve({{"atalk-volume", "Work\naudio=0"}}, "multiline value refused");
+    preserve({{"audio=0\nengine", "jit"}}, "multiline key refused");
+    const auto error = writeSessionFile(file, {{"audio", "0"}});
+    const auto saved = loadSession(file);
+    expect(error.empty() && saved.session && valueOf(*saved.session, "audio") == "0",
+           "valid replacement after failed writes");
+    check(id == 80, "20 session cases");
+}
+
 void schema(const fs::path& root) {
     const auto none = [](const fs::path&) { return false; };
     const auto all = [](const fs::path&) { return true; };
@@ -353,7 +397,7 @@ void capture(const fs::path& root) {
         {"POM68K_IDE", utf8FromPath(ide)},
         {"POM68K_MONITOR", "512"},
         {"POM68K_KIOSK", "1"},
-        {"POM68K_CRT", "phosphor"},
+        {"POM68K_CRT", "phosphore"}, // startup alias, canonical in the saved file
         {"POM68K_TURBO", "1"},
         {"POM68K_AUDIO", "0"},
         {"POM68K_DRIVE_SFX", "0"},
@@ -521,6 +565,7 @@ int main() {
         ("pom68k_session_test_" + std::to_string(
             std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::create_directories(root);
+    adversarialSessions(root);
     schema(root);
     paths(root);
     precedence(root);

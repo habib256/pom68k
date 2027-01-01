@@ -152,6 +152,16 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 - **the LC II floppy gate's "mounts the volume, opens its window" (2026-07-29) was the INIT DIALOG — and "Cmd-N is dropped" was Return pressing \[Eject\] in it** → [2026-08-05 (sixth) — The LC II floppy "mount" was the init dialog all along](#2026-08-05-lcii-floppy-dialog)
 - **why did a 1.44 MB LC II disk yield a valid MDB and then fail the same mount — and why was SWIM mode bit 5 the wrong head-select source?** → [2026-09-09 (third) — The LC II mounts a 1.44 MB SuperDrive medium…](#2026-09-09-lcii-floppy144-mount)
 - **why did the real SWIM1 MFM write reach `finishWrite` with valid bytes and CRC yet leave the disk unchanged?** → [2026-09-09 (fourth) — The real write was valid; the verifier carried a torn field's byte phase across its splice](#2026-09-09-swim1-mfm-writeback)
+- **Why was the Mac still dragging after mouse-up?** → [Mouse releases](#2027-01-01-mouse-drags)
+- **Why did Command-N type a letter?** → [Physical keyboard input](#2027-01-01-keyboard-frames)
+- **Can PLAY cross a data track?** → [CD playback limits and position replies](#2027-01-01-cd-transport)
+- **Does Copy to host include text beyond the preview?** → [Clipboard and preview limits](#2027-01-01-typing-window)
+- **What if I click Restore and then Save before the next tick?** → [Save-state ordering](#2027-01-01-save-order)
+- **Can I retry a rejected terminal line?** → [Whole-line serial input](#2027-01-01-serial-line)
+- **Which SCSI writes are refused on a removable dump?** → [Write protection and verification](#2027-01-01-scsi-media)
+- **How long must I hold the kiosk quit chord?** → [Kiosk timing and display settings](#2027-01-01-display)
+- **Why is the floppy still mounted after eject?** → [Write-back failure and retry](#2027-01-01-floppy-retry)
+- **What happens if a medium disappears while saving a session?** → [Validate before replacing the previous session](#2027-01-01-session-cd-bounds)
 - **which of the 37 profiles actually expose 800K, 1.44 MB, SCSI HDD and CD-ROM — and which five FDHD machines were accidentally still wired as IWM-only?** → [2026-09-09 (fifth) — The storage matrix finds five missing SuperDrives…](#2026-09-09-storage-profile-audit)
 - **which machines expose a second floppy, how drive B is selected, and can a real Plus ROM boot with drive A empty?** → [2026-09-09 (sixth) — All 36 desktops get their external Sony drive…](#2026-09-09-external-floppy)
 
@@ -635,6 +645,18 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2027-01-01 (fifteenth) — Releasing the mouse outside the screen could leave the Mac dragging](#2027-01-01-mouse-drags)
+- [2027-01-01 (fourteenth) — Guest shortcuts could receive N before Command](#2027-01-01-keyboard-frames)
+- [2027-01-01 (thirteenth) — CD playback could deliver data sectors to the audio output](#2027-01-01-cd-transport)
+- [2027-01-01 (twelfth) — Paste sampled the host clipboard twice and byte limits split UTF-8 characters](#2027-01-01-typing-window)
+- [2027-01-01 (eleventh) — A queued save could overwrite the state awaiting restore](#2027-01-01-save-order)
+- [2027-01-01 (tenth) — Retrying a serial terminal line could duplicate its first bytes](#2027-01-01-serial-line)
+- [2027-01-01 (ninth) — SCSI WRITE AND VERIFY could modify a read-only 512-byte disc dump](#2027-01-01-scsi-media)
+- [2027-01-01 (eighth) — Kiosk quit timing depended on the frame rate](#2027-01-01-display)
+- [2027-01-01 (seventh) — An invalid ATA sector could overwrite a neighbouring track](#2027-01-01-ata-transfers)
+- [2027-01-01 (sixth) — ZIP reads reject inconsistent records and clear incomplete results](#2027-01-01-zip-directory)
+- [2027-01-01 (fifth) — A failed floppy save keeps the disk mounted for a retry](#2027-01-01-floppy-retry)
+- [2027-01-01 (fourth) — Session saves preserve the previous file on validation failure, and CD images and startup integers get stricter bounds](#2027-01-01-session-cd-bounds)
 - [2027-01-01 (third) — The x86-64 JIT measured on real hosts: 4.9 to 26 times the interpreter on Linux, 7.7 to 20 on Windows](#2027-01-01-x64-real-hosts)
 - [2027-01-01 (second) — The fast copy, the auxiliary instructions, the shifts and the 68030's shared routines are in the x86-64 emitter](#2027-01-01-x64-fast-copy)
 - [2027-01-01 — An AArch64 run has a fast copy, its registers and flags in the host's: seven computing programs two to five times as fast as with 0.3.7's JIT; the Cuda's firmware runs on to its next port write](#2027-01-01-jit-fast-copy)
@@ -1549,6 +1571,196 @@ Newest first.
 - **2026-07-14** — [M0–M3.5 + first real-ROM boot](#2026-07-14-m0-m35-first-rom-boot)
 
 ---
+
+<a id="2027-01-01-mouse-drags"></a>
+## 2027-01-01 (fifteenth) — Releasing the mouse outside the screen could leave the Mac dragging
+
+The screen relied on ImGui hover or active state, both of which could be
+gone by the time the user released a button outside the image. Right drags
+also lost motion beyond the edge. The screen now follows each drag through
+its release, clears guest buttons when capture ends and ignores travel
+across the host desktop when the pointer returns. The headless GUI test
+reproduced 60 failures in 100 mouse cases before the fix. All 100 now pass.
+
+<a id="2027-01-01-keyboard-frames"></a>
+## 2027-01-01 (fourteenth) — Guest shortcuts could receive N before Command
+
+The keyboard tables processed letters before modifiers, even when both
+arrived in one frame. ImGui also swaps Command and Control on macOS.
+The translators now recover the physical keys and send modifier presses
+before ordinary presses. Both Command keys reach the compact Mac.
+
+A shared modifier could flicker when switching sides, or release early
+when a host key held across text editing came up. The new code tracks
+forwarded physical presses and compares the resulting Mac keys once per
+frame. Of 100 scenarios in `KeyboardFrameCases.h`, 56 failed before the
+change, including coverage for the newly mapped right Command key.
+
+<a id="2027-01-01-cd-transport"></a>
+## 2027-01-01 (thirteenth) — CD playback could deliver data sectors to the audio output
+
+The drive checked only the first sector of PLAY. On a mixed disc with
+120 audio sectors followed by six raw data sectors, a play through sector
+120 could send the first MODE1 sector to the audio sink. Both address
+forms now check the entire range before changing playback. A new play
+also clears the previous cycle remainder, which could advance the first
+sector by one CPU cycle.
+
+READ SUB-CHANNEL used to build the position only for allocations of at
+least 16 bytes and pad larger replies. It now builds the complete reply
+and returns the requested prefix. Of 100 transport cases, 58 failed
+before the changes.
+
+<a id="2027-01-01-typing-window"></a>
+## 2027-01-01 (twelfth) — Paste sampled the host clipboard twice and byte limits split UTF-8 characters
+
+The ImGui clipboard fallback called its provider once to check for text
+and again to fetch it. A provider returning different values reproduced
+the mismatch. The editor and guest preview also cut strings at fixed byte
+offsets. Both now end on complete UTF-8 characters and indicate clipping.
+Copy still uses the entire retrieved guest text.
+
+The read button now allows one outstanding request. Comparing the reply
+sequence with the previous value also handles a counter wrapping to zero.
+Of 100 headless window cases, 42 failed before these changes.
+
+<a id="2027-01-01-save-order"></a>
+## 2027-01-01 (eleventh) — A queued save could overwrite the state awaiting restore
+
+Two pending bits collapsed repeated requests, forced saves ahead of
+restores and sent both to the latest path. A restore followed by a save
+could therefore overwrite the desired state before reading it. Each
+request now keeps its own destination and runs in submission order.
+
+On macOS, cleanup after a failed open could remove an empty directory
+occupying the temporary name. Cleanup now requires a successful open,
+and a failed close prevents replacement. The snapshot format is unchanged.
+
+On a synthetic Macintosh 512Ke, 69 of 100 ordered pairs failed before
+the fix. The test checks guest RAM, file contents, completion flags and
+the temporary directory across two valid states, an absent file, a
+blocked save and an invalid snapshot.
+
+<a id="2027-01-01-serial-line"></a>
+## 2027-01-01 (tenth) — Retrying a serial terminal line could duplicate its first bytes
+
+With four bytes free, sending `AT&F` with CR enabled queued the four
+letters, rejected the CR and kept the full line in the field. A retry
+could deliver `AT&FAT&F` followed by CR. The GUI now queues a complete
+line under one lock, including the optional CR, or leaves the queue
+untouched. Raw byte writes still return the accepted length.
+
+The log now keeps a CR from one direction separate from an LF in the
+other. Clear history also clears the count of evicted bytes. Port traffic
+and transport losses keep their totals. Before the changes, 20 of the
+100 terminal cases in `gui_windows_test` failed.
+
+<a id="2027-01-01-scsi-media"></a>
+## 2027-01-01 (ninth) — SCSI WRITE AND VERIFY could modify a read-only 512-byte disc dump
+
+WRITE AND VERIFY skipped the read-only check on a 512-byte dump in the
+CD bay. MODE SENSE also reported the dump as writable. All three write
+commands now share protection, range and transfer length checks. A short
+transfer previously changed part of a fixed disk and returned GOOD.
+
+CD VERIFY with BytChk used to accept any comparison buffer. It now checks
+the data track using the same address origin as READ. Replacing a playing
+disc clears the old track list and stops the audio sink. Audio-only media
+now agree with TEST UNIT READY in the presence query.
+
+Of 100 cases in `ScsiMediaCases.h`, 31 failed before the changes.
+`cd_audio_test` also exercises VERIFY on a data track after 120 audio sectors.
+
+<a id="2027-01-01-display"></a>
+## 2027-01-01 (eighth) — Kiosk quit timing depended on the frame rate
+
+Ctrl+Shift+Q used to close the application after 42 frames. At 144 Hz
+that took less than 0.3 seconds. The kiosk now measures 0.7 seconds from
+the first observed chord and keeps the cursor captured through grab
+shortcuts. The speed gauge starts a fresh sample after a frequency change
+or a wall-clock rewind.
+
+The Display menu and session writer use canonical CRT names for startup
+aliases. Disabling the effect via its checkbox saves `off`. Empty surfaces
+skip the CRT pass, and letterboxing keeps the limiting edge exact.
+`gui_windows_test` runs the 100 cases in `DisplayBoundaryCases.h`.
+`gui_machine_window_test` checks cursor capture and `session_config_test`
+round-trips the `phosphore` alias.
+
+<a id="2027-01-01-ata-transfers"></a>
+## 2027-01-01 (seventh) — An invalid ATA sector could overwrite a neighbouring track
+
+A two-head disk with two sectors per track exposed the alias. Sector 3
+on head 0 reached sector 1 on head 1. READ VERIFY also accepted ranges
+that READ refused. The three commands now share range checks and report
+progress in the task file.
+
+Reading the port during a write displaced the next word. A partial write
+could even finish after FLUSH CACHE. The port now checks DRQ and direction,
+and a new command retires the previous transfer and interrupt. IDENTIFY
+and READ BUFFER leave the disk address alone. Masking interrupts silences
+the line and reopening the disk clears the old mask.
+
+Of 100 synthetic cases in `ata_disk_test`, 72 failed before the fix.
+They cover 14 requests across six opcodes, ten interrupted transfers and
+six data-port, interrupt and address checks.
+
+<a id="2027-01-01-zip-directory"></a>
+## 2027-01-01 (sixth) — ZIP reads reject inconsistent records and clear incomplete results
+
+The ROM ZIP reader checked directory fields against the entire file.
+A bad length could therefore consume bytes from the end record. A bad
+second entry could leave the first one in the output, and a missing
+member could leave bytes from an earlier read.
+
+The reader now checks the declared directory extent and single-disk
+counts, bounds local data at the directory start and checks member
+metadata, including streaming descriptors. DEFLATE consumes exactly
+one stream. Failed operations clear their result vectors.
+
+`zip_reader_test` adds 100 numbered cases. Fifty failed on the previous
+reader, including multiple variants of the same defects.
+
+---
+
+<a id="2027-01-01-floppy-retry"></a>
+## 2027-01-01 (fifth) — A failed floppy save keeps the disk mounted for a retry
+
+Eject and file replacement used to ignore a failed flush. Inserting a
+memory image skipped the flush altogether. The drive now checks the
+temporary file through close and keeps the dirty disk on failure. The
+host publishes the actual drive state. A new sector image starts without
+the previous disk's write protection.
+
+Sector reads now use the same head limits as writes. Raw disk boot bytes
+and Disk Copy volume names could mislead format detection. DC42 now
+requires a complete supported geometry without trailing bytes. MOOF
+export checks the source header, head selection and transition bounds.
+
+The 100 numbered cases in `floppy_persist_test` and `moof_image_test`
+include a blocked temporary file followed by a successful retry.
+`machinehost_test` checks the path shown after the failed eject.
+
+---
+
+<a id="2027-01-01-session-cd-bounds"></a>
+## 2027-01-01 (fourth) — Session saves preserve the previous file on validation failure, and CD images and startup integers get stricter bounds
+
+The session writer used to rename the new file before checking whether
+it would load. It now writes an exclusive temporary file beside the
+destination and checks it before renaming. The parser also preserves the
+meaning of zero-padded decimal DaynaPort IDs across the relaunch.
+
+The CUE reader now checks whole numeric fields and bounds sub-indexes
+against the next stored pregap, track or file end. WAVE sources must fit
+the RIFF container and describe consistent stereo PCM. Startup integers
+are range-checked before narrowing. Previously, for example, 4294967297
+could select a JIT block limit of 1.
+
+Of 100 cases on the macOS arm64 build, 61 failed before the changes and
+all passed afterwards. The cases include valid boundary controls and
+several inputs for each defect. Run `cd_image_test` (H1–60),
+`session_config_test` (H61–80) and `docs_test` (H81–100).
 
 <a id="2027-01-01-x64-real-hosts"></a>
 ## 2027-01-01 (third) — the x86-64 JIT measured on real hosts: 4.9 to 26 times the interpreter on Linux, 7.7 to 20 on Windows

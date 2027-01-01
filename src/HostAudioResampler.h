@@ -9,6 +9,7 @@
 
 #pragma once
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 
@@ -71,14 +72,18 @@ public:
         bool accepting = true;
         while (phase_ >= inputRate_) {
             phase_ -= inputRate_;
-            if (accepting) {
-                const float alpha =
-                    1.0f - float(phase_) / float(outputRate_);
-                const float outLeft =
-                    previousLeft_ + (left - previousLeft_) * alpha;
-                const float outRight =
-                    previousRight_ + (right - previousRight_) * alpha;
-                accepting = emit(outLeft, outRight);
+            // On a source boundary, forward the exact bits (including
+            // signed zero). Subtracting opposite finite peaks can overflow.
+            if (phase_ == 0) {
+                accepting = emit(left, right);
+            } else {
+                const float alpha = float(outputRate_ - phase_) / float(outputRate_);
+                accepting = emit(std::lerp(previousLeft_, left, alpha),
+                                 std::lerp(previousRight_, right, alpha));
+            }
+            if (!accepting) {
+                phase_ %= inputRate_;
+                break;
             }
         }
         previousLeft_ = left;

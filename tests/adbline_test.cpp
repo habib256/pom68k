@@ -3,6 +3,10 @@
 // transceiver would, and checks the keyboard/mouse decode + response.
 
 #include "AdbLine.h"
+#include "AdbBus.h"
+#include "MacInput.h"
+#include <climits>
+#include <string>
 #include <cstdio>
 #include <cstdint>
 
@@ -61,7 +65,73 @@ static void sendListen(AdbLine& a, uint8_t cmd, uint8_t d0, uint8_t d1) {
     a.tick(kSync + kGap); a.setHostDrive(true); a.tick(kStopHigh);
 }
 
+static void mouseBoundaryCases() {
+    // All three paths should agree after the entire queue has drained.
+    struct Motion { int x, y, dx, dy, wantX, wantY; };
+    const Motion moves[] = {
+        {1, 0, INT_MAX, 0, 256, 0}, {-1, 0, INT_MIN, 0, -256, 0},
+        {0, 1, 0, INT_MAX, 0, 256}, {0, -1, 0, INT_MIN, 0, -256},
+        {256, -256, INT_MAX, INT_MIN, 256, -256},
+        {-256, 256, INT_MIN, INT_MAX, -256, 256},
+        {255, -255, -319, 318, -64, 63},
+        {63, -64, 1, -1, 64, -65},
+        {-255, 255, INT_MAX, INT_MIN, 256, -256},
+    };
+    for (auto m : moves) {
+        AdbLine line;
+        AdbBus bus;
+        MacMouse mouse;
+        line.reset();
+        bus.reset();
+        line.mouseMove(m.x, m.y); line.mouseMove(m.dx, m.dy);
+        bus.mouseMove(m.x, m.y); bus.mouseMove(m.dx, m.dy);
+        mouse.move(m.x, m.y); mouse.move(m.dx, m.dy);
+        auto delta = [](int v) { return (v & 63) - (v & 64); };
+        int lx = 0, ly = 0, bx = 0, by = 0, mx = 0, my = 0;
+        for (int i = 0; i < 5; ++i) {
+            sendCommand(line, 0x3C);
+            if (line.dbgDatasize() == 2) {
+                lx += delta(line.dbgBuffer(1));
+                ly += delta(line.dbgBuffer(0));
+            }
+            auto reply = bus.command(0x3C, {});
+            if (reply.size() == 2) {
+                bx += delta(reply[1]);
+                by += delta(reply[0]);
+            }
+        }
+        for (int i = 0; i < 256; ++i) {
+            const int mask = mouse.tick(4000);
+            if (mask & 1) mx += mouse.x1 != mouse.x2 ? 1 : -1;
+            if (mask & 2) my += mouse.y1 == mouse.y2 ? 1 : -1;
+        }
+        const auto label = std::to_string(m.x) + "," + std::to_string(m.y) + " + " +
+                           std::to_string(m.dx) + "," + std::to_string(m.dy);
+        CHECK(lx == m.wantX && ly == m.wantY, ("serial ADB " + label).c_str());
+        CHECK(bx == m.wantX && by == m.wantY, ("command ADB " + label).c_str());
+        CHECK(mx == m.wantX && my == m.wantY, ("quadrature " + label).c_str());
+    }
+
+    AdbLine a;
+    a.reset();
+    a.mouseButton(true, 1);
+    sendCommand(a, 0x3C);
+    CHECK(a.dbgDatasize() == 0, "legacy mode ignores stationary secondary press");
+    sendListen(a, 0x3B, 0x63, 4);
+    sendCommand(a, 0x3C);
+    CHECK(a.dbgDatasize() == 2 && a.dbgBuffer(1) == 0, "held button visible on promotion");
+    sendCommand(a, 0x3C);
+    CHECK(a.dbgDatasize() == 0, "unchanged secondary button stays silent");
+    a.mouseButton(false, 1);
+    sendCommand(a, 0x3C);
+    CHECK(a.dbgDatasize() == 2 && a.dbgBuffer(1) == 0x80, "stationary secondary release");
+    a.mouseButton(true, 1);
+    sendCommand(a, 0x3C);
+    CHECK(a.dbgDatasize() == 2 && a.dbgBuffer(1) == 0, "stationary secondary press");
+}
+
 int main() {
+    mouseBoundaryCases();
     // --- Talk R3 to the mouse (addr 3): identity response ---
     {
         AdbLine a; a.reset();

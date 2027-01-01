@@ -2,6 +2,7 @@
 // VERHILLE Arnaud — Copyright (C) 2026 — GPLv3 (see LICENSE)
 
 #include "AdbBus.h"
+#include "MouseMotion.h"
 #include <algorithm>
 
 void AdbBus::reset() {
@@ -17,8 +18,8 @@ void AdbBus::keyEvent(uint8_t adbCode, bool down) {
 }
 
 void AdbBus::mouseMove(int dx, int dy) {
-    mdx_ = std::clamp(mdx_ + dx, -256, 256);
-    mdy_ = std::clamp(mdy_ + dy, -256, 256);
+    mdx_ = pom68k::accumulateMotion(mdx_, dx);
+    mdy_ = pom68k::accumulateMotion(mdy_, dy);
 }
 
 void AdbBus::mouseButton(bool down) { mbtn_ = down; }

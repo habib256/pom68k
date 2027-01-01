@@ -149,8 +149,8 @@ SessionParse loadSessionArgument(int argc, char* const argv[]);
 std::string serializeSession(const std::vector<SessionEntry>& entries,
                              const std::filesystem::path& destination);
 
-// Writes the entries to `destination` (through a temporary file renamed in
-// place), then reads the file back as a launch would. Empty on success;
+// Validates the written temporary file as a launch would before renaming
+// it over `destination`. Empty on success;
 // otherwise what failed — a write error, or the diagnostics of the
 // reload (a medium that has since disappeared, for instance).
 std::string writeSessionFile(const std::filesystem::path& destination,

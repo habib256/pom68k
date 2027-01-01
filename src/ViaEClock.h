@@ -28,19 +28,28 @@
 
 namespace via_eclock {
 
-inline constexpr int64_t kHz = 783360;          // C7M ÷ 10, every Mac
+inline constexpr int64_t kHz = 783360;          // C7M ÷ 10, default
 
 // E-clock cycles elapsed by machine cycle `c`.
 inline int64_t cycleAt(int64_t c, int64_t cpuHz) {
-    return cpuHz > 0 ? c * kHz / cpuHz : 0;
+    if (cpuHz <= 0) return 0;
+    // Each whole second spans an integral number of E cycles. Only
+    // multiply the residual machine cycles by the E frequency.
+    return (c / cpuHz) * kHz + (c % cpuHz) * kHz / cpuHz;
 }
 
 // The stall target `viaSync()` aims at: the middle of the NEXT E-clock cycle,
 // plus one. Identical to the old integer `(viaCycle + 1) * D + D / 2 + 1`
 // when D divides evenly, exact when it does not.
-inline int64_t syncTarget(int64_t c, int64_t cpuHz) {
-    if (cpuHz <= 0) return c;
-    return ((2 * cycleAt(c, cpuHz) + 3) * cpuHz) / (2 * kHz) + 1;
+inline int64_t syncTarget(int64_t c, int64_t cpuHz, int64_t viaHz = kHz) {
+    if (cpuHz <= 0 || viaHz <= 0) return c;
+    // The grid repeats every second. At 40 MHz the original absolute
+    // half-cycle product overflowed in less than two days.
+    const int64_t local = c % cpuHz;
+    const int64_t base = c - local;
+    const int64_t tick = local * viaHz / cpuHz;
+    const int64_t edge = ((2 * tick + 3) * cpuHz) / (2 * viaHz) + 1;
+    return edge > 0 && base > INT64_MAX - edge ? INT64_MAX : base + edge;
 }
 
 // Machine cycles → E-clock cycles, carrying the remainder so the rate has no
@@ -76,6 +85,7 @@ inline int bridge(int eTicks, int64_t acc, int64_t cpuHz) {
     if (eTicks == 0x7fffffff || cpuHz <= 0) return eTicks;
     const int64_t need = int64_t(eTicks) * cpuHz - acc;
     if (need <= 0) return 1;
+    if (need > int64_t(0x7fffffff) * kHz) return 0x7fffffff;
     return int((need + kHz - 1) / kHz);
 }
 

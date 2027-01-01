@@ -91,15 +91,15 @@ bool FloppySound::loadOneWav(const std::string& path, Sample& out) {
 }
 
 void FloppySound::setVolume(float v) {
-    volume_.store(std::clamp(v, 0.0f, 2.0f), std::memory_order_relaxed);
+    volume_.store(std::isfinite(v) ? std::clamp(v, 0.0f, 2.0f) : 0.0f, std::memory_order_relaxed);
 }
 
 void FloppySound::reset() {
     std::lock_guard<std::mutex> lk(cmdMtx_);
     cmdQueue_.clear();
-    // Audio-thread state stays untouched (racy); a queued MotorOff
-    // brings the next fillAudioBuffer to silence within ~one buffer.
-    cmdQueue_.push_back({CmdKind::MotorOff, false, 0});
+    // The callback owns all playback cursors. Reset before processing
+    // any subsequent commands, bypassing normal spin-down and its hold.
+    cmdQueue_.push_back({CmdKind::Reset, false, 0});
 }
 
 // ── Emulator-thread API ─────────────────────────────────────────────
@@ -140,6 +140,12 @@ void FloppySound::drainCommands() {
     }
     for (const Cmd& c : local) {
         switch (c.kind) {
+        case CmdKind::Reset:
+            audioMotorOn_ = pendingMotorOff_ = false;
+            startIdx_ = spinLoopIdx_ = endIdx_ = stepSampleIdx_ = -1;
+            audioInSeek_ = clickActive_ = anyStepSeen_ = false;
+            lastStepMicros_ = 0;
+            break;
         case CmdKind::MotorOn:
             pendingMotorOff_ = false;
             lastActivityFrame_ = audioFrameCounter_.load(std::memory_order_relaxed);
@@ -147,7 +153,7 @@ void FloppySound::drainCommands() {
                 audioMotorOn_ = true;
                 audioWithDisk_ = c.withDisk;
                 startIdx_ = c.withDisk ? SPIN_START_LOADED : SPIN_START_EMPTY;
-                startPos_ = 0.0;
+                startPos_ = 0;
                 spinLoopIdx_ = c.withDisk ? SPIN_LOADED : SPIN_EMPTY;
                 spinLoopPos_ = 0.0;
                 endIdx_ = -1;
@@ -177,9 +183,9 @@ void FloppySound::drainCommands() {
             double gapMs = 1e9;
             if (anyStepSeen_) {
                 if (c.emuMicros != kNoStamp) {
-                    gapMs = (c.emuMicros > lastStepMicros_)
+                    gapMs = (c.emuMicros >= lastStepMicros_)
                         ? double(c.emuMicros - lastStepMicros_) / 1000.0
-                        : 0.0;
+                        : 1e9;  // restored machine clock
                 } else {
                     gapMs = double(now - lastStepFrame_) * 1000.0 / sr;
                 }
@@ -196,7 +202,7 @@ void FloppySound::drainCommands() {
                     audioInSeek_ = true;
                     if (stepSampleIdx_ != seekIdx) {
                         stepSampleIdx_ = seekIdx;
-                        stepPos_ = 0.0;
+                        seekPos_ = 0.0;
                     }
                     stepPitch_ = samples_[seekIdx].nominalMs / gapMs;
                     if (!(stepPitch_ > 0.0) || stepPitch_ > 4.0) stepPitch_ = 1.0;
@@ -206,43 +212,39 @@ void FloppySound::drainCommands() {
             }
             audioInSeek_ = false;
             stepSampleIdx_ = STEP_1_1;
-            stepPos_ = 0.0;
+            stepPos_ = 0;
             stepPitch_ = 1.0;
             break;
         }
         case CmdKind::Click:
             clickActive_ = true;
-            clickPos_ = 0.0;
+            clickPos_ = 0;
             break;
         }
     }
 }
 
-void FloppySound::mixOneShot(int sampleIdx, double& pos, double pitch,
-                             float* out, int frames, float gain) {
-    if (sampleIdx < 0 || sampleIdx >= SAMPLE_COUNT) return;
+// A one-shot runs at its native pitch. Count source frames in units
+// of 1/outputSampleRate_ to hit the exact end even at a 1:6 ratio.
+int FloppySound::mixOneShot(int sampleIdx, uint64_t& pos, float* out, int frames, float gain) {
     const Sample& s = samples_[sampleIdx];
-    if (s.data.empty()) return;
-    const double rate = pitch * double(s.sourceRate) / double(outputSampleRate_);
-    if (!(rate > 0.0) || rate > 1e6) { pos = double(s.data.size()); return; }
-    const size_t n = s.data.size();
-    for (int i = 0; i < frames; ++i) {
-        if (pos < 0.0 || pos >= double(n - 1)) {
-            pos = double(n);                  // mark done
-            break;
-        }
-        const size_t k = size_t(pos);
-        const float f = float(pos - double(k));
-        out[i] += (s.data[k] + f * (s.data[k + 1] - s.data[k])) * gain;
-        pos += rate;
+    const uint64_t end = uint64_t(s.data.size()) * outputSampleRate_;
+    int i = 0;
+    while (i < frames && pos < end) {
+        const size_t k = size_t(pos / outputSampleRate_);
+        const float f = float(pos % outputSampleRate_) / float(outputSampleRate_);
+        const float next = s.data[std::min(k + 1, s.data.size() - 1)];
+        out[i++] += (s.data[k] + f * (next - s.data[k])) * gain;
+        pos += s.sourceRate;
     }
+    return i;
 }
 
 void FloppySound::mixLoop(int sampleIdx, double& pos, double pitch,
                           float* out, int frames, float gain) {
     if (sampleIdx < 0 || sampleIdx >= SAMPLE_COUNT) return;
     const Sample& s = samples_[sampleIdx];
-    if (s.data.size() < 2) return;
+    if (s.data.empty()) return;
     const double rate = pitch * double(s.sourceRate) / double(outputSampleRate_);
     if (!(rate > 0.0) || rate > 1e6) return;  // INF would spin the wrap loop
     const double len = double(s.data.size());
@@ -261,74 +263,63 @@ void FloppySound::fillAudioBuffer(float* output, int frameCount) {
     if (frameCount <= 0) return;
     drainCommands();
 
-    if (!samplesLoaded_.load(std::memory_order_acquire) ||
-        muted_.load(std::memory_order_relaxed)) {
-        // Keep the frame counter moving so cadence stays consistent
-        // across mute toggles.
-        audioFrameCounter_.fetch_add(uint64_t(frameCount), std::memory_order_relaxed);
-        return;
-    }
+    const uint64_t now = audioFrameCounter_.fetch_add(uint64_t(frameCount),
+                                                       std::memory_order_relaxed);
+    if (!samplesLoaded_.load(std::memory_order_acquire)) return;
+    // Muting silences the mix but consumes exactly the same samples.
+    const float gain = muted_.load(std::memory_order_relaxed)
+                     ? 0.0f : volume_.load(std::memory_order_relaxed);
 
-    const float gain = volume_.load(std::memory_order_relaxed);
-    const uint64_t nowStart = audioFrameCounter_.load(std::memory_order_relaxed);
-
-    // Auto motor-off (HDD proxy): retire the spin loop after an idle
-    // window with no step events.
-    if (autoOffMs_ > 0.0 && audioMotorOn_ && !pendingMotorOff_ &&
-        nowStart > lastActivityFrame_ +
-            uint64_t(autoOffMs_ * double(outputSampleRate_) / 1000.0)) {
-        pendingMotorOff_ = true;
-        motorOffDeadline_ = nowStart;
-    }
-
-    // Deferred spin-down (wall-clock hold elapsed).
-    if (pendingMotorOff_ && nowStart >= motorOffDeadline_) {
-        pendingMotorOff_ = false;
-        audioMotorOn_ = false;
-        spinLoopIdx_ = -1;
-        startIdx_ = -1;
-        endIdx_ = SPIN_END;
-        endPos_ = 0.0;
-    }
-
-    // Motor: start one-shot → loop → end one-shot.
-    if (startIdx_ >= 0) {
-        if (startPos_ >= double(samples_[startIdx_].data.size())) startIdx_ = -1;
-        else mixOneShot(startIdx_, startPos_, 1.0, output, frameCount, gain);
-    } else if (spinLoopIdx_ >= 0 && audioMotorOn_) {
-        mixLoop(spinLoopIdx_, spinLoopPos_, 1.0, output, frameCount, gain);
-    }
-    if (endIdx_ >= 0) {
-        if (endPos_ >= double(samples_[endIdx_].data.size())) endIdx_ = -1;
-        else mixOneShot(endIdx_, endPos_, 1.0, output, frameCount, gain);
-    }
-
-    // Step / seek.
-    const uint64_t nowEnd = nowStart + uint64_t(frameCount);
-    if (audioInSeek_ && nowEnd >= seekTimeoutFrame_) {
-        audioInSeek_ = false;                 // land with a final click
-        stepSampleIdx_ = STEP_1_1;
-        stepPos_ = 0.0;
-        stepPitch_ = 1.0;
-    }
-    if (stepSampleIdx_ >= 0) {
-        const Sample& s = samples_[stepSampleIdx_];
-        if (audioInSeek_ && stepSampleIdx_ >= SEEK_2MS && stepSampleIdx_ <= SEEK_20MS) {
-            mixLoop(stepSampleIdx_, stepPos_, stepPitch_, output, frameCount,
-                    gain * 0.9f);
-        } else if (stepPos_ < double(s.data.size())) {
-            mixOneShot(stepSampleIdx_, stepPos_, stepPitch_, output, frameCount,
-                       gain * 0.9f);
-        } else {
-            stepSampleIdx_ = -1;
+    // Split each voice at its own deadline. A callback can span both
+    // the end of spin-up and the start of spin-down.
+    auto until = [&](uint64_t deadline) {
+        return deadline <= now ? 0 : int(std::min<uint64_t>(deadline - now, frameCount));
+    };
+    int motorFrames = 0;
+    if (audioMotorOn_) {
+        uint64_t stop = UINT64_MAX;
+        if (autoOffMs_ > 0 && !pendingMotorOff_) {
+            const double hold = autoOffMs_ * outputSampleRate_ / 1000.0;
+            if (hold < double(UINT64_MAX - lastActivityFrame_))
+                stop = lastActivityFrame_ + uint64_t(hold);
+        }
+        if (pendingMotorOff_) stop = motorOffDeadline_;
+        motorFrames = until(stop);
+        int startFrames = 0;
+        if (startIdx_ >= 0) {
+            startFrames = mixOneShot(startIdx_, startPos_, output, motorFrames, gain);
+            if (startFrames < motorFrames) startIdx_ = -1;
+        }
+        if (startFrames < motorFrames)
+            mixLoop(spinLoopIdx_, spinLoopPos_, 1.0, output + startFrames,
+                    motorFrames - startFrames, gain);
+        if (now + frameCount >= stop) {
+            pendingMotorOff_ = audioMotorOn_ = false;
+            spinLoopIdx_ = startIdx_ = -1;
+            endIdx_ = SPIN_END;
+            endPos_ = 0;
         }
     }
+    if (endIdx_ >= 0 && mixOneShot(endIdx_, endPos_, output + motorFrames,
+                                    frameCount - motorFrames, gain) < frameCount - motorFrames)
+        endIdx_ = -1;
 
-    // Insert / eject click.
-    if (clickActive_) {
-        if (clickPos_ >= double(samples_[STEP_1_1].data.size())) clickActive_ = false;
-        else mixOneShot(STEP_1_1, clickPos_, 1.0, output, frameCount, gain * 1.1f);
+    int seekFrames = 0;
+    if (audioInSeek_) {
+        seekFrames = until(seekTimeoutFrame_);
+        mixLoop(stepSampleIdx_, seekPos_, stepPitch_, output, seekFrames, gain * 0.9f);
+        if (now + frameCount >= seekTimeoutFrame_) {
+            audioInSeek_ = false;
+            stepSampleIdx_ = STEP_1_1;
+            stepPos_ = 0;
+        }
     }
+    if (!audioInSeek_ && stepSampleIdx_ >= 0 &&
+        mixOneShot(stepSampleIdx_, stepPos_, output + seekFrames,
+                   frameCount - seekFrames, gain * 0.9f) < frameCount - seekFrames)
+        stepSampleIdx_ = -1;
 
-    audioFrameCounter_.fetch_add(uint64_t(frameCount), std::memory_order_relaxed);
+    if (clickActive_ && mixOneShot(STEP_1_1, clickPos_, output, frameCount,
+                                   gain * 1.1f) < frameCount)
+        clickActive_ = false;
 }

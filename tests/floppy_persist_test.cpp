@@ -49,7 +49,9 @@ static void writeField(SonyDrive& drive, const std::vector<uint8_t>& bytes) {
     drive.flushWrite(false);
 }
 
+#include "FloppyBoundaryCases.h"
 int main() {
+    floppyBoundaryCases();
     const std::string raw = "floppy_persist_tmp.dsk";
     const std::string dc42 = "floppy_persist_tmp.image";
     uint8_t sec[512];

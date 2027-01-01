@@ -26,9 +26,9 @@ struct GuiDebuggerState {
     int memorySpace = 0;                     // 0 = logique, 1 = physique
     // Edits, offered only while the machine is stopped.
     int editRegister = 0;                    // a pom68k::dbg::Reg
-    std::array<char, 16> editValue{};
+    std::array<char, 32> editValue{};       // prefixed 64-bit CRP/SRP
     std::array<char, 16> pokeAddress{};
-    std::array<char, 64> pokeBytes{};
+    std::array<char, 5 * dbg::kMaxEditBytes + 16> pokeBytes{};  // "$FF, " per byte
     // Access and exception stops.
     std::array<char, 16> watchText{};
     int watchLength = 4;
@@ -44,7 +44,7 @@ struct GuiDebuggerState {
 
 extern const char* kDebuggerWindowTitle;
 
-// "$1234", "0x1234" and "1234" are all hexadecimal; nullopt otherwise.
+// One to eight hexadecimal digits with an optional $ or 0x prefix.
 std::optional<std::uint32_t> parseGuestAddress(const char* text);
 
 // "54 81", "5481" and "$54 $81": whole hexadecimal bytes, at least one and

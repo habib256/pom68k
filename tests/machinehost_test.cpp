@@ -32,6 +32,7 @@
 #include "Q605Memory.h"
 
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -255,8 +256,22 @@ int main() {
               "each batched floppy command keeps its own path");
         check(m.floppyPath() == fifoDisk,
               "failed later insert keeps the successful media path");
+        auto& floppy = mem.internalDrive();
+        const bool previousWriteBack = floppy.writeBackEnabled();
+        floppy.setWriteBack(true);
+        uint8_t changedSector[512]{0x42};
+        check(floppy.writeSector(0, 0, 0, changedSector), "dirty the mounted disk");
+        const auto staging = fifoDisk + ".tmp";
+        if (std::filesystem::create_directory(staging)) {
+            m.requestEjectFloppy();
+            m.stepTick();
+            check(m.floppyInserted() && m.floppyPath() == fifoDisk && floppy.dirty(),
+                  "failed eject keeps the mounted path and pending changes");
+            std::filesystem::remove(staging);
+        } else check(false, "create staging obstruction");
         m.requestEjectFloppy();
         m.stepTick();
+        floppy.setWriteBack(previousWriteBack);
         check(m.floppyPath().empty(), "eject clears the published media path");
 
         // The Quadra 605 has no external floppy port (MAME iosb.cpp wires

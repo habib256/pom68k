@@ -28,6 +28,7 @@
 #include <cstdint>
 #include <deque>
 #include <optional>
+#include <unordered_set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -50,6 +51,7 @@ struct TypingPlan {
     std::size_t characters = 0;          // typeable characters planned
     std::size_t skipped = 0;             // characters with no key
     std::vector<std::string> unrepresentable; // distinct, UTF-8, in order met
+    std::uint32_t gapUs = 0;           // before this plan when appended
     bool truncated = false;              // longer than kMaxTypedCharacters
 };
 
@@ -66,14 +68,19 @@ inline char32_t nextCodePoint(std::string_view text, std::size_t& i) {
     const auto byte = [&](std::size_t k) { return std::uint8_t(text[k]); };
     const std::uint8_t lead = byte(i++);
     if (lead < 0x80) return lead;
-    const int extra = lead >= 0xF0 && lead < 0xF8 ? 3 : lead >= 0xE0 ? 2
-                    : lead >= 0xC2 && lead < 0xE0 ? 1 : -1;
-    if (extra < 0 || i + std::size_t(extra) > text.size()) return 0xFFFD;
+    if (lead < 0xC2 || lead > 0xF4) return 0xFFFD;
+    const unsigned extra = lead < 0xE0 ? 1 : lead < 0xF0 ? 2 : 3;
+    if (text.size() - i < extra) return 0xFFFD;
     char32_t cp = lead & (0x3F >> extra);
-    for (int k = 0; k < extra; ++k) {
-        if ((byte(i) & 0xC0) != 0x80) return 0xFFFD;
-        cp = cp << 6 | (byte(i++) & 0x3F);
+    for (unsigned k = 0; k < extra; ++k) {
+        const auto c = byte(i + k);
+        if ((c & 0xC0) != 0x80) return 0xFFFD;
+        cp = cp << 6 | (c & 0x3F);
     }
+    // Commit continuation bytes only for a shortest-form Unicode scalar.
+    if ((extra == 2 && cp < 0x800) || (extra == 3 && cp < 0x10000) ||
+        (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF) return 0xFFFD;
+    i += extra;
     return cp;
 }
 
@@ -117,6 +124,8 @@ inline guestkbd::Keystroke keystrokeFor(char32_t cp, GuestLayout layout) {
 inline TypingPlan planTyping(std::string_view text, GuestLayout layout,
                              const TypingTiming& timing = {}) {
     TypingPlan plan;
+    plan.gapUs = timing.gapUs;
+    std::unordered_set<char32_t> seen;
     std::size_t i = 0;
     while (i < text.size()) {
         char32_t cp = typing_detail::nextCodePoint(text, i);
@@ -131,10 +140,8 @@ inline TypingPlan planTyping(std::string_view text, GuestLayout layout,
         const guestkbd::Keystroke key = keystrokeFor(cp, layout);
         if (key.code == 0xFF) {
             ++plan.skipped;
-            const std::string shown = typing_detail::utf8(cp);
-            bool seen = false;
-            for (const std::string& s : plan.unrepresentable) seen |= s == shown;
-            if (!seen) plan.unrepresentable.push_back(shown);
+            if (seen.insert(cp).second)
+                plan.unrepresentable.push_back(typing_detail::utf8(cp));
             continue;
         }
         const std::uint32_t first = plan.steps.empty() ? 0 : timing.gapUs;
@@ -156,7 +163,9 @@ class TextTyper {
 public:
     // Appends `plan` behind whatever is still being typed.
     void start(const TypingPlan& plan) {
-        for (const KeyTransition& step : plan.steps) queue_.push_back(step);
+        const auto first = queue_.size();
+        queue_.insert(queue_.end(), plan.steps.begin(), plan.steps.end());
+        if (first && !plan.steps.empty()) queue_[first].delayUs = plan.gapUs;
         charactersLeft_ += plan.characters;
     }
 
@@ -183,9 +192,15 @@ public:
         if (queue_.empty()) return std::nullopt;
         const KeyTransition& next = queue_.front();
         if (lastClock_) {
-            const long long due = *lastClock_ + (long long)(
-                (unsigned long long)next.delayUs * (unsigned long long)hz / 1000000ull);
-            if (now < due) return std::nullopt;
+            if (now <= *lastClock_ || hz <= 0) return std::nullopt;
+            // Compare elapsed ticks, rounding a fractional delay up. Split
+            // the frequency to avoid overflowing the microsecond product.
+            const auto elapsed = std::uint64_t(now) - std::uint64_t(*lastClock_);
+            const auto rate = std::uint64_t(hz);
+            const auto tail = ((rate % 1000000) * next.delayUs + 999999) / 1000000;
+            if (elapsed < tail || (next.delayUs &&
+                (elapsed - tail) / next.delayUs < rate / 1000000))
+                return std::nullopt;
         }
         KeyTransition step = next;
         queue_.pop_front();

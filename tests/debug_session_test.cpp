@@ -54,6 +54,8 @@
 #include "SaveStateMachines.h"
 #include "V8Memory.h"
 
+#include "RomSymbolCases.h"
+
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -996,6 +998,7 @@ void saveStateIsolation(Q605Memory& mem, Cpu040& cpu) {
 } // namespace
 
 int main() {
+    romSymbolCases([](bool ok, const char* what) { check(ok, "ROM", what); });
     {
         using pom68k::mac::lowMemLabel;
         using pom68k::mac::trapName;

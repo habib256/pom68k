@@ -2,6 +2,7 @@
 // VERHILLE Arnaud — Copyright (C) 2026 — GPLv3 (see LICENSE)
 
 #include "IIfxMemory.h"
+#include "ViaEClock.h"
 #include "IIfxCpu.h"
 #include <algorithm>
 #include "TobyDeclChoice.h"
@@ -204,9 +205,7 @@ void IIfxMemory::viaSync() {
     // align the access on the 783.36 kHz VIA clock.
     if (!cpu_) return;
     const int64_t c = cpu_->machineClock();
-    const int64_t viaHz = 783360;
-    const int64_t viaCycle = c * viaHz / kCpuHz;
-    const int64_t target = (viaCycle * 2 + 3) * kCpuHz / (2 * viaHz) + 1;
+    const int64_t target = via_eclock::syncTarget(c, kCpuHz);
     if (target > c) cpu_->stall(int(target - c));
 }
 

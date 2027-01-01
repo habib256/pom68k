@@ -14,6 +14,7 @@
 
 #include "Via6522.h"
 
+#include "EClockBoundaryCases.h"
 #include <cstdio>
 
 namespace {
@@ -230,6 +231,7 @@ void t2OneShotLatency() {
 }
 
 int main() {
+    eClockBoundaryCases(check);
     t2OneShotLatency();
     t2PulseCount();
     srRecirculate();

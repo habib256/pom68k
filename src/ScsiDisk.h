@@ -89,10 +89,8 @@ public:
     // present, so the guest sees an empty drive rather than no device.
     // Accepts: raw MODE1 (.iso/.cdr/.toast, 2048-byte sectors), raw
     // MODE1/2352 (.bin — sync+header+data+ECC, user data extracted), and
-    // a .cue sheet naming a .bin — read WHOLE since 2026-09-17, so a
-    // mixed-mode disc answers READ TOC for its audio tracks. READ(10) still
-    // serves the data track only, and playback is not built; audio tracks are
-    // catalogued for READ TOC but not played — see the CDDA TODO).
+    // a .cue sheet describing data and audio tracks. READ and VERIFY use
+    // absolute data-sector addresses. PLAY streams CD-DA to the audio sink.
     bool openCdrom(const std::string& path);
     // An empty CD drive on the bus: the target answers INQUIRY and reports
     // NOT READY, so the guest's driver polls it — exactly what a real drive
@@ -112,7 +110,7 @@ public:
     // and the Disques window ask, and the answer is the same for both
     // removable kinds: its medium can be swapped without a reboot.
     bool cdrom() const { return kind_ != Kind::Disk; }
-    bool mediumPresent() const { return blocks_ > 0; }
+    bool mediumPresent() const { return discLoaded(); }
     uint32_t blockSize() const { return kind_ == Kind::Cdrom ? 2048u : 512u; }
 
     // A removable target exists even with no medium in it; a fixed disk
@@ -156,7 +154,7 @@ public:
     uint32_t audioLba() const { return audioLba_; }
 
     // The disc's tracks as the .cue described them (empty for a flat image).
-    // `scsi_cdrom_test` reads these; the audio path will too.
+    // The TOC covers both data and audio tracks.
     std::size_t trackCount() const { return tracks_.size(); }
     bool trackIsAudio(std::size_t i) const { return tracks_[i].audio; }
     uint32_t trackStartLba(std::size_t i) const { return tracks_[i].startLba; }
@@ -298,9 +296,8 @@ private:
 
     // CD-DA transport. The guest starts a play with PLAY AUDIO and watches
     // it with READ SUBCHANNEL, so the position has to MOVE: advanceAudio()
-    // is driven by the machine's own tick, never by host wall time. No
-    // samples leave the drive yet — the ASC path is the next step and the
-    // header says so rather than letting a moving counter imply sound.
+    // is driven by the machine's own tick, never by host wall time.
+    // The drive sends played sectors to its optional CdAudioSink.
     enum class Audio : uint8_t { Stopped, Playing, Paused, Completed };
     Audio audio_ = Audio::Stopped;
     uint32_t audioLba_ = 0, audioEnd_ = 0;

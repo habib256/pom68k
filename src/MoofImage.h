@@ -126,7 +126,11 @@ inline void put16(std::vector<uint8_t>& bytes, size_t offset, uint16_t value) {
 // MOOF transitions already lie on it. Sector headers are never regenerated.
 inline bool write(std::ostream& out, const floppy::TrackMedium& medium,
                   const std::vector<uint8_t>& original, bool protectedDisk) {
-    if (!medium.native || original.size() < 80) return false;
+    // A snapshot can supply the source header independently of the tracks.
+    if (!medium.native || original.size() < 80 || original.size() > kMaxBytes ||
+        std::memcmp(original.data(), "MOOF\xff\x0a\x0d\x0a", 8) ||
+        std::memcmp(original.data() + 12, "INFO", 4) || le32(original.data() + 16) != 60 ||
+        !original[20] || original[21] < 1 || original[21] > 3 || original[23] > 1) return false;
     std::vector<uint8_t> bytes(original.begin(), original.begin() + 80);
     bytes[22] = uint8_t(protectedDisk); bytes[24] = 1;
     std::fill(bytes.begin() + 25, bytes.begin() + 57, ' ');
@@ -145,6 +149,7 @@ inline bool write(std::ostream& out, const floppy::TrackMedium& medium,
     for (size_t i = 0; i < 160; ++i) {
         const auto& track = medium.tracks[i];
         if (!track.present) continue;
+        if (original[21] == 1 && (i & 1)) return false;
         auto units = [](int64_t value) { return uint64_t((value * 10000 + 10027008) / 20054016); };
         if (track.revolution <= 0 || track.revolution > ticks(8000000)) return false;
         const uint64_t count = units(track.revolution);
@@ -157,6 +162,7 @@ inline bool write(std::ostream& out, const floppy::TrackMedium& medium,
         put32(bytes, trks + i * 8 + 4, uint32_t(count));
         largest = std::max(largest, uint16_t(blocks));
         for (int64_t edge : track.edges) {
+            if (edge < 0 || edge >= track.revolution) return false;
             const uint64_t bit = units(edge) % count;
             bytes[start + size_t(bit / 8)] |= uint8_t(0x80 >> (bit & 7));
         }
@@ -165,8 +171,9 @@ inline bool write(std::ostream& out, const floppy::TrackMedium& medium,
     // Preserve META and any unknown optional chunks verbatim, in file order.
     for (size_t offset = 80; offset < original.size();) {
         if (original.size() - offset < 8) return false;
-        const size_t size = le32(original.data() + offset + 4) + size_t(8);
-        if (size > original.size() - offset) return false;
+        const size_t payload = le32(original.data() + offset + 4);
+        if (payload > original.size() - offset - 8) return false;
+        const size_t size = payload + 8;
         const auto* id = original.data() + offset;
         if (std::memcmp(id, "TMAP", 4) && std::memcmp(id, "TRKS", 4) && std::memcmp(id, "FLUX", 4)) {
             if (bytes.size() + size > kMaxBytes) return false;

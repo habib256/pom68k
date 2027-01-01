@@ -5,10 +5,23 @@
 
 #include "imgui.h"
 
-#include <cstdio>
 #include <cstring>
+#include <string_view>
 
 namespace pom68k::gui {
+
+// Use the planner's UTF-8 boundaries, including its treatment of malformed
+// bytes. A byte limit must never split a valid multi-byte character.
+static std::string_view textPrefix(std::string_view text, std::size_t limit) {
+    if (text.size() <= limit) return text;
+    std::size_t i = 0;
+    while (i < limit) {
+        const auto start = i;
+        typing_detail::nextCodePoint(text, i);
+        if (i > limit) return text.substr(0, start);
+    }
+    return text.substr(0, i);
+}
 
 void drawTypingWindow(GuiTypingState& typing) {
     if (!typing.bound() || !typing.showWindow) return;
@@ -18,15 +31,24 @@ void drawTypingWindow(GuiTypingState& typing) {
         return;
     }
     if (ImGui::Button("Paste clipboard")) {
-        const std::string pasted = typing.hostClipboard
-            ? typing.hostClipboard()
-            : std::string(ImGui::GetClipboardText() ? ImGui::GetClipboardText() : "");
-        std::snprintf(typing.text.data(), typing.text.size(), "%s", pasted.c_str());
+        std::string pasted;
+        if (typing.hostClipboard) pasted = typing.hostClipboard();
+        else if (const char* text = ImGui::GetClipboardText()) pasted = text;
+        const auto prefix = textPrefix(pasted, typing.text.size() - 1);
+        std::memcpy(typing.text.data(), prefix.data(), prefix.size());
+        typing.text[prefix.size()] = 0;
+        typing.pasteClipped = prefix.size() < pasted.size();
     }
     ImGui::SameLine();
-    if (ImGui::Button("Clear")) typing.text[0] = 0;
-    ImGui::InputTextMultiline("##texte", typing.text.data(), typing.text.size(),
-                              ImVec2(-1, ImGui::GetTextLineHeight() * 8));
+    if (ImGui::Button("Clear")) {
+        typing.text[0] = 0;
+        typing.pasteClipped = false;
+    }
+    if (ImGui::InputTextMultiline("##texte", typing.text.data(), typing.text.size(),
+                                  ImVec2(-1, ImGui::GetTextLineHeight() * 8)))
+        typing.pasteClipped = false;
+    if (typing.pasteClipped)
+        ImGui::TextDisabled("Only the beginning of the clipboard fits in the editor.");
     // The guest's KCHR cannot be read from low memory: the user says which
     // keyboard the guest System expects.
     ImGui::TextUnformatted("Guest keyboard:");
@@ -69,19 +91,25 @@ void drawTypingWindow(GuiTypingState& typing) {
     if (typing.readScrap && typing.scrap) {
         ImGui::Separator();
         ImGui::TextUnformatted("Guest clipboard (TEXT)");
-        if (ImGui::Button("Read guest clipboard")) {
-            typing.scrapAsked = typing.scrap().second + 1;
-            typing.readScrap();
-        }
         const auto [scrap, reads] = typing.scrap();
-        if (typing.scrapAsked && reads < typing.scrapAsked) {
+        bool waiting = typing.scrapBeforeRead == reads;
+        ImGui::BeginDisabled(waiting);
+        if (ImGui::Button("Read guest clipboard")) {
+            typing.scrapBeforeRead = reads;
+            typing.readScrap();
+            waiting = true;
+        }
+        ImGui::EndDisabled();
+        if (waiting) {
             ImGui::TextDisabled("reading on the next machine timeslice...");
-        } else if (typing.scrapAsked && !scrap.ok()) {
+        } else if (typing.scrapBeforeRead && !scrap.ok()) {
             ImGui::TextColored(ImVec4(0.95f, 0.6f, 0.3f, 1), "%s", scrap.reason.c_str());
-        } else if (typing.scrapAsked) {
+        } else if (typing.scrapBeforeRead) {
             ImGui::Text("%u MacRoman bytes%s", scrap.macBytes,
                         scrap.truncated ? " - truncated" : "");
-            std::string shown = scrap.utf8.substr(0, 4096);
+            std::string shown(textPrefix(scrap.utf8, 4096));
+            if (shown.size() < scrap.utf8.size())
+                ImGui::TextDisabled("Preview shortened. Copy includes all retrieved text.");
             ImGui::InputTextMultiline("##scrap", shown.data(), shown.size() + 1,
                                       ImVec2(-1, ImGui::GetTextLineHeight() * 6),
                                       ImGuiInputTextFlags_ReadOnly);

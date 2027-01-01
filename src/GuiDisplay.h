@@ -26,6 +26,7 @@
 #include "CrtParams.h"
 
 #include <atomic>
+#include <cmath>
 #include <functional>
 #include <string>
 
@@ -44,7 +45,21 @@ struct GuiDisplayState {
     bool kioskApplied = false;       // the window is on its monitor
     bool mouseCaptured = false;      // host cursor is held by the Mac screen
     int windowedX = 100, windowedY = 100, windowedW = 1280, windowedH = 800;
-    int quitHold = 0;                // Ctrl+Shift+Q frames held
+    double quitStart = -1;
+
+    bool quitChord(bool down, double now) {
+        if (!kiosk || !down) {
+            quitStart = -1;
+            return false;
+        }
+        if (quitStart < 0 || now < quitStart) quitStart = now;
+        return now >= quitStart + 0.7;
+    }
+
+    std::string sessionPreset() const {
+        if (!crtOn) return "off";
+        return crtPreset == "custom" ? std::string() : crtPreset;
+    }
 
     bool crtOn = false;
     std::string crtPreset = "off";   // last preset applied, "custom" after a slider
@@ -61,14 +76,15 @@ struct GuiDisplayState {
     // The texture to draw for a srcW × srcH frame shown at dstW × dstH: the
     // CRT pass's output, or the raw texture when the pass is off or failed.
     unsigned int shown(unsigned int tex, int srcW, int srcH, int dstW, int dstH) {
-        if (!crtOn || tex == 0 || !pass) return tex;
+        if (!crtOn || tex == 0 || !pass ||
+            srcW <= 0 || srcH <= 0 || dstW <= 0 || dstH <= 0) return tex;
         const unsigned int out = pass(tex, srcW, srcH, dstW, dstH);
         return out ? out : tex;
     }
 
     bool selectPreset(const std::string& name) {
         if (!applyCrtPreset(name, crt, crtOn)) return false;
-        crtPreset = crtOn ? name : "off";
+        crtPreset = canonicalCrtPreset(name);
         return true;
     }
 };
@@ -82,10 +98,16 @@ struct Letterbox {
 inline Letterbox letterbox(float availW, float availH, float srcW, float srcH) {
     Letterbox b;
     if (availW <= 0 || availH <= 0 || srcW <= 0 || srcH <= 0) return b;
-    float scale = availW / srcW;
-    if (availH / srcH < scale) scale = availH / srcH;
-    b.w = srcW * scale;
-    b.h = srcH * scale;
+    if (!std::isfinite(availW) || !std::isfinite(availH) ||
+        !std::isfinite(srcW) || !std::isfinite(srcH)) return b;
+    // Keep the limiting edge exact, even for fractional scale factors.
+    if (double(availW) * srcH <= double(availH) * srcW) {
+        b.w = availW;
+        b.h = float(double(availW) * srcH / srcW);
+    } else {
+        b.h = availH;
+        b.w = float(double(availH) * srcW / srcH);
+    }
     b.x = (availW - b.w) * 0.5f;
     b.y = (availH - b.h) * 0.5f;
     return b;

@@ -77,7 +77,42 @@ std::uint32_t buildScrap(Image& m, std::uint32_t block,
 
 } // namespace
 
+void scrapBoundaryCases() {
+    Image m;
+    buildScrap(m, kBlock, {'X'});
+    for (unsigned n = 1; n <= 7; ++n) {
+        for (unsigned offset : {0u, 12u}) {
+            m.put32(0x0960, offset + n);
+            check(m.scrap().status == Status::Malformed,
+                  ("partial entry header at " + std::to_string(offset) +
+                   " with bytes " + std::to_string(n)).c_str());
+        }
+    }
+    m.put32(0x0960, 11);
+    check(m.scrap().status == Status::NoText, "odd final PICT without padding");
+    m.put32(0x0960, 21);
+    check(m.scrap().utf8 == "X", "odd final TEXT without padding");
+
+    // Refuse wrapping spans before even asking the debugger to read them.
+    auto invalidSpan = [&](bool wide, unsigned handle, unsigned block, const char* label) {
+        m.ram[0x0CB2] = wide;
+        m.put32(0x0964, handle);
+        m.put32(kHandle, block);
+        bool crossed = false;
+        auto s = readGuestScrapText([&](unsigned a, std::uint8_t* out, std::size_t n) {
+            if (a > kHandle) { crossed = true; return false; }
+            return m.read(a, out, n);
+        });
+        check(!crossed && s.status == Status::Malformed, label);
+    };
+    invalidSpan(true, 0xfffffffe, kBlock, "32-bit handle wraps");
+    invalidSpan(false, 0xfffffe, kBlock, "24-bit handle wraps");
+    invalidSpan(false, kHandle, 0x80fffff0, "flagged 24-bit block wraps");
+    invalidSpan(true, kHandle, 0xfffffff0, "32-bit block wraps");
+}
+
 int main() {
+    scrapBoundaryCases();
     const std::vector<std::uint8_t> mac = {'C', 'a', 'f', 0x8E, '\r', 'n', 0xA5, 'e', 0xDB};
     {
         Image m;

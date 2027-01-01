@@ -6,9 +6,18 @@
 #include <fstream>
 #include <cstdio>
 
+// flushToFile also returns false when there is nothing to persist.
+bool SonyDrive::prepareRemoval() {
+    if (!writeBack_ || !dirty_ || path_.empty()) return true;
+    if (flushToFile()) return true;
+    std::fprintf(stderr, "Floppy: cannot save %s, keeping disk mounted\n", path_.c_str());
+    return false;
+}
+
 void SonyDrive::eject() {
+    if (!prepareRemoval()) return;
     if (sound_ && hasDisk()) sound_->click();
-    flushToFile();                 // Mac OS has flushed its caches by now
+    writeProtected_ = false;
     path_.clear();
     fileImage_.clear();
     dirty_ = false;
@@ -29,11 +38,8 @@ void SonyDrive::eject() {
 }
 
 bool SonyDrive::insert(const std::string& path) {
-    // Insert-over-insert must honour the same write-back contract as eject():
-    // insertImage() drops path_/dirty_ wholesale, so without this the outgoing
-    // media's committed sectors are lost when the user picks a second image
-    // straight from the Disques menu (no eject in between).
-    if (hasDisk()) flushToFile();
+    // Flush before reading, in case the same backing file is reopened.
+    if (!prepareRemoval()) return false;
     // The same contract as ScsiDisk::open: a writable session on a
     // disks35/ref/ fixture works on its disks35/work/ clone; the reference
     // bytes assets.lock pins are never opened for writing.
@@ -82,6 +88,9 @@ bool SonyDrive::insertImage(std::vector<uint8_t> data) {
     if (data.size() != kSize800K && data.size() != kSize400K &&
         data.size() != kSize1440K)
         return false;
+    if (!prepareRemoval()) return false;
+    writeProtected_ = false;
+    streamPos_ = 0;
     path_.clear();                 // in-memory media has no backing file
     fileImage_.clear();
     dirty_ = false;
@@ -143,6 +152,7 @@ bool SonyDrive::flushToFile() {
         } else {
             out.write(reinterpret_cast<const char*>(image_.data()), image_.size());
         }
+        out.close(); // check buffered writes before replacing the original
         if (!out) { std::remove(tmp.c_str()); return false; }
     }
     if (!atomicReplaceFile(tmp, path_)) {

@@ -41,18 +41,20 @@ public:
     void setGeometry(int64_t frameCycles, int64_t activeCycles,
                      int totalLines, int visibleLines) {
         if (frameCycles <= 0 || totalLines <= 0 || visibleLines <= 0) {
+            restartFrame();
             valid_ = false;
             return;
         }
         // A changed geometry invalidates the rows already emitted — they
         // were placed against the old one. Restart the frame.
-        if (frameCycles != frameCycles_ || activeCycles != activeCycles_ ||
+        activeCycles = std::clamp<int64_t>(activeCycles, 1, frameCycles);
+        if (!valid_ || frameCycles != frameCycles_ || activeCycles != activeCycles_ ||
             totalLines != totalLines_ || visibleLines != visibleLines_) {
-            emitted_ = 0;
+            restartFrame();
             pos_ = 0;
         }
         frameCycles_ = frameCycles;
-        activeCycles_ = std::clamp<int64_t>(activeCycles, 1, frameCycles);
+        activeCycles_ = activeCycles;
         totalLines_ = totalLines;
         visibleLines_ = visibleLines;
         valid_ = true;
@@ -71,14 +73,14 @@ public:
         if (!valid_) return;
         if (framePos < 0) framePos = 0;
         framePos %= frameCycles_;
-        wrapped_ = framePos < pos_ || frameSeq != seq_;
+        wrapped_ = wrapped_ || framePos < pos_ || frameSeq != seq_;
         pos_ = framePos;
         seq_ = frameSeq;
     }
 
     // Scan position, for the registers that expose one.
     int line() const {
-        return valid_ ? int(pos_ * totalLines_ / frameCycles_) : 0;
+        return valid_ ? scaledPosition(totalLines_, frameCycles_) : 0;
     }
     bool inVBlank() const { return valid_ && pos_ >= activeCycles_; }
 
@@ -87,8 +89,7 @@ public:
     int scannedRows() const {
         if (!valid_) return 0;
         if (pos_ >= activeCycles_) return visibleLines_;
-        return int(std::min<int64_t>(pos_ * visibleLines_ / activeCycles_,
-                                     visibleLines_));
+        return scaledPosition(visibleLines_, activeCycles_);
     }
 
     // Emit the visible rows newly crossed since the last call, as half-open
@@ -116,6 +117,28 @@ public:
     void restartFrame() { emitted_ = 0; wrapped_ = false; }
 
 private:
+    // floor(pos * lines / span), with 0 <= pos < span. Real frame
+    // timings fit the direct product. For very long spans, accumulate
+    // quotient and remainder one bit of the line count at a time.
+    int scaledPosition(int lines, int64_t span) const {
+        if (pos_ <= INT32_MAX || pos_ <= INT64_MAX / lines) return int(pos_ * lines / span);
+        uint64_t rem = 0;
+        int result = 0;
+        const auto add = [&](uint64_t value) {
+            rem += value;  // two remainders below 2^63 fit in uint64_t
+            if (rem >= uint64_t(span)) {
+                rem -= uint64_t(span);
+                ++result;
+            }
+        };
+        for (unsigned bit = 1u << 30; bit; bit >>= 1) {
+            result *= 2;
+            add(rem);
+            if (unsigned(lines) & bit) add(uint64_t(pos_));
+        }
+        return result;
+    }
+
     int64_t frameCycles_ = 0;
     int64_t activeCycles_ = 0;
     int64_t pos_ = 0;

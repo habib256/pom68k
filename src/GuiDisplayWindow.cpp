@@ -27,15 +27,10 @@ bool kioskChords(GuiDisplayState& d) {
     const bool ctrlHeld = ImGui::IsKeyDown(ImGuiKey_LeftCtrl) || ImGui::IsKeyDown(ImGuiKey_RightCtrl) ||
                           ImGui::IsKeyDown(ImGuiKey_LeftSuper) || ImGui::IsKeyDown(ImGuiKey_RightSuper);
     if (!io.WantTextInput && ctrlHeld && alt && ImGui::IsKeyPressed(ImGuiKey_F, false)) d.kiosk = !d.kiosk;
-    if (!d.kiosk) {
-        d.quitHold = 0;
-        return false;
-    }
-    bool quit = alt && ImGui::IsKeyPressed(ImGuiKey_F4, false);
+    const bool quit = d.kiosk && alt && ImGui::IsKeyPressed(ImGuiKey_F4, false);
     const bool shift = ImGui::IsKeyDown(ImGuiKey_LeftShift) || ImGui::IsKeyDown(ImGuiKey_RightShift);
-    d.quitHold = (ctrlHeld && shift && ImGui::IsKeyDown(ImGuiKey_Q)) ? d.quitHold + 1 : 0;
-    if (d.quitHold >= 42) quit = true;   // ~0.7 s at 60 Hz
-    return quit;
+    return d.quitChord(ctrlHeld && shift && ImGui::IsKeyDown(ImGuiKey_Q),
+                       ImGui::GetTime()) || quit;
 }
 
 // « Display »: the cabinet mode and the CRT glass, presets and the

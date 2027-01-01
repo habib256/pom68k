@@ -540,6 +540,36 @@ int main() {
                   pom68k::startup_option::JitWindowKill,
                   std::string_view{}),
           "typed integer policies own radix and bounds");
+    {
+        using namespace pom68k::startup_option;
+        int id = 80;
+        auto number = [&](auto option, std::string_view input, std::optional<int> expected) {
+            check(pom68k::startup_value::integer(option, input) == expected,
+                  "H" + std::to_string(++id) + " " + std::string(option.name) +
+                  " input " + std::string(input));
+        };
+        number(JitBlockMax, "4294967297", std::nullopt);
+        number(JitHot, "-4294967295", std::nullopt);
+        number(JitAccessThunk, "4294967296", std::nullopt);
+        number(JitMaxBlocks, "4294967360", std::nullopt);
+        number(JitWindowKill, "-4294967296", std::nullopt);
+        number(JitVerboseBlocks, "8589934592", std::nullopt);
+        number(JitMinNative, "4294967396", std::nullopt);
+        number(JitProfitScore, "5368709120", std::nullopt);
+        number(JitArmBackoff, "4294971392", std::nullopt);
+        number(JitAccessThunk, "-9999999999999999999999", std::nullopt);
+        number(Monitor, "2147483647", 2147483647);
+        number(Monitor, "2147483648", std::nullopt);
+        number(Monitor, "-2147483649", std::nullopt);
+        number(Monitor, "9999999999999999999999", std::nullopt);
+        number(JitBlockMax, "  +0128suffix", 128);
+        number(JitAccessThunk, "0", 0);
+        number(JitProfitScore, "1073741824", 1 << 30);
+        number(JitMaxBlocks, "63", std::nullopt);
+        number(CacheBoost, "010", 8);
+        number(FluxJitter, "0x100000000", std::nullopt);
+        check(id == 100, "20 numeric startup cases");
+    }
     bool unknownStartupRejected = false;
     try {
         const pom68k::StartupSnapshot invalid{{"UNKNOWN_STARTUP_OPTION", "1"}};

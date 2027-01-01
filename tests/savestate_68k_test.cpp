@@ -21,6 +21,7 @@
 #include "MacMemory.h"
 #include "SaveState.h"
 #include "SaveStateMachines.h"
+#include "SaveSlotCases.h"
 #include <cstdint>
 #include <cstdio>
 #include <memory>
@@ -222,6 +223,8 @@ void testFamily(const char* family, const Rom& rom) {
 int main() {
     std::printf("savestate_68k_test — Mac II + compact 68000 fan-out\n");
 
+    saveSlotCases(*std::make_unique<CompactRig<MacMemory::Model::Mac512e,
+        pom68k::SnapMachine::Mac512Ke>>(makePlusRom()), check);
     testFamily<CompactRig<>>("plus", makePlusRom());
     testFamily<CompactRig<MacMemory::Model::Mac512e, pom68k::SnapMachine::Mac512Ke>>("512ke", makePlusRom());
     testFamily<GlueRig<MacIIMemory::Model::MacIIFDHD, pom68k::SnapMachine::MacIIFDHD>>("iifdhd", makeIIRom());

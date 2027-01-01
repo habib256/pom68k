@@ -21,7 +21,10 @@
 #include "GuiMachineControls.h"
 #include "GuiSessionMenu.h"
 #include "GuiTypingWindow.h"
+#include "TypingWindowCases.h"
 #include "GuiScreen.h"
+#include "KeyboardFrameCases.h"
+#include "MouseFrameCases.h"
 #include "GuiSessionState.h"
 #include "GuiShellMenu.h"
 #include "MachineCatalog.h"
@@ -381,6 +384,9 @@ int main() {
         check(ui.find("Resume") != nullptr, "the dashboard now offers Resume");
         check(ui.click("Resume", draw) && machine.running.load(), "Resume (dashboard button) runs it again");
         ui.click("Machine", draw);
+        const std::string path = "gui_machine_window_state.pomss";
+        machine.state.kind = pom68k::SnapMachine::Plus;
+        machine.state.setPath(path);
         check(clickMenuItem(ui, "Save state", draw) && (machine.state.pending() & 1),
               "Save state queues a save for the machine thread");
 
@@ -391,14 +397,11 @@ int main() {
         // same slot is handed to a REAL machine here (a Plus with no ROM:
         // a snapshot carries RAM and devices, never the ROM).
         {
-            const std::string path = "gui_machine_window_state.pomss";
             std::remove(path.c_str());
             std::remove((path + ".tmp").c_str());
             pom68k::CoreConfig core;
             MacMemory mem(core, MacMemory::Model::Plus);
             Cpu68k cpu(mem, jit::defaultResolvedConfig());
-            machine.state.kind = pom68k::SnapMachine::Plus;
-            machine.state.setPath(path);
             // With no ROM the overlay still maps the ROM image over low
             // memory, where writes drop; RAM answers at its alias (the
             // classic compact overlay), so the marker goes there.
@@ -631,6 +634,13 @@ int main() {
               ui.pixel(4, 4) != kWhite && ui.pixel(4, 4) != kRed,
               "kiosk: the screen's pixels are on the monitor, the bezel is not");
         capture(ui, "machine-kiosk");
+        const int beforeGrab = host.captureCalls;
+        host.grab = true;
+        ui.frame(draw);
+        host.grab = false;
+        ui.frame(draw);
+        check(input.captured && host.captured && host.captureCalls == beforeGrab,
+              "a grab shortcut cannot briefly release the kiosk cursor");
         // Ctrl+Alt+F leaves.
         ui.key(ImGuiKey_LeftCtrl, true);
         ui.key(ImGuiKey_LeftAlt, true);
@@ -905,6 +915,9 @@ int main() {
     }
 
     check(pb030externalgui::check(ui), "PowerBook external monitor: queued restart, published state, frame and live session capture");
+    typingWindowCases(ui, check);
+    keyboardFrameCases(ui, check);
+    mouseFrameCases<HostState,FakeHost>(ui, check);
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "PASSED", failures, failures == 1 ? "" : "s");
     return failures ? 1 : 0;
 }

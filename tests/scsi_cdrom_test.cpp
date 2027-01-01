@@ -11,6 +11,7 @@
 // Self-contained: builds its own tiny ISO image, no assets needed.
 
 #include "ScsiDisk.h"
+#include "ScsiMediaCases.h"
 
 #include <cstdio>
 #include <cstring>
@@ -25,6 +26,7 @@ static void check(bool ok, const char* what) {
 }
 
 int main() {
+    scsiMediaCases(check);
     std::printf("scsi_cdrom_test — SCSI CD-ROM target\n");
 
     // A 64-sector MODE1 image with a recognisable pattern per sector.
@@ -365,7 +367,7 @@ int main() {
         // ── The CD-DA transport ──────────────────────────────────────
         // PLAY AUDIO starts it, advanceAudio() moves it on MACHINE time
         // (75 sectors a second), READ SUBCHANNEL is what the AppleCD Audio
-        // Player watches. No samples leave the drive yet.
+        // Player watches. The audio sink is optional in this test.
         {
             const uint8_t stopped[10] = { 0x42, 0x02, 0x40, 0x01, 0, 0, 0, 0, 16, 0 };
             check(mixed.command(stopped, 10, o, i2) == 0 && o.size() >= 2 && o[1] == 0x15,

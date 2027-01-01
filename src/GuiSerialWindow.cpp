@@ -56,13 +56,12 @@ void drawPort(GuiSerialPortState& port, int index) {
                                             ImGuiInputTextFlags_EnterReturnsTrue);
         ImGui::SameLine();
         if (ImGui::Button("Send") || enter) {
-            std::string bytes(port.line.data());
-            if (port.appendCr) bytes += '\r';
-            const std::size_t taken = terminal.send(bytes);
-            port.sendStatus = taken == bytes.size() ? std::string()
-                : "queue full: " + std::to_string(bytes.size() - taken) +
-                      " bytes rejected";
-            if (taken == bytes.size()) port.line[0] = 0;
+            if (terminal.sendLine(port.line.data(), port.appendCr)) {
+                port.line[0] = 0;
+                port.sendStatus.clear();
+            } else {
+                port.sendStatus = "Line rejected: queue full. Retry when space is available.";
+            }
         }
         ImGui::SameLine();
         ImGui::Checkbox("CR", &port.appendCr);

@@ -115,7 +115,7 @@ private:
     FormFactor formFactor_ = FormFactor::FF35;
 
     // ── Command queue (emulator → audio) ────────────────────────────
-    enum class CmdKind : uint8_t { MotorOn, MotorOff, Step, Click };
+    enum class CmdKind : uint8_t { Reset, MotorOn, MotorOff, Step, Click };
     struct Cmd {
         CmdKind kind;
         bool withDisk;                        // MotorOn / MotorOff
@@ -136,14 +136,15 @@ private:
     bool pendingMotorOff_ = false;
     uint64_t motorOffDeadline_ = 0;
     int startIdx_ = -1;                       // spin_start one-shot
-    double startPos_ = 0.0;
+    uint64_t startPos_ = 0;
     int spinLoopIdx_ = -1;                    // spin loop
     double spinLoopPos_ = 0.0;
     int endIdx_ = -1;                         // spin_end one-shot
-    double endPos_ = 0.0;
+    uint64_t endPos_ = 0;
 
     int stepSampleIdx_ = -1;
-    double stepPos_ = 0.0;
+    uint64_t stepPos_ = 0;
+    double seekPos_ = 0.0;
     double stepPitch_ = 1.0;
     bool audioInSeek_ = false;
     uint64_t lastStepMicros_ = 0;             // emulated-stamp cadence
@@ -151,7 +152,7 @@ private:
     uint64_t seekTimeoutFrame_ = 0;
     bool anyStepSeen_ = false;
 
-    double clickPos_ = 0.0;
+    uint64_t clickPos_ = 0;
     bool clickActive_ = false;
 
     // Auto motor-off (HDD proxy).
@@ -162,8 +163,7 @@ private:
     std::atomic<bool> muted_{false};
 
     bool loadOneWav(const std::string& path, Sample& out);
-    void mixOneShot(int sampleIdx, double& pos, double pitch,
-                    float* out, int frames, float gain);
+    int mixOneShot(int sampleIdx, uint64_t& pos, float* out, int frames, float gain);
     void mixLoop(int sampleIdx, double& pos, double pitch,
                  float* out, int frames, float gain);
     void drainCommands();

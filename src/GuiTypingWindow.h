@@ -17,6 +17,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -36,7 +37,8 @@ struct GuiTypingState {
     // sequence number (a new number = the answer to the request).
     std::function<void()> readScrap;
     std::function<std::pair<GuestScrapText, unsigned>()> scrap;
-    unsigned scrapAsked = 0;
+    std::optional<unsigned> scrapBeforeRead; // zero is a valid sequence number
+    bool pasteClipped = false;
     bool showWindow = false;
     int layout = int(GuestLayout::Us);
     std::vector<char> text = std::vector<char>(kMaxTypedCharacters * 4 + 1, 0);

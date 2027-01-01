@@ -38,6 +38,65 @@ static Bytes fixture(bool flux = false) {
     std::memcpy(b.data() + end + 8, "title\tprobe\n", 12);
     return b; // CRC zero is explicitly valid in Applesauce's specification
 }
+// Cases 1–82 run in floppy_persist_test.
+static void moofBoundaryCases() {
+    int id = 82;
+    auto test = [&](bool ok, const char* label) {
+        ++id;
+        const auto name = std::string(id < 100 ? "floppy-0" : "floppy-") +
+                          std::to_string(id) + " " + label;
+        check(ok, name.c_str());
+    };
+    moof::Image image;
+    if (!moof::unpack(fixture(), image)) {
+        check(false, "MOOF boundary fixture");
+        return;
+    }
+    const auto edges = image.medium.tracks[0].edges;
+    auto reject = [&](size_t offset, uint8_t value, bool flux, const char* reason) {
+        auto bytes = fixture(flux);
+        bytes[offset] = value;
+        test(!moof::unpack(bytes, image) && image.medium.tracks[0].edges == edges, reason);
+    };
+    reject(4, 0, false, "binary marker");
+    reject(20, 0, false, "zero format version");
+    reject(22, 2, false, "non-boolean protection");
+    reject(23, 2, false, "non-boolean synchronization");
+    reject(84, 159, false, "short map");
+    reject(258, 0, false, "missing track allocation");
+    reject(260, 0, false, "empty descriptor");
+    reject(60, 3, true, "wrong flux block");
+    reject(62, 0, true, "missing flux extent");
+    reject(2056, 160, true, "invalid flux map index");
+    reject(1536, 0, true, "zero first interval");
+    reject(1539, 255, true, "dangling flux continuation");
+
+    auto exportable = [&](Bytes original) {
+        std::ostringstream stream(std::ios::binary);
+        return moof::write(stream, image.medium, original, false);
+    };
+    auto bytes = fixture();
+    bytes[0] = 0;
+    test(!exportable(bytes), "refuse damaged source signature");
+    bytes = fixture();
+    bytes[16] = 59;
+    test(!exportable(bytes), "refuse inconsistent source INFO length");
+    bytes = fixture();
+    bytes[21] = 1;
+    image.medium.tracks[1] = image.medium.tracks[0];
+    test(!exportable(bytes), "single-sided export cannot contain head one");
+    image.medium.tracks[1] = {};
+    auto& track = image.medium.tracks[0];
+    track.edges[0] = -1;
+    test(!exportable(fixture()), "negative transition");
+    track.edges = edges;
+    track.edges.back() = track.revolution;
+    test(!exportable(fixture()), "transition beyond last tick");
+    track.edges = edges;
+    track.revolution = moof::ticks(8000000);
+    test(exportable(fixture()), "maximum one-second revolution");
+    check(id == 100, "MOOF case count");
+}
 static Bytes save(SonyDrive& drive) {
     Bytes bytes; sav::Writer writer(bytes); drive.visit(writer); return bytes;
 }
@@ -103,6 +162,7 @@ int main(int argc, char** argv) {
         return failures ? 1 : 0;
     }
     moof::Image img;
+    moofBoundaryCases();
     nativeIwmWriteCase();
     auto bits = fixture();
     check(moof::unpack(bits, img), "CRC-zero, non-byte-aligned bitstream and shared track descriptors");

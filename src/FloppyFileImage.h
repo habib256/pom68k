@@ -19,12 +19,14 @@ public:
         clear();
         std::string suffix = path.size() >= 5 ? path.substr(path.size() - 5) : path;
         for (char& c : suffix) c = char(std::tolower(static_cast<unsigned char>(c)));
-        // Exact raw geometries take priority over speculative DART headers.
-        if (suffix == ".dart" || (raw.size() != 409600 && raw.size() != 819200 &&
-            raw.size() != 1474560 && dart::candidate(raw))) {
-            if (!dart::unpack(raw, tags)) return false;
-            format_ = Format::Dart;
-            return true;
+        // A Disk Copy volume name can resemble a DART header. A failed
+        // speculative decode leaves raw intact for the Disk Copy reader.
+        if (suffix == ".dart" || (!dc42::sectorGeometry(raw.size()) && dart::candidate(raw))) {
+            if (dart::unpack(raw, tags)) {
+                format_ = Format::Dart;
+                return true;
+            }
+            if (suffix == ".dart" || raw.size() < 84 || raw[82] != 1 || raw[83]) return false;
         }
         if (!dc42::unpack(raw, header_, tags)) return false;
         if (!header_.empty()) format_ = Format::Dc42;

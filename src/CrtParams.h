@@ -46,22 +46,32 @@ struct CrtParams {
     float phosphorGamma = 1.0f;  // 0.6..2.6
 };
 
+// Menu selections and session files use the same four canonical names.
+inline std::string canonicalCrtPreset(const std::string& name) {
+    if (name.empty() || name == "0") return "off";
+    if (name == "leger" || name == "léger") return "light";
+    if (name == "1") return "arcade";
+    if (name == "phosphore") return "phosphor";
+    return name;
+}
+
 // Named presets, the same three NeoST ships plus "off". A preset is a
 // starting point: the settings window may then move every slider. Returns
 // false on an unknown name (params untouched). "off" turns the pass off and
 // leaves the params as they were.
-inline bool applyCrtPreset(const std::string& name, CrtParams& p, bool& on) {
+inline bool applyCrtPreset(const std::string& input, CrtParams& p, bool& on) {
+    const auto name = canonicalCrtPreset(input);
     using SM = CrtParams::ShadowMask;
-    if (name == "off" || name == "0" || name.empty()) { on = false; return true; }
+    if (name == "off") { on = false; return true; }
     CrtParams q{};
-    if (name == "light" || name == "leger" || name == "léger") {
+    if (name == "light") {
         q.scanlines = 0.18f; q.barrel = 0.03f; q.persistence = 0.20f;
         q.luminanceGain = 1.10f; q.centerLighting = 0.96f;
-    } else if (name == "arcade" || name == "1") {
+    } else if (name == "arcade") {
         q.scanlines = 0.45f; q.barrel = 0.12f; q.persistence = 0.35f;
         q.shadowMask = SM::Triad; q.shadowMaskStrength = 0.60f;
         q.luminanceGain = 1.50f; q.centerLighting = 0.82f; q.phosphorGamma = 1.30f;
-    } else if (name == "phosphor" || name == "phosphore") {
+    } else if (name == "phosphor") {
         q.scanlines = 0.30f; q.barrel = 0.08f; q.persistence = 0.60f;
         q.shadowMask = SM::Aperture; q.shadowMaskStrength = 0.40f;
         q.luminanceGain = 1.35f; q.centerLighting = 0.88f; q.phosphorGamma = 1.50f;

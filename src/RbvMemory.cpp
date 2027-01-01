@@ -2,6 +2,7 @@
 // VERHILLE Arnaud — Copyright (C) 2026 — GPLv3 (see LICENSE)
 
 #include "RbvMemory.h"
+#include "ViaEClock.h"
 #include "FirmwareChoice.h"
 #include "RbvCpu.h"
 #include <cstdio>
@@ -226,8 +227,7 @@ void RbvMemory::updateIrq() {
 void RbvMemory::viaSync() {
     if (!cpu_) return;
     int64_t c = cpu_->machineClock();
-    int64_t viaCycle = c * kViaHz / cpuHz_;
-    int64_t target = (viaCycle * 2 + 3) * cpuHz_ / (2 * kViaHz) + 1;
+    const int64_t target = via_eclock::syncTarget(c, cpuHz_, kViaHz);
     if (target > c) cpu_->stall(int(target - c));
 }
 

@@ -16,6 +16,7 @@
 #include "Cpu030.h"
 #include "InputJournal.h"
 #include "InputReplay.h"
+#include "JournalBoundaryCases.h"
 #include "SaveState.h"
 #include "SaveStateMachines.h"
 #include "V8Memory.h"
@@ -79,6 +80,7 @@ struct Machine {
 }  // namespace
 
 int main() {
+    journalBoundaryCases(check);
     std::printf("input_journal_test — journal format + replay determinism\n");
 
     // ── 1. Format round-trip through a real file ────────────────────────

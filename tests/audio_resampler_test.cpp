@@ -4,6 +4,7 @@
 // Host-clock audio gate: exact rational frame count, chunk independence and
 // ten minutes of ASC-V8 tempo at a native 48 kHz device rate.
 
+#include "AudioStreamCases.h"
 #include "HostAudioResampler.h"
 
 #include <algorithm>
@@ -21,6 +22,7 @@ void check(bool ok, const char* what) {
 }
 
 int main() {
+    audio_stream_test::converter(check);
     std::printf("audio_resampler_test — guest crystal to host DAC clock\n");
 
     {

@@ -2,6 +2,7 @@
 // VERHILLE Arnaud — Copyright (C) 2026 — GPLv3 (see LICENSE)
 
 #include "VaspMemory.h"
+#include "ViaEClock.h"
 #include "FirmwareChoice.h"
 #include "VaspCpu.h"
 #include <cstdio>
@@ -138,8 +139,7 @@ void VaspMemory::updateIrq() {
 void VaspMemory::viaSync() {
     if (!cpu_) return;
     int64_t c = cpu_->machineClock();
-    int64_t viaCycle = c * kViaHz / cpuHz_;
-    int64_t target = (viaCycle * 2 + 3) * cpuHz_ / (2 * kViaHz) + 1;
+    const int64_t target = via_eclock::syncTarget(c, cpuHz_, kViaHz);
     if (target > c) cpu_->stall(int(target - c));
 }
 

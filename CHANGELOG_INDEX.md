@@ -1,6 +1,6 @@
 # CHANGELOG — index by subsystem
 
-**Generated** by `tools/changelog_index.py` from the 982 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
+**Generated** by `tools/changelog_index.py` from the 994 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
 
 `CHANGELOG.md` carries two indexes of its own — [by date](CHANGELOG.md#index-by-date), newest first, and [by topic](CHANGELOG.md#index-by-topic), phrased as the question a reader arrives with. This third one answers a different question: *everything that ever happened to one subsystem*.
 
@@ -11,16 +11,16 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 | [JIT — the second execution engine](#jit--the-second-execution-engine) | 147 |
 | [CPU cores, MMU, FPU and the WinUAE oracle](#cpu-cores-mmu-fpu-and-the-winuae-oracle) | 204 |
 | [MCU firmware LLE — Egret, Cuda, PIC, PG&E](#mcu-firmware-lle--egret-cuda-pic-pge) | 38 |
-| [Storage — SCSI, IWM, SWIM, media](#storage--scsi-iwm-swim-media) | 107 |
-| [Video — decoders, the raster beam, DAFB](#video--decoders-the-raster-beam-dafb) | 32 |
-| [Sound](#sound) | 15 |
+| [Storage — SCSI, IWM, SWIM, media](#storage--scsi-iwm-swim-media) | 109 |
+| [Video — decoders, the raster beam, DAFB](#video--decoders-the-raster-beam-dafb) | 33 |
+| [Sound](#sound) | 16 |
 | [Serial, LocalTalk and AppleTalk](#serial-localtalk-and-appletalk) | 27 |
 | [Save states](#save-states) | 11 |
 | [Machine bring-ups](#machine-bring-ups) | 115 |
 | [Build, packaging and release](#build-packaging-and-release) | 30 |
 | [Tests, gates and measurement](#tests-gates-and-measurement) | 49 |
 | [Documentation, audits and reviews](#documentation-audits-and-reviews) | 10 |
-| [Cross-cutting](#cross-cutting) | 197 |
+| [Cross-cutting](#cross-cutting) | 205 |
 
 ---
 
@@ -531,6 +531,8 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 - **2026-10-09 (third)** — [A save state is RAM *and* disk content: SCSI/ATA restores rewind the write-back file or refuse by name](CHANGELOG.md#2026-10-09-disk-timeline)
 - **2026-10-10 (sixth)** — [The SE's second internal floppy reaches the product: option, Disques row, relaunch and session](CHANGELOG.md#2026-10-10-se-second-floppy)
 - **2026-12-29** — [the file browsers list past a dangling link, so /Volumes shows on macOS; the guest agent is written into a user's disk only on request, and quits where POM68K is not running](CHANGELOG.md#2026-12-29-issues-1-2)
+- **2027-01-01 (fifth)** — [A failed floppy save keeps the disk mounted for a retry](CHANGELOG.md#2027-01-01-floppy-retry)
+- **2027-01-01 (ninth)** — [SCSI WRITE AND VERIFY could modify a read-only 512-byte disc dump](CHANGELOG.md#2027-01-01-scsi-media)
 
 ## Video — decoders, the raster beam, DAFB
 
@@ -566,6 +568,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 - **2026-10-19 (ninth)** — [PowerBook 160 brings Niagra and the GSC grayscale panel to the product](CHANGELOG.md#2026-10-19-pb160-niagra)
 - **2026-10-20 (second)** — [PowerBook slot E gets its 512 KB RGB display and two-screen public replay](CHANGELOG.md#2026-10-20-pb030-external-video)
 - **2026-11-11 (fourteenth)** — [The Portable and the PowerBook 100 no longer depend on host slicing; the PB100's pinned screen was a product of it and is re-pinned](CHANGELOG.md#2026-11-11-portable-slicing)
+- **2027-01-01 (fifteenth)** — [Releasing the mouse outside the screen could leave the Mac dragging](CHANGELOG.md#2027-01-01-mouse-drags)
 
 ## Sound
 
@@ -584,6 +587,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 - **2026-09-17 (seventeenth)** — [Building a consumer gate for CD audio found two defects first: an audio CD would not mount at all, and every real cue sheet was read two seconds early](CHANGELOG.md#2026-09-17-cdda-fifth-stage)
 - **2026-09-17 (thirteenth)** — [CD audio, first stage: the disc is synthesized, the whole cue sheet is read, and the TOC finally admits its audio tracks](CHANGELOG.md#2026-09-17-cdda-first-stage)
 - **2026-12-10 (sixth)** — [A bus error while an address-error frame is stacked halts (queue patch 24); `--tcflip` and why the memo's TC comparison caught nothing; `direct040` runs MOVEM and the indexed modes, 14.8 % faster than the interpreter](CHANGELOG.md#2026-12-10-double-fault-tcflip)
+- **2027-01-01 (thirteenth)** — [CD playback could deliver data sectors to the audio output](CHANGELOG.md#2027-01-01-cd-transport)
 
 ## Serial, LocalTalk and AppleTalk
 
@@ -1044,4 +1048,12 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 - **2026-12-18** — [`native040` from −31 % to −61 % against `direct040`: compiled runs kept, a data TLB checked inline, MOVE between memory operands, MOVEM, LEA, BSR and RTS compiled, steps chained; two refusals that came after an effect, found by the fuzzer](CHANGELOG.md#2026-12-18-native040-tlb)
 - **2026-12-20 (release)** — [0.3.6](CHANGELOG.md#2026-12-20-release-036)
 - **2026-12-30 (release)** — [0.3.7](CHANGELOG.md#2026-12-30-release-037)
+- **2027-01-01 (eighth)** — [Kiosk quit timing depended on the frame rate](CHANGELOG.md#2027-01-01-display)
+- **2027-01-01 (eleventh)** — [A queued save could overwrite the state awaiting restore](CHANGELOG.md#2027-01-01-save-order)
+- **2027-01-01 (fourteenth)** — [Guest shortcuts could receive N before Command](CHANGELOG.md#2027-01-01-keyboard-frames)
+- **2027-01-01 (fourth)** — [Session saves preserve the previous file on validation failure, and CD images and startup integers get stricter bounds](CHANGELOG.md#2027-01-01-session-cd-bounds)
+- **2027-01-01 (seventh)** — [An invalid ATA sector could overwrite a neighbouring track](CHANGELOG.md#2027-01-01-ata-transfers)
+- **2027-01-01 (sixth)** — [ZIP reads reject inconsistent records and clear incomplete results](CHANGELOG.md#2027-01-01-zip-directory)
+- **2027-01-01 (tenth)** — [Retrying a serial terminal line could duplicate its first bytes](CHANGELOG.md#2027-01-01-serial-line)
+- **2027-01-01 (twelfth)** — [Paste sampled the host clipboard twice and byte limits split UTF-8 characters](CHANGELOG.md#2027-01-01-typing-window)
 

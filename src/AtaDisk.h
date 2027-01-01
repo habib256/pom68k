@@ -86,6 +86,7 @@ public:
     }
     void close() {
         timeline_.detach();
+        srstHeld_ = nIen_ = false;
         image_.clear(); path_.clear(); sectors_ = 0; writeBack_ = false;
         reset();
     }
@@ -118,12 +119,12 @@ public:
         features_ = 0;
         buffer_.clear();
         bufferAt_ = 0;
-        pending_ = 0;
+        currentLba_ = pending_ = 0;
         writing_ = false;
         irq_ = false;
     }
 
-    bool irq() const { return irq_; }
+    bool irq() const { return irq_ && !nIen_; }
     void clearIrq() { irq_ = false; }
 
     // ── Register access ─────────────────────────────────────────────────
@@ -165,24 +166,18 @@ public:
     // ATA word order: the sector's first byte is the low half. The board
     // decides how that reaches the 68k bus.
     uint16_t readData() {
-        if (bufferAt_ + 1 >= buffer_.size()) {
-            if (buffer_.empty()) return 0;
-        }
+        if (writing_ || !(status_ & kDrq) || bufferAt_ + 1 >= buffer_.size()) return 0;
         dataWords++;
-        uint16_t w = 0;
-        if (bufferAt_ + 1 < buffer_.size())
-            w = uint16_t(buffer_[bufferAt_] | (buffer_[bufferAt_ + 1] << 8));
+        const auto w = uint16_t(buffer_[bufferAt_] | (buffer_[bufferAt_ + 1] << 8));
         bufferAt_ += 2;
         if (bufferAt_ >= buffer_.size()) nextReadSector();
         return w;
     }
 
     void writeData(uint16_t w) {
-        if (!writing_ || buffer_.empty()) return;
-        if (bufferAt_ + 1 < buffer_.size()) {
-            buffer_[bufferAt_] = uint8_t(w & 0xFF);
-            buffer_[bufferAt_ + 1] = uint8_t(w >> 8);
-        }
+        if (!writing_ || !(status_ & kDrq) || bufferAt_ + 1 >= buffer_.size()) return;
+        buffer_[bufferAt_] = uint8_t(w & 0xFF);
+        buffer_[bufferAt_ + 1] = uint8_t(w >> 8);
         bufferAt_ += 2;
         if (bufferAt_ >= buffer_.size()) commitWrittenSector();
     }
@@ -235,8 +230,10 @@ private:
                  | (uint32_t(lbaMid_) << 8) | lbaLow_;
         const uint32_t c = (uint32_t(lbaHigh_) << 8) | lbaMid_;
         const uint32_t h = device_ & 0x0F;
-        const uint32_t s = lbaLow_ ? lbaLow_ : 1;       // sectors count from 1
-        return (c * heads_ + h) * sectorsPerTrack_ + (s - 1);
+        // Reject invalid components before flattening: sector 0 or an
+        // oversized head could otherwise alias a perfectly valid block.
+        if (h >= heads_ || !lbaLow_ || lbaLow_ > sectorsPerTrack_) return sectors_;
+        return (c * heads_ + h) * sectorsPerTrack_ + (lbaLow_ - 1);
     }
     void setAddress(uint32_t lba) {
         if (device_ & 0x40) {
@@ -244,6 +241,13 @@ private:
             lbaMid_ = uint8_t(lba >> 8);
             lbaHigh_ = uint8_t(lba >> 16);
             device_ = uint8_t((device_ & 0xF0) | ((lba >> 24) & 0x0F));
+        } else {
+            const uint32_t track = lba / sectorsPerTrack_;
+            const uint32_t cylinder = track / heads_;
+            lbaLow_ = uint8_t(lba % sectorsPerTrack_ + 1);
+            device_ = uint8_t((device_ & 0xF0) | (track % heads_));
+            lbaMid_ = uint8_t(cylinder);
+            lbaHigh_ = uint8_t(cylinder >> 8);
         }
     }
     void raiseIrq() { if (!nIen_) irq_ = true; }
@@ -261,15 +265,29 @@ private:
                          op, device_, unsigned(sectorCountReg_),
                          unsigned(address()));
         error_ = 0;
-        status_ = uint8_t(status_ & ~kErr);
+        // A replacement command owns the data port and interrupt. Keep
+        // the latch contents for READ BUFFER, but retire the old transfer.
+        irq_ = writing_ = false;
+        bufferAt_ = pending_ = 0;
+        status_ = uint8_t(status_ & ~(kErr | kDrq));
         if (!present()) { fail(kAbrt); return; }
         switch (op) {
             case 0xEC: identify(); break;
-            case 0x20: case 0x21: startRead(); break;
-            case 0x30: case 0x31: startWrite(); break;
+            case 0x20: case 0x21:                    // READ SECTORS
+            case 0x30: case 0x31:                    // WRITE SECTORS
             case 0x40: case 0x41:                    // READ VERIFY SECTORS
-                status_ = uint8_t(kDrdy | kDsc);
-                raiseIrq();
+                currentLba_ = address();
+                pending_ = sectorCountReg_ ? sectorCountReg_ : 256;
+                if (uint64_t(currentLba_) + pending_ > sectors_) { fail(kIdnf); return; }
+                if (op < 0x30) loadSector();
+                else if (op < 0x40) startWrite();
+                else {
+                    currentLba_ += pending_ - 1;
+                    setAddress(currentLba_);
+                    pending_ = sectorCountReg_ = 0;
+                    status_ = uint8_t(kDrdy | kDsc);
+                    raiseIrq();
+                }
                 break;
             case 0x91:                               // INIT DEVICE PARAMETERS
                 heads_ = uint8_t((device_ & 0x0F) + 1);
@@ -356,13 +374,6 @@ private:
         raiseIrq();
     }
 
-    void startRead() {
-        currentLba_ = address();
-        pending_ = sectorCountReg_ ? sectorCountReg_ : 256;
-        if (uint64_t(currentLba_) + pending_ > sectors_) { fail(kIdnf); return; }
-        writing_ = false;
-        loadSector();
-    }
     void loadSector() {
         buffer_.assign(image_.begin() + size_t(currentLba_) * 512,
                        image_.begin() + size_t(currentLba_) * 512 + 512);
@@ -371,24 +382,24 @@ private:
         status_ = uint8_t(kDrdy | kDsc | kDrq);
         raiseIrq();
     }
+    // Point at the next sector while transferring, the last on completion.
+    bool advanceSector() {
+        sectorCountReg_ = uint8_t(--pending_);
+        if (pending_) ++currentLba_;
+        setAddress(currentLba_);
+        return pending_ != 0;
+    }
     void nextReadSector() {
-        if (writing_) return;
-        if (pending_) pending_--;
-        if (!pending_) {
-            buffer_.clear(); bufferAt_ = 0;
-            status_ = uint8_t(kDrdy | kDsc);
-            setAddress(currentLba_);
+        // IDENTIFY and READ BUFFER share the port but have no disk address.
+        if (pending_ && advanceSector()) {
+            loadSector();
             return;
         }
-        currentLba_++;
-        setAddress(currentLba_);
-        loadSector();
+        buffer_.clear(); bufferAt_ = 0;
+        status_ = uint8_t(kDrdy | kDsc);
     }
 
     void startWrite() {
-        currentLba_ = address();
-        pending_ = sectorCountReg_ ? sectorCountReg_ : 256;
-        if (uint64_t(currentLba_) + pending_ > sectors_) { fail(kIdnf); return; }
         writing_ = true;
         buffer_.assign(512, 0);
         bufferAt_ = 0;
@@ -408,16 +419,12 @@ private:
         }
         storeSector(currentLba_, buffer_.data());
         sectorsWritten++;
-        if (pending_) pending_--;
-        if (!pending_) {
+        if (!advanceSector()) {
             buffer_.clear(); bufferAt_ = 0; writing_ = false;
             status_ = uint8_t(kDrdy | kDsc);
-            setAddress(currentLba_);
             raiseIrq();
             return;
         }
-        currentLba_++;
-        setAddress(currentLba_);
         buffer_.assign(512, 0);
         bufferAt_ = 0;
         status_ = uint8_t(kDrdy | kDsc | kDrq);

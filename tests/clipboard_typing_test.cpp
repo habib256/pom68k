@@ -23,6 +23,7 @@
 #include "MachineHost.h"
 #include "Q605Memory.h"
 #include "TextTyping.h"
+#include "TypingBoundaryCases.h"
 
 #include <cstdio>
 #include <string>
@@ -79,6 +80,7 @@ struct ClockMachine : MachineHost<ClockMachine, Q605Memory, Cpu040, FakeAudio> {
 } // namespace
 
 int main() {
+    typingBoundaryCases(check);
     // ── Planning ──────────────────────────────────────────────────────
     {
         const TypingPlan us = planTyping("Hi!\n\tok", GuestLayout::Us);

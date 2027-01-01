@@ -79,6 +79,18 @@ public:
         return taken;
     }
 
+    // The GUI keeps a refused line for retry. Enqueue all of it (including
+    // the optional CR) under one lock so retry cannot duplicate a prefix.
+    bool sendLine(std::string_view line, bool appendCr) {
+        std::lock_guard<std::mutex> l(mu_);
+        const auto room = kInputBytes - input_.size();
+        if (!endpoint_ || line.size() > room || (appendCr && line.size() == room))
+            return false;
+        input_.insert(input_.end(), line.begin(), line.end());
+        if (appendCr) input_.push_back('\r');
+        return true;
+    }
+
     struct View {
         std::string text;            // printable; CR/LF as line ends, others \xNN
         std::uint64_t fromGuest = 0, toGuest = 0;
@@ -96,11 +108,14 @@ public:
         v.pendingInput = input_.size();
         v.connected = connected_;
         v.text.reserve(log_.size());
-        bool lastCr = false;
+        const Entry* previous = nullptr;
         for (const Entry& e : log_) {
             const std::uint8_t c = e.value;
-            if (c == '\n' && lastCr) { lastCr = false; continue; } // CR LF: one line end
-            lastCr = c == '\r';
+            // Only adjacent bytes from the same sender form a CRLF.
+            const bool paired = c == '\n' && previous && previous->value == '\r' &&
+                                previous->direction == e.direction;
+            previous = &e;
+            if (paired) continue;
             if (c == '\r' || c == '\n') v.text += '\n';
             else if (c == '\t' || (c >= 0x20 && c < 0x7F)) v.text += char(c);
             else {
@@ -115,6 +130,7 @@ public:
     void clearLog() {
         std::lock_guard<std::mutex> l(mu_);
         log_.clear();
+        logDropped_ = 0;  // History-local. Traffic and transport counts survive.
     }
 
 private:

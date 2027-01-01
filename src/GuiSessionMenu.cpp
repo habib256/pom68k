@@ -61,8 +61,7 @@ void bindSessionFile(GuiSessionState& state, const app::RuntimeConfig& config,
             capture.network.shareDirectory = state.network.shareDirectory;
         capture.kiosk = state.display.kiosk;
         if(session.monitorWidth) capture.monitorWidth=session.monitorWidth();
-        const std::string& preset = state.display.crtPreset;
-        capture.crtPreset = preset == "custom" ? std::string() : preset;
+        capture.crtPreset = state.display.sessionPreset();
         if (state.audio.floppySfx.isLoaded())
             capture.driveSounds = !state.audio.floppySfx.isMuted();
         return capture.entries();

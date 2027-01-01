@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <optional>
+#include <utility>
 #include <string>
 #include <string_view>
 
@@ -64,25 +65,20 @@ std::optional<int> integer(Option, std::optional<std::string_view> raw) {
         if (raw->empty()) return std::nullopt;
 
     const std::string value(*raw);
-    if constexpr (
-        Option::value.kind == StartupValueKind::NonnegativeDecimalInteger) {
-        return std::max(0, std::atoi(value.c_str()));
-    } else if constexpr (
-        Option::value.kind == StartupValueKind::DecimalInteger) {
-        return std::atoi(value.c_str());
-    } else if constexpr (
-        Option::value.kind == StartupValueKind::AutoBaseInteger) {
-        return int(std::strtol(value.c_str(), nullptr, 0));
-    } else if constexpr (
-        Option::value.kind == StartupValueKind::AutoBaseBoundedInteger) {
-        const long parsed = std::strtol(value.c_str(), nullptr, 0);
-        return parsed < Option::value.minimum || parsed > Option::value.maximum
-            ? std::nullopt : std::optional<int>(int(parsed));
-    } else {
-        const int parsed = std::atoi(value.c_str());
-        return parsed < Option::value.minimum || parsed > Option::value.maximum
-            ? std::nullopt : std::optional<int>(parsed);
-    }
+    // Keep legacy prefix parsing (including empty-as-zero where allowed).
+    // Range-check before narrowing, even on hosts with a 32-bit long.
+    constexpr auto kind = Option::value.kind;
+    constexpr int base = kind == StartupValueKind::AutoBaseInteger ||
+                         kind == StartupValueKind::AutoBaseBoundedInteger ? 0 : 10;
+    const auto parsed = std::strtoll(value.c_str(), nullptr, base);
+    if (!std::in_range<int>(parsed)) return std::nullopt;
+    if constexpr (kind == StartupValueKind::NonnegativeDecimalInteger)
+        return std::max(0, int(parsed));
+    if constexpr (kind == StartupValueKind::AutoBaseBoundedInteger ||
+                  kind == StartupValueKind::DecimalBoundedInteger)
+        if (parsed < Option::value.minimum || parsed > Option::value.maximum)
+            return std::nullopt;
+    return int(parsed);
 }
 
 template <HexStartupOption Option>

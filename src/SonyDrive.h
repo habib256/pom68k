@@ -38,7 +38,7 @@ public:
     void reset();
     bool insert(const std::string& path);        // raw .dsk / DiskCopy 4.2
     bool insertImage(std::vector<uint8_t> data); // in-memory image
-    void eject();                                // clear image (sense CSTIN)
+    void eject();                                // keeps disk mounted on write-back failure
     bool hasDisk() const { return medium_.native || !image_.empty(); }
     bool hasNativeTracks() const { return medium_.native; }
     // The medium as the guest has left it (write-back is off in gates, so
@@ -242,6 +242,8 @@ public:
     }
 
 private:
+    bool prepareRemoval();
+    bool validSector(int track, int side, int sector) const;
     void retainActiveTrack();
     void encodeTrack();
     void refreshStream();                        // stream_ only, flux_ intact

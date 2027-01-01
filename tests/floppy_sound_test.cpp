@@ -3,9 +3,10 @@
 //
 // FloppySound gate: sample loading, motor spin-up→loop→down, step vs
 // seek cadence classification (emulated-micros and wall-clock stamps),
-// auto-motor-off (HDD proxy), mute. Soft-skips when the sample WAVs are
-// absent (asset-dependent, like the boot etalons).
+// auto-motor-off (HDD proxy), mute. Synthetic fixtures always run. The optional
+// sample library adds a second set of checks when installed.
 
+#include "DriveAudioCases.h"
 #include "FloppySound.h"
 
 #include <cmath>
@@ -33,6 +34,7 @@ float energyOf(FloppySound& fx, int frames) {
 } // namespace
 
 int main(int argc, char** argv) {
+    drive_audio_test::run(check);
     std::printf("floppy_sound_test — mechanical drive sounds\n");
     const std::string dir = argc > 1 ? argv[1] : "../assets/floppy_samples";
 
@@ -40,7 +42,7 @@ int main(int argc, char** argv) {
     fx.setSampleRate(22254);
     if (!fx.loadSamples(dir, FloppySound::FormFactor::FF35)) {
         std::printf("SKIP: samples not found in %s\n", dir.c_str());
-        return 0;
+        return gFails ? 1 : 0;
     }
     check(fx.isLoaded(), "10 3.5\" samples loaded");
 

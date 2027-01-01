@@ -29,15 +29,18 @@ inline uint32_t checksum(const uint8_t* data, size_t size) {
 inline bool nonzeroTags(const std::vector<uint8_t>& tags) {
     return std::any_of(tags.begin(), tags.end(), [](uint8_t b) { return b != 0; });
 }
+inline bool sectorGeometry(size_t bytes) {
+    return bytes == 409600 || bytes == 819200 || bytes == 1474560;
+}
 // Raw sector media pass through. DC42 lengths are checked before any
 // iterator arithmetic; truncated or geometrically impossible tags fail.
 inline bool unpack(std::vector<uint8_t>& raw, std::vector<uint8_t>& header,
                    std::vector<uint8_t>& tags) {
     header.clear(); tags.clear();
-    if (raw.size() < 0x54 || raw[0x52] != 1 || raw[0x53] != 0) return true;
+    if (sectorGeometry(raw.size()) || raw.size() < 0x54 || raw[0x52] != 1 || raw[0x53] != 0) return true;
     const auto dataSize = be32(raw.data() + 0x40);
     const auto tagSize = be32(raw.data() + 0x44);
-    if (dataSize > 1474560 || uint64_t(0x54) + dataSize + tagSize > raw.size() ||
+    if (!sectorGeometry(dataSize) || uint64_t(0x54) + dataSize + tagSize != raw.size() ||
         (tagSize && ((dataSize != 409600 && dataSize != 819200) ||
                      tagSize != dataSize / 512 * 12))) return false;
     header.assign(raw.begin(), raw.begin() + 0x54);

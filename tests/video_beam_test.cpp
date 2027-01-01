@@ -16,6 +16,7 @@
 
 #include "VideoBeam.h"
 
+#include "BeamBoundaryCases.h"
 #include <cstdio>
 #include <vector>
 
@@ -43,6 +44,7 @@ std::vector<int> sweep(VideoBeam& b, int64_t frameCycles, int visible,
 } // namespace
 
 int main() {
+    beamBoundaryCases(check);
     std::printf("video_beam_test — raster position + row schedule\n");
 
     // V8 / LC II 512×384 geometry: 640×407 dots, 384 visible lines.

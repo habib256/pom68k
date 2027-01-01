@@ -16,6 +16,7 @@
 #include "imgui.h"
 
 #include <algorithm>
+#include <bitset>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -125,7 +126,8 @@ struct ScreenInput {
         const ImVec2 origin = ImGui::GetCursorScreenPos();
         const ImVec2 pos(origin.x + offset.x, origin.y + offset.y);
         if (offset.x > 0 || offset.y > 0) ImGui::SetCursorScreenPos(pos);
-        ImGui::InvisibleButton("screen", ImVec2(std::max(size.x, 1.0f), std::max(size.y, 1.0f)));
+        ImGui::InvisibleButton("screen", ImVec2(std::max(size.x, 1.0f), std::max(size.y, 1.0f)),
+                               ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
         const unsigned int shown = display.shown(tex, int(native.x), int(native.y),
                                            int(size.x + 0.5f), int(size.y + 0.5f));
         ImGui::GetWindowDrawList()->AddImage(
@@ -140,11 +142,13 @@ struct ScreenInput {
         const bool grab = host.grabChord();
         const bool grabEdge = grab && !grabWas;
         grabWas = grab;
-        if ((midEdge || grabEdge) && (captured || ImGui::IsItemHovered()))
-            setCaptured(host, !captured);
-        else if (!io.WantTextInput &&
-                 ImGui::IsKeyPressed(ImGuiKey_Delete, false))
-            setCaptured(host, !captured);
+        // Consume edges in kiosk too, but keep its mandatory capture.
+        if (!display.kiosk) {
+            if ((midEdge || grabEdge) && (captured || ImGui::IsItemHovered()))
+                setCaptured(host, !captured);
+            else if (!io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Delete, false))
+                setCaptured(host, !captured);
+        }
         display.mouseCaptured = captured;
 
         if (captured) {
@@ -156,15 +160,37 @@ struct ScreenInput {
             lastY = y;
             button(0, host.leftButton());
             button(1, host.rightButton());
-        } else if (ImGui::IsItemHovered() || ImGui::IsItemActive()) {
-            feed(io.MouseDelta.x, io.MouseDelta.y, move);
-            button(0, io.MouseDown[0]);
-            button(1, io.MouseDown[1]);
+            return;
         }
+
+        // ImGui has only one active button and drops it on the release
+        // frame. Keep each guest drag alive through its final movement.
+        const bool hovered = ImGui::IsItemHovered();
+        const bool dragging = drag_[0] || drag_[1];
+        if (hovered || dragging) {
+            if (tracking_) feed(io.MouseDelta.x, io.MouseDelta.y, move);
+            for (int i = 0; i < 2; ++i) {
+                if (hovered && ImGui::IsMouseClicked(i)) drag_[i] = true;
+                if (!io.MouseDown[i]) drag_[i] = false;
+                button(i, drag_[i]);
+            }
+        } else if (releaseCapture_) {
+            button(0, false);
+            button(1, false);
+        }
+        releaseCapture_ = false;
+        tracking_ = hovered || drag_[0] || drag_[1];
+        if (!tracking_) accX = accY = 0;
     }
 
     template <class Host>
     void setCaptured(Host host, bool on) {
+        // GLFW's captured cursor and ImGui's desktop pointer have separate
+        // origins. Do not carry movement or a held click across the switch.
+        tracking_ = false;
+        drag_[0] = drag_[1] = false;
+        accX = accY = 0;
+        releaseCapture_ = !on;
         captured = on;
         host.setCursorCaptured(on);
         if (on) host.cursorPos(lastX, lastY);
@@ -174,6 +200,10 @@ struct ScreenInput {
     }
 
 private:
+    bool drag_[2] = {};
+    bool tracking_ = false;
+    bool releaseCapture_ = false;
+
     template <typename MoveFn>
     void feed(float hostX, float hostY, MoveFn move) {
         accX += hostX / zoom;
@@ -188,64 +218,91 @@ private:
     }
 };
 
-// Two host keys may share one Mac transition code.  Reference counts keep a
-// modifier down until its last physical host key is released.
 inline bool keyboardOwnedByGui() {
     return ImGui::GetIO().WantTextInput ||
            ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
 }
 
-class AdbKeyboard {
+// ImGui swaps Super and Control for its own macOS shortcuts. The guest
+// keyboard tables below describe the physical keys received by AddKeyEvent.
+class GuestKeyTransitions {
+    static ImGuiKey mappedKey(ImGuiKey key, bool mac) {
+        if (!mac) return key;
+        switch (key) {
+        case ImGuiKey_LeftSuper:  return ImGuiKey_LeftCtrl;
+        case ImGuiKey_RightSuper: return ImGuiKey_RightCtrl;
+        case ImGuiKey_LeftCtrl:   return ImGuiKey_LeftSuper;
+        case ImGuiKey_RightCtrl:  return ImGuiKey_RightSuper;
+        default: return key;
+        }
+    }
+
+    std::bitset<ImGuiKey_NamedKey_COUNT> forwarded_;
+    std::bitset<128> held_;
+
+protected:
+    struct Key { ImGuiKey key; uint8_t m0110; };
+
+    template<class MachineT, class TraceFn, size_t... N>
+    void dispatch(MachineT& machine, TraceFn& trace, const Key (&...tables)[N]) {
+        std::bitset<128> next;
+        if (keyboardOwnedByGui()) {
+            forwarded_.reset();
+        } else {
+            const bool mac = ImGui::GetIO().ConfigMacOSXBehaviors;
+            auto collect = [&](const auto& table) {
+                for (const Key& entry : table) {
+                    const auto key = mappedKey(entry.key, mac);
+                    const auto index = entry.key - ImGuiKey_NamedKey_BEGIN;
+                    // A key already down when focus returns belongs to the
+                    // GUI until a fresh press. Its release cannot cancel a
+                    // sibling that shares the same guest key.
+                    if (!ImGui::IsKeyDown(key)) forwarded_.reset(index);
+                    else if (ImGui::IsKeyPressed(key, false)) forwarded_.set(index);
+                    if (forwarded_[index]) next.set(entry.m0110 >> 1);
+                }
+            };
+            (collect(tables), ...);
+        }
+
+        // Compare whole frames so swapping sides of a shared modifier
+        // does not generate an up/down pulse. End old chords before
+        // starting new ones, with modifiers enclosing ordinary keys.
+        const auto changed = held_ ^ next;
+        if (changed.none()) return;
+        auto emit = [&](bool down, bool modifiers) {
+            for (int code = 0; code < 128; ++code) {
+                if (!changed[code] || next[code] != down) continue;
+                const bool modifier = (code >= 0x36 && code <= 0x3A) ||
+                                      (code >= 0x7B && code <= 0x7D);
+                if (modifier != modifiers) continue;
+                trace(uint8_t(code), down);
+                machine.push({MachineT::Cmd::Key, code, int(down)});
+            }
+        };
+        emit(false, false);
+        emit(false, true);
+        emit(true, true);
+        emit(true, false);
+        held_ = next;
+    }
+};
+
+class AdbKeyboard : private GuestKeyTransitions {
 public:
     template <class MachineT, class TraceFn>
     void frame(MachineT& machine, TraceFn&& trace) {
-        if (keyboardOwnedByGui()) { releaseAll(machine, trace); return; }
-        dispatch(machine, trace, kKeys);
-        dispatch(machine, trace, kKeypad);
+        dispatch(machine, trace, kKeys, kKeypad);
     }
 
-    // The original Mac II/IIfx and Duo tables predate keypad forwarding but
-    // include Escape. Keep that exact host-key surface while still sharing
-    // the transition/refcount implementation with the later runners.
+    // The original Mac II/IIfx and Duo tables include Escape but no keypad.
     template <class MachineT, class TraceFn>
     void frameLegacy(MachineT& machine, TraceFn&& trace) {
-        if (keyboardOwnedByGui()) { releaseAll(machine, trace); return; }
-        dispatch(machine, trace, kKeys);
         static constexpr Key escape[] = {{ImGuiKey_Escape, 0x6B}};
-        dispatch(machine, trace, escape);
+        dispatch(machine, trace, kKeys, escape);
     }
 
 private:
-    struct Key {
-        ImGuiKey key;
-        uint8_t m0110;
-    };
-
-    template <class MachineT, class TraceFn>
-    void releaseAll(MachineT& machine, TraceFn&& trace) {
-        for (size_t code = 0; code < 128; ++code) {
-            if (!held_[code]) continue;
-            held_[code] = 0;
-            trace(uint8_t(code), false);
-            machine.push({MachineT::Cmd::Key, int(code), 0});
-        }
-    }
-
-    template <class MachineT, class TraceFn, size_t N>
-    void dispatch(MachineT& machine, TraceFn&& trace,
-                  const Key (&keys)[N]) {
-        for (const Key& entry : keys) {
-            if (keyDown(entry.m0110, entry.key)) {
-                trace(uint8_t(entry.m0110 >> 1), true);
-                machine.push({MachineT::Cmd::Key, entry.m0110 >> 1, 1});
-            }
-            if (keyUp(entry.m0110, entry.key)) {
-                trace(uint8_t(entry.m0110 >> 1), false);
-                machine.push({MachineT::Cmd::Key, entry.m0110 >> 1, 0});
-            }
-        }
-    }
-
     inline static constexpr Key kKeys[] = {
         {ImGuiKey_A,0x01},{ImGuiKey_S,0x03},{ImGuiKey_D,0x05},{ImGuiKey_F,0x07},
         {ImGuiKey_H,0x09},{ImGuiKey_G,0x0B},{ImGuiKey_Z,0x0D},{ImGuiKey_X,0x0F},
@@ -278,70 +335,18 @@ private:
         {ImGuiKey_Keypad8,0xB6},{ImGuiKey_Keypad9,0xB8},
     };
 
-    // Index by the Mac virtual key code (`m0110 >> 1`), the value actually
-    // pushed: masking the wire byte instead collided the moment keypad
-    // entries (codes >= $40, so a wire byte >= $80) joined the tables.
-    bool keyDown(uint8_t code, ImGuiKey key) {
-        if (!ImGui::IsKeyPressed(key, false)) return false;
-        return ++held_[code >> 1] == 1;
-    }
-
-    bool keyUp(uint8_t code, ImGuiKey key) {
-        if (!ImGui::IsKeyReleased(key)) return false;
-        uint8_t& count = held_[code >> 1];
-        if (!count) return false;
-        return --count == 0;
-    }
-
-    uint8_t held_[128]{};
 };
 
-// Compact keyboard. It preserves the original M0110 host-key surface
-// (including shared left/right Shift) but emits the same queued ADB-code
-// command used by every MachineHost; MacMemory translates it for the Plus.
-class CompactKeyboard {
-    struct Key { ImGuiKey key; uint8_t m0110; };
-
+// The compact keyboard has one Shift and one Command code. MacMemory
+// translates queued guest codes to the M0110 wire protocol for the Plus.
+class CompactKeyboard : private GuestKeyTransitions {
 public:
     template <class MachineT, class TraceFn>
     void frame(MachineT& machine, TraceFn&& trace) {
-        if (keyboardOwnedByGui()) { releaseAll(machine, trace); return; }
-        for (const Key& entry : kKeys) {
-            const uint8_t code = uint8_t(entry.m0110 >> 1);
-            if (keyDown(entry)) {
-                trace(code, true);
-                machine.push({MachineT::Cmd::Key, code, 1});
-            }
-            if (keyUp(entry)) {
-                trace(code, false);
-                machine.push({MachineT::Cmd::Key, code, 0});
-            }
-        }
+        dispatch(machine, trace, kKeys);
     }
 
 private:
-    template <class MachineT, class TraceFn>
-    void releaseAll(MachineT& machine, TraceFn&& trace) {
-        for (size_t code = 0; code < 128; ++code) {
-            if (!held_[code]) continue;
-            held_[code] = 0;
-            trace(uint8_t(code), false);
-            machine.push({MachineT::Cmd::Key, int(code), 0});
-        }
-    }
-
-    // See AdbKeyboard::keyDown: refcount per virtual key code.
-    bool keyDown(const Key& entry) {
-        if (!ImGui::IsKeyPressed(entry.key, false)) return false;
-        return ++held_[entry.m0110 >> 1] == 1;
-    }
-    bool keyUp(const Key& entry) {
-        if (!ImGui::IsKeyReleased(entry.key)) return false;
-        uint8_t& count = held_[entry.m0110 >> 1];
-        if (!count) return false;
-        return --count == 0;
-    }
-
     inline static constexpr Key kKeys[] = {
         {ImGuiKey_A,0x01},{ImGuiKey_S,0x03},{ImGuiKey_D,0x05},{ImGuiKey_F,0x07},
         {ImGuiKey_H,0x09},{ImGuiKey_G,0x0B},{ImGuiKey_Z,0x0D},{ImGuiKey_X,0x0F},
@@ -357,7 +362,7 @@ private:
         {ImGuiKey_Backslash,0x55},{ImGuiKey_Comma,0x57},{ImGuiKey_Slash,0x59},
         {ImGuiKey_N,0x5B},{ImGuiKey_M,0x5D},{ImGuiKey_Period,0x5F},
         {ImGuiKey_Tab,0x61},{ImGuiKey_Space,0x63},{ImGuiKey_GraveAccent,0x65},
-        {ImGuiKey_Backspace,0x67},{ImGuiKey_LeftSuper,0x6F},
+        {ImGuiKey_Backspace,0x67},{ImGuiKey_LeftSuper,0x6F},{ImGuiKey_RightSuper,0x6F},
         {ImGuiKey_LeftShift,0x71},{ImGuiKey_RightShift,0x71},
         {ImGuiKey_CapsLock,0x73},{ImGuiKey_LeftAlt,0x75},
         // M0110A keypad and arrow block. These are `code << 1` like the ADB
@@ -376,7 +381,6 @@ private:
         {ImGuiKey_KeypadDivide,0x96},{ImGuiKey_KeypadEnter,0x98},
         {ImGuiKey_KeypadSubtract,0x9C},{ImGuiKey_KeypadEqual,0xA2},
     };
-    uint8_t held_[128]{};
 };
 
 

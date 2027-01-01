@@ -29,6 +29,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -43,6 +44,9 @@ struct Entry {
     std::uint64_t size = 0;         // uncompressed, as the directory declares
     std::size_t localHeader = 0;    // offset of the local file header
 
+    // Upper bound for local data, set by listEntries.
+    std::size_t directoryStart = (std::numeric_limits<std::size_t>::max)();
+
     bool directory() const { return !name.empty() && name.back() == '/'; }
     bool encrypted() const { return (flags & 1u) != 0; }
 };
@@ -52,7 +56,8 @@ struct Entry {
 bool looksLikeZip(const std::vector<std::uint8_t>& bytes);
 
 // Every central-directory entry, in archive order. False with `err` set
-// when the archive is malformed, truncated or zip64.
+// when the directory is malformed, truncated, split across disks or zip64.
+// Failed operations leave their output vector empty.
 bool listEntries(const std::vector<std::uint8_t>& zip,
                  std::vector<Entry>& entries, std::string& err);
 
@@ -72,7 +77,7 @@ bool readMember(const std::vector<std::uint8_t>& zip, const std::string& name,
                 std::vector<std::uint8_t>& out, std::string& err,
                 std::size_t maxBytes);
 
-// Raw DEFLATE stream (RFC 1951, no zlib/gzip wrapper). Stops with an error
+// Exactly one raw DEFLATE stream (RFC 1951, no zlib/gzip wrapper). Stops with an error
 // once the output would pass `maxBytes`.
 bool inflate(const std::uint8_t* in, std::size_t n,
              std::vector<std::uint8_t>& out, std::size_t maxBytes,

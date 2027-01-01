@@ -51,7 +51,9 @@ static std::vector<std::uint8_t> dynamicText() {
     return bytes(s);
 }
 
+#include "ZipBoundaryCases.h"
 int main() {
+    zipBoundaryCases();
     const auto fox = bytes("The quick brown fox jumps over the lazy dog. The quick brown fox!");
     const auto text = dynamicText();
     std::string err;

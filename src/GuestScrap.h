@@ -114,7 +114,8 @@ GuestScrapText readGuestScrapText(Read&& read, std::size_t maxText = kMaxGuestSc
                std::uint32_t(p[2]) << 8 | p[3];
     };
     const std::uint32_t size = be32(globals);
-    const std::uint32_t handle = be32(globals + 4);
+    const std::uint32_t mask = mmu32 ? 0xFFFFFFFFu : 0x00FFFFFFu;
+    const std::uint32_t handle = be32(globals + 4) & mask;
     result.count = std::uint16_t(globals[8] << 8 | globals[9]);
     const auto state = std::int16_t(std::uint16_t(globals[10] << 8 | globals[11]));
     if (state < 0) return refuse(Status::Uninitialized, "clipboard never initialized");
@@ -122,16 +123,18 @@ GuestScrapText readGuestScrapText(Read&& read, std::size_t maxText = kMaxGuestSc
         return refuse(Status::OnDisk, "clipboard on disk (Clipboard file), not in memory");
     if (!handle) return refuse(Status::NoScrap, "no clipboard in memory");
     if (handle & 1) return refuse(Status::Malformed, "odd handle");
+    if (mask - handle < 3) return refuse(Status::Malformed, "handle crosses address limit");
     std::uint8_t mp[4];
     if (!read(handle, mp, 4)) return refuse(Status::Unreadable, "unreadable handle");
-    std::uint32_t block = be32(mp);
-    if (!mmu32) block &= 0x00FFFFFFu;            // 24-bit: flags in the high byte
+    const std::uint32_t block = be32(mp) & mask;  // strip 24-bit flags
     if (!block) return refuse(Status::Purged, "clipboard block purged");
-    if ((block & 1) || size > kMaxGuestScrapBytes || block + size < block)
+    if ((block & 1) || size > kMaxGuestScrapBytes || (size && size - 1 > mask - block))
         return refuse(Status::Malformed, "invalid clipboard size or address");
 
     std::uint32_t offset = 0;
-    while (offset + 8 <= size) {
+    while (offset < size) {
+        if (size - offset < 8)
+            return refuse(Status::Malformed, "incomplete clipboard entry header");
         std::uint8_t head[8];
         if (!read(block + offset, head, 8))
             return refuse(Status::Unreadable, "unreadable clipboard entry");

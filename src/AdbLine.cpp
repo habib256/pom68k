@@ -6,6 +6,7 @@
 // 2 MHz ADB tick = 15667200/2000000 ≈ 7.8336 cycles.
 
 #include "AdbLine.h"
+#include "MouseMotion.h"
 #include <algorithm>
 #include <cstdio>
 
@@ -82,8 +83,8 @@ void AdbLine::keyEvent(uint8_t adbCode, bool down) {
     else      modifiers_ = uint8_t(modifiers_ | bit);
 }
 void AdbLine::mouseMove(int dx, int dy) {
-    mdx_ = std::clamp(mdx_ + dx, -256, 256);
-    mdy_ = std::clamp(mdy_ + dy, -256, 256);
+    mdx_ = pom68k::accumulateMotion(mdx_, dx);
+    mdy_ = pom68k::accumulateMotion(mdy_, dy);
 }
 void AdbLine::mouseButton(bool down, int button) {
     if (button == 0) mbtn_ = down;
@@ -308,7 +309,7 @@ void AdbLine::adbTalk() {
                         srqSwitch_ = false;
                         pending = true;
                     } else {
-                        pending = mdx_ || mdy_ || (mbtn_ != mbtnSent_);
+                        pending = mousePending();
                         auto clamp7 = [](int& v) {
                             int d = std::clamp(v, -64, 63); v -= d; return uint8_t(d & 0x7F);
                         };
@@ -323,7 +324,9 @@ void AdbLine::adbTalk() {
                     const bool b2 = mouseHandlerId_ == 4 && mbtn2_;
                     buffer_[0] = uint8_t((mbtn_ ? 0x00 : 0x80) | dy);
                     buffer_[1] = uint8_t((b2 ? 0x00 : 0x80) | dx);
-                    mbtnSent_ = mbtn_; mbtn2Sent_ = mbtn2_;
+                    mbtnSent_ = mbtn_;
+                    // A legacy report cannot acknowledge a hidden button.
+                    if (mouseHandlerId_ == 4) mbtn2Sent_ = mbtn2_;
                     if (pending) {
                         datasize_ = 2;
                         if (trace_)

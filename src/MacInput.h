@@ -15,6 +15,7 @@
 // Gate: tests/input_etalon.cpp.
 
 #pragma once
+#include "MouseMotion.h"
 #include <algorithm>
 #include <cstdint>
 #include <deque>
@@ -49,8 +50,8 @@ public:
     // per kStepCycles (~32/frame), so an unclamped fast drag queued hundreds
     // of steps that kept firing long after the gesture ended.
     void move(int dx, int dy) {
-        dx_ = std::max(-256, std::min(256, dx_ + dx));
-        dy_ = std::max(-256, std::min(256, dy_ + dy));
+        dx_ = pom68k::accumulateMotion(dx_, dx);
+        dy_ = pom68k::accumulateMotion(dy_, dy);
     }
     void setButton(bool down) { button_ = down; }
     bool button() const { return button_; }

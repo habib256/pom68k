@@ -682,17 +682,17 @@ protected:
                 if (c.a == 0) {
                     if constexpr (requires { mem.internalDrive().eject(); }) {
                         mem.internalDrive().eject();
-                        setFloppyInserted(false, {}, 0);
+                        syncFloppy(0, mem.internalDrive());
                     }
                 } else if (c.a == 1) {
                     if constexpr (requires { mem.externalDrive().eject(); }) {
                         mem.externalDrive().eject();
-                        setFloppyInserted(false, {}, 1);
+                        syncFloppy(1, mem.externalDrive());
                     }
                 } else if (c.a == 2) {
                     if constexpr (requires { mem.ejectSecondInternalDisk(); }) {
                         mem.ejectSecondInternalDisk();
-                        setFloppyInserted(false, {}, 2);
+                        syncFloppy(2, mem.secondInternalDrive());
                     }
                 }
                 break;
