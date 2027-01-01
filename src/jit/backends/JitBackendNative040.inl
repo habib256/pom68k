@@ -308,17 +308,21 @@ private:
     static_assert(sizeof(Jump) == 32, "the emitted lookup's layout");
     static uint32_t jumpIndex(uint32_t pc) { return pc >> 1 & (kJumps - 1); }
     std::vector<Jump> jumps_ = std::vector<Jump>(G::kICache ? 0 : kJumps);
-    struct RunRec {
+    // What emitted code reads of a run (the 68030's hop)
+    struct RunKey {
         const void* entry = nullptr; // where a link or leave030() enters it (kChain)
-        std::vector<Link*> in;       // the links that lead here
         int (*code)(CpuSeam*) = nullptr;
         uint32_t queue = 0;          // 68030: ird << 16 | irc at its entry
         uint32_t latch = 0;          // 68030: ... and the latch's longword
-        bool wantPage = false;       // 68030: search for its page (enterPage())
         uint32_t cost = 0;           // 68030: the cycles a miss costs, compiled in
-        bool loads = false;          // 68030: it accesses data
+        uint32_t skip = 0;           // (RunRec::level)
         bool stores = false;         // 68030: it writes data (pomNative030WriteReady())
         uint8_t mode = 0;            // 68030: ... compiled for this data cache (pomNative030Mode())
+    };
+    struct RunRec : RunKey {
+        std::vector<Link*> in;       // the links that lead here
+        bool wantPage = false;       // 68030: search for its page (enterPage())
+        bool loads = false;          // 68030: it accesses data
         bool pageless = false;       // 68030: it may be entered without its page (pomNative030NoPage())
         bool refused = false;        // nothing worth a run starts here
         // A run whose entries keep retiring nothing (its first instruction
@@ -329,7 +333,6 @@ private:
         // direct040 steps that instruction as it does after the exit.
         uint8_t level = 0;
         uint16_t zeros = 0;
-        uint32_t skip = 0;
         Snap snap;
         std::vector<PostRec> posts;  // the exits of its code
     };
@@ -601,6 +604,7 @@ private:
     mutable std::vector<Long> longs_;   // the longwords of the run being assembled
     uint64_t cpuAt_ = 0, icData_ = 0, dcData_ = 0;   // the CPU, its instruction and data caches (prepare())
     uint64_t readPages_ = 0;            // ... and the pages its reads proved
+    uint64_t latchAddr_ = 0, latchData_ = 0;   // ... and the instruction cache's latch
     bool stale_ = false;                // the last run left on a word that changed
     // The pages its runs store into, by logical page (CpuSeam::pomNative030Store())
     static constexpr unsigned kStores030 = 32;
@@ -806,6 +810,8 @@ private:
                 icData_ = reinterpret_cast<uint64_t>(cpu.pomICache.data);
                 dcData_ = reinterpret_cast<uint64_t>(cpu.pomDCache.data);
                 readPages_ = reinterpret_cast<uint64_t>(cpu.pomReads030);
+                latchAddr_ = reinterpret_cast<uint64_t>(cpu.pomICache.latchAddr);
+                latchData_ = reinterpret_cast<uint64_t>(cpu.pomICache.latchData);
             }
             bufReady_ = layoutOk_ && buf_.reserve(codeBytes_);
         }

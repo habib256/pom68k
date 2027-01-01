@@ -180,7 +180,7 @@
     // Out of line, after the run: a page not in stores_, a cache update over
     // two longwords, and a read (readCold()) with what the code knew before it
     struct Cold030 {
-        enum Kind : uint8_t { Page, Cache, Read, Movem } kind;
+        enum Kind : uint8_t { Page, Cache, Read, Movem, Call } kind;
         int from, back, refuse = 0, stale = 0;
         unsigned size = 0, value = 0;
         const Item* it = nullptr;
@@ -452,6 +452,48 @@
     template <class Stale>
     void call030(Asm& a, const Run& s, const Item& it, Fetch& f, int refuseL, Stale stale) const {
         const DirectInstr& d = it.d;
+        const bool ret = d.op == Op::Rts;
+        const bool ext = d.op == Op::BsrL || ((d.op == Op::Jsr || d.op == Op::Jmp) && d.mode == 8);
+        if (it.aux || ext || d.op == Op::Rtd || (ret && (s.mode & 5) != 1)) { callAsk(a, s, it, f, refuseL, stale); return; }
+        // ... here when the pages are proved already (the shared routines)
+        Cold030 c{Cold030::Call, a.label(), a.label(), refuseL, stale()};
+        c.it = &it; c.before = f;
+        const bool push = !ret && d.op != Op::Jmp;
+        if (ret) { ldA(a, 1, 7); c.live = v_; routineCall(a, rt_.back); a.cbzW(17, c.from); }
+        else {
+            jumpTarget(a, s, it);
+            if (push) {
+                a.strW(1, 31, kTarget + 4);
+                ldA(a, 1, 7); a.subImmW(1, 1, 4);
+                storeProof(a, 4, refuseL);
+                a.strX(17, 31, kScratch); a.strW(8, 31, kTarget);
+                a.ldrW(1, 31, kTarget + 4);
+            }
+            c.live = v_;
+            routineCall(a, rt_.flow[push]);
+            a.cbzW(17, c.from);
+            if (push) {
+                a.ldrX(17, 31, kScratch); a.ldrW(8, 31, kTarget);
+                a.movW(11, it.next);
+                strHot(a, L_, 8, L_.r + 4 * 15, 4);
+                storeMake(a, s, 4, 11);
+            }
+        }
+        v_.valid = 0;
+        a.bind(c.back);
+        cold030_.push_back(c);
+    }
+    void jumpTarget(Asm& a, const Run& s, const Item& it) const {
+        const DirectInstr& d = it.d;
+        if (d.op == Op::Jsr || d.op == Op::Jmp) { formEa(a, s, d.mode, d.an, it.firstExt, 4, 1); return; }
+        a.movW(1, it.pc0 + 2 + (d.op == Op::BsrB ? uint32_t(int32_t(int8_t(it.op & 0xFF)))
+                              : d.op == Op::BsrW ? uint32_t(int32_t(int16_t(word(s, it.firstExt))))
+                              : uint32_t(word(s, it.firstExt)) << 16 | word(s, it.firstExt + 1)));
+    }
+    // The same by C++: target030() and the functions above it
+    template <class Stale>
+    void callAsk(Asm& a, const Run& s, const Item& it, Fetch& f, int refuseL, Stale stale) const {
+        const DirectInstr& d = it.d;
         auto call = [&](uint64_t fn) { a.movRegX(0, 19); a.ldrLiteralX(9, fn); a.blr(9); };
         if (d.op == Op::Rts) {
             call(reinterpret_cast<uint64_t>(&returnFlow));
@@ -478,16 +520,9 @@
             return;
         }
         const bool push = d.op != Op::Jmp;
-        uint32_t ext = 0;            // the words it fetches itself, before the push
-        if (d.op == Op::Jsr || d.op == Op::Jmp) {
-            formEa(a, s, d.mode, d.an, it.firstExt, 4, 1);
-            ext = d.mode == 8;
-        } else {
-            a.movW(1, it.pc0 + 2 + (d.op == Op::BsrB ? uint32_t(int32_t(int8_t(it.op & 0xFF)))
-                                  : d.op == Op::BsrW ? uint32_t(int32_t(int16_t(word(s, it.firstExt))))
-                                  : uint32_t(word(s, it.firstExt)) << 16 | word(s, it.firstExt + 1)));
-            ext = d.op == Op::BsrL;
-        }
+        // (the words it fetches itself, before the push)
+        const uint32_t ext = d.op == Op::BsrL || ((d.op == Op::Jsr || d.op == Op::Jmp) && d.mode == 8);
+        jumpTarget(a, s, it);
         a.movW(2, ext ? it.pc0 + 4 : 1u);
         call(reinterpret_cast<uint64_t>(push ? &callProof : &jumpProof));
         a.cbzX(0, refuseL);
@@ -502,6 +537,13 @@
             v_ = c.live;
             if (c.kind == Cold030::Read) {
                 readCold(a, s, *c.it, c.before, c.from, c.back, c.refuse, [&] { return c.stale; });
+                continue;
+            }
+            if (c.kind == Cold030::Call) {
+                a.bind(c.from);
+                Fetch f = c.before;
+                callAsk(a, s, *c.it, f, c.refuse, [&] { return c.stale; });
+                a.b(c.back);
                 continue;
             }
             if (c.kind == Cold030::Movem) {

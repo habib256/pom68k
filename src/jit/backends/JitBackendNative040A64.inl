@@ -1993,16 +1993,10 @@
                 if (st.kind == StubKind::Limit) a.adr(5, st.resume);
                 else if (posts[idx].words) {
                     const int none = a.label();
-                    a.movRegX(0, 19);
-                    a.movRegW(1, 21);
-                    a.movRegW(2, 22);
                     a.ldrLiteralX(3, reinterpret_cast<uint64_t>(&posts[idx]));
-                    a.ldrLiteralX(9, reinterpret_cast<uint64_t>(&hop));
-                    a.blr(9);
-                    a.cbzX(0, none);
-                    a.ldrLiteralX(9, reinterpret_cast<uint64_t>(&chain_));
-                    a.ldrX(27, 9, offsetof(Chain, page));
-                    a.br(0);
+                    a.adr(9, none);
+                    a.ldrLiteralX(10, rt_.hop);
+                    a.br(10);
                     a.bind(none);
                 }
                 else if (st.post.links) {
