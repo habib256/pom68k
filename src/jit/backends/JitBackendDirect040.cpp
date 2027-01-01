@@ -441,7 +441,8 @@ DirectInstr decode(uint16_t op) {
     if ((op & 0xF1F8) == 0xC188) { d.op = Op::ExgDA; d.cycles = 2; return d; }
     // EXT.W / EXT.L Dn — execExt, CYCLES_DN 20: 4
     if ((op & 0xFFF8) == 0x4880) { d.op = Op::ExtW; d.cycles = 4; return d; }
-    if ((op & 0xFFF8) == 0x48C0) { d.op = Op::ExtL; d.cycles = 4; return d; }
+    if ((op & 0xFFF8) == 0x48C0) { d.op = Op::ExtL; d.size = 2; d.cycles = 4; return d; }
+    if ((op & 0xFFF8) == 0x49C0) { d.op = Op::ExtL; d.size = 1; d.cycles = 4; return d; }   // EXTB.L
     // Bcc / BRA with an 8- or 16-bit displacement — execBcc and execBra
     // (BSR, and the 32-bit form of the 68020, stay with Moira). BRA:
     // CYCLES_IP 20: 10; Bcc taken: 6; not taken: .b 4, .w 6.
@@ -1681,7 +1682,7 @@ private:
                 break;
             }
             case Op::ExtL: {
-                const uint32_t v = uint32_t(int32_t(int16_t(r.d[d.ry])));
+                const uint32_t v = d.size == 1 ? uint32_t(int32_t(int8_t(r.d[d.ry]))) : uint32_t(int32_t(int16_t(r.d[d.ry])));
                 writeD(r, d.ry, 4, v);
                 moveFlags(r, 4, v);
                 break;

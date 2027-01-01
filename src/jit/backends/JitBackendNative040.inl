@@ -224,6 +224,7 @@ private:
 #endif
     static inline uint64_t opsLeft_[80] = {};
     static inline uint64_t opsZero_[80] = {};
+    static inline std::unordered_map<uint16_t, uint64_t> codesLeft_;
     static inline std::unordered_map<uint32_t, uint64_t> zeroPc_;
     struct Stats { uint64_t looked = 0, entered = 0, zero = 0, instrs = 0, compiled = 0, refused = 0, invalid = 0, notEnterable = 0, evicted = 0, drops = 0, bytes = 0; };
     Stats st_;
@@ -241,6 +242,12 @@ public:
         if (kStats && st_.looked) for (int i = 0; i < 80; i++) if (opsZero_[i]) std::fprintf(stderr, "zero op %d %llu\n", i, (unsigned long long)opsZero_[i]);
         if (kStats && st_.looked) for (auto& [pc, n] : zeroPc_) if (n > 100000) std::fprintf(stderr, "zero pc %08x %llu\n", pc, (unsigned long long)n);
         if (kStats && st_.looked) for (int i = 0; i < 80; i++) if (opsLeft_[i]) std::fprintf(stderr, "left op %d %llu\n", i, (unsigned long long)opsLeft_[i]);
+        if (kStats && st_.looked) {
+            std::vector<std::pair<uint64_t, uint16_t>> most;
+            for (const auto& [op, n] : codesLeft_) most.push_back({n, op});
+            std::sort(most.rbegin(), most.rend());
+            for (size_t i = 0; i < most.size() && i < 24; i++) std::fprintf(stderr, "left opcode %04x %llu\n", most[i].second, (unsigned long long)most[i].first);
+        }
     }
 private:
     static constexpr size_t kCodeBytes = 32u << 20;
@@ -432,7 +439,7 @@ private:
             int k = 0;
             if (startable_[cpu.getIRD()]) k = self->tryRun(cpu);
             if (!k) {
-                if constexpr (kStats) opsLeft_[size_t(d.op)]++;
+                if constexpr (kStats) { opsLeft_[size_t(d.op)]++; codesLeft_[cpu.getIRD()]++; }
                 if (!d.run(cpu, d)) return done;
                 if (cpu.pomDeviceLoad) return done + 1;   // a wait loop's read? (JitPollSkip.h)
                 k = 1;
@@ -454,14 +461,14 @@ private:
         // The instruction this loop left to the engine after a run: its next
         // call is for that one, already looked up
         if (self->declined_) { self->declined_ = false; return 0; }
-        if (!startable_[cpu.getIRD()]) return 0;
+        if (!startable_[cpu.getIRD()]) { if constexpr (kStats) codesLeft_[cpu.getIRD()]++; return 0; }
         return runMore(cpu, self);
     }
     [[gnu::noinline]] static int runMore(CpuSeam& cpu, NativeBackend* self) {
         int done = 0;
         while (startable_[cpu.getIRD()]) {
             const int k = self->tryRun(cpu);
-            if (!k) { self->declined_ = done != 0; break; }
+            if (!k) { if constexpr (kStats) codesLeft_[cpu.getIRD()]++; self->declined_ = done != 0; break; }
             done += k;
             if (cpu.getClock() >= cpu.pomDirectTarget || !cpu.pomJitIdle()) break;
         }

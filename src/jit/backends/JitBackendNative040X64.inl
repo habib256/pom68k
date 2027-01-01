@@ -280,7 +280,7 @@
                 a.movsx(Sz::B, T9, regAt(d.ry)); writeD(a, d.ry, 2, T9); moveFlags(a, 2, T9);
                 return true;
             case Op::ExtL:
-                a.movsx(Sz::W, T9, regAt(d.ry)); stR(a, T9, d.ry); moveFlags(a, 4, T9);
+                a.movsx(d.size == 1 ? Sz::B : Sz::W, T9, regAt(d.ry)); stR(a, T9, d.ry); moveFlags(a, 4, T9);
                 return true;
             case Op::SwapD:
                 ldR(a, T9, d.ry); a.shiftRI(Sz::L, T9, 1, 16); stR(a, T9, d.ry); moveFlags(a, 4, T9);

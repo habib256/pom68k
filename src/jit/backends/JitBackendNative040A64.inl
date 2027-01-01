@@ -465,7 +465,9 @@
                 ldD(a, 9, d.ry); a.sxtB(9, 9); writeD(a, d.ry, 2, 9); moveFlags(a, 2, 9);
                 return true;
             case Op::ExtL:
-                ldD(a, 9, d.ry); a.sxtH(9, 9); stR(a, 9, d.ry); moveFlags(a, 4, 9);
+                ldD(a, 9, d.ry);
+                if (d.size == 1) a.sxtB(9, 9); else a.sxtH(9, 9);
+                stR(a, 9, d.ry); moveFlags(a, 4, 9);
                 return true;
             case Op::SwapD:
                 ldD(a, 9, d.ry); a.rorW(9, 9, 16); stR(a, 9, d.ry); moveFlags(a, 4, 9);
