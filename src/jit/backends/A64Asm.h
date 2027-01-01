@@ -56,8 +56,20 @@ public:
     }
 
     int label() { labels_.push_back(size_t(-1)); return int(labels_.size() - 1); }
-    void bind(int l) { labels_[size_t(l)] = code_.size(); }
-    void emit(uint32_t w) { code_.push_back(w); }
+    void bind(int l) { labels_[size_t(l)] = code_.size(); flagSerial_++; }
+    void emit(uint32_t w) {
+        // ADDS, SUBS, ANDS (CMP, TST): bit 29 of the add/sub and logical classes
+        if (const uint32_t c = w >> 24 & 0x7F; c == 0x2B || c == 0x6B || c == 0x31 || c == 0x71 || c == 0x6A) flagSerial_++;
+        code_.push_back(w);
+    }
+    // Moves whenever the host's flags may: an instruction that writes them, a
+    // label (another way in), a call
+    unsigned flagSerial() const { return flagSerial_; }
+    size_t here() const { return code_.size(); }
+    void makeNop(size_t at) { code_[at] = 0xD503201Fu; }
+    void mrsNzcv(unsigned rd) { emit(0xD53B4200u | rd); }
+    void msrNzcv(unsigned rn) { emit(0xD51B4200u | rn); flagSerial_++; }
+    void movHighW(unsigned rd, uint32_t v) { emit(0x52A00000u | ((v & 0xFFFFu) << 5) | rd); }   // v << 16
 
     void bCond(Cond c, int l) {
         fixes_.push_back({code_.size(), l, true, uint32_t(c)});
@@ -380,7 +392,12 @@ public:
     void addXsxtw(unsigned rd, unsigned rn, unsigned rm) {
         emit(0x8B20C000u | (rm << 16) | (rn << 5) | rd);
     }
-    void blr(unsigned rn) { emit(0xD63F0000u | (rn << 5)); }
+    void blr(unsigned rn) { emit(0xD63F0000u | (rn << 5)); flagSerial_++; }
+    void eorX(unsigned rd, unsigned rn, unsigned rm) { emit(0xCA000000u | (rm << 16) | (rn << 5) | rd); }
+    void cbnzX(unsigned rt, int l) {
+        fixes_.push_back({code_.size(), l, true, 20, rt});
+        emit(0xB5000000u | rt);
+    }
     void br(unsigned rn) { emit(0xD61F0000u | (rn << 5)); }
 
     bool finish() {
@@ -395,6 +412,7 @@ public:
                 else if (f.cond == 17) code_[f.at] = 0x34000000u | (imm << 5) | f.rt;
                 else if (f.cond == 18) code_[f.at] = 0xB4000000u | (imm << 5) | f.rt;
                 else if (f.cond == 19) code_[f.at] = 0x10000000u | (imm << 5) | f.rt;
+                else if (f.cond == 20) code_[f.at] = 0xB5000000u | (imm << 5) | f.rt;
                 else code_[f.at] = 0x54000000u | (imm << 5) | f.cond;
             } else {
                 if (d < -(1 << 25) || d >= (1 << 25)) return false;
@@ -431,6 +449,7 @@ public:
 
 private:
     uint32_t base_[2] = {0, 0};
+    unsigned flagSerial_ = 0;
     std::vector<uint32_t> code_;
     std::vector<size_t> labels_;
     std::vector<Fix> fixes_;

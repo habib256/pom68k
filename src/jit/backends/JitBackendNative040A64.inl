@@ -30,14 +30,163 @@
     // ── Emission ────────────────────────────────────────────────────────
     // x19 the CpuSeam, x20 its clock field (the hot fields follow it),
     // w21 completed loop iterations, x22 the narrow-port penalty per word
-    // (0 or 4), x23 the clock at entry, x24 the limit of x28, x25 x28 at
-    // entry, x26 the data TLB, x27 the host byte of the run's first word,
+    // (0 or 4), x24 the limit of x28, x26 the data TLB, x27 the host byte of the run's first word,
     // x28 the clock plus budget.accumulated (charge()). Temporaries w9-w14,
     // w16, w17. Never x15 (the encoder's far-offset scratch) nor x18.
     // On a 68030 w22, w25, x26 and x27 hold the instruction cache's side of
-    // the run (JitBackendNative030A64.inl) and the sum at entry its frame.
+    // the run (JitBackendNative030A64.inl). The clock and x28 at entry are in
+    // the frame; the fast copy has x22, x23 and more for the guest's registers
+    // (kHostRegs).
+
+    // ── Two copies of a run ──
+    // The exact copy charges, tests the limit and writes the guest's state
+    // after every instruction. The fast one (pass(true) in emit()) tests the
+    // limit once for a segment, on what it may cost at most, and holds in
+    // host registers, between its exits, some guest registers and the
+    // flags; on a 68030, it runs only where the instruction cache already
+    // holds its words, so that it fetches nothing. Whatever it cannot do
+    // (the limit within the segment, a word not in the cache) it leaves to
+    // the exact copy, at the same instruction; the exact copy's loop comes
+    // back to it. Live is what the state at a point of the code still owes
+    // memory: an exit pays it out of line (settle()).
+    struct Live {
+        bool on = false;
+        int owed = 0;                 // cycles not yet in x28
+        uint16_t valid = 0, dirty = 0;   // by guest register, of those with a host register
+        int8_t host[16] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+        // The flags: N Z V C as the host's NZCV in a register (0: memory),
+        // X as the carry of one; the 68k's borrow is the host's carry reversed
+        enum Kind : uint8_t { Logic, Add, Sub };   // (Logic: V and C clear)
+        uint8_t nz = 0, x = 0;
+        Kind kind = Logic;
+        bool xInv = false;
+        unsigned hostAt = ~0u;        // the host's own flags still are they (Asm::flagSerial())
+        bool sameFlags(const Live& o) const {
+            return nz == o.nz && x == o.x && (!nz || kind == o.kind) && (!x || xInv == o.xInv);
+        }
+    };
+    mutable Live v_;
+    mutable unsigned uses_[16] = {};
+    mutable uint16_t written_ = 0;
+    // The flag registers: the last operation that set X, the last other
+    static constexpr unsigned kFlagsX = G::kICache ? 14 : 16, kFlags = G::kICache ? 16 : 17;
+    // Who set each, dropped if nothing reads it before the next (needed_)
+    static constexpr size_t kNone = ~size_t(0);
+    mutable size_t setAt_[2] = {kNone, kNone};
+    mutable bool needed_[2] = {};
+    static unsigned flagIdx(unsigned f) { return f == kFlagsX ? 0 : 1; }
+    void need(unsigned f) const { if (f) needed_[flagIdx(f)] = true; }
+    // Host registers for the guest's: what the emitted code leaves alone
+    // outside the prologue, the tails and the calls
+    static constexpr std::array<uint8_t, G::kICache ? 5 : 8> kHostRegs = [] {
+        if constexpr (G::kICache) return std::array<uint8_t, 5>{23, 22, 0, 2, 7};
+        else return std::array<uint8_t, 8>{23, 25, 22, 2, 6, 7, 8, 14};
+    }();
+    static constexpr uint32_t kSumIn = 120, kClock0 = 128, kSave = 136;
+    static constexpr int kFrame = 192;
+    static_assert(kSave + 8 * 7 <= uint32_t(kFrame));
+    bool cached(unsigned n) const { return v_.host[n] >= 0; }
+    unsigned hostOf(Asm& a, unsigned n) const {
+        const unsigned h = unsigned(v_.host[n]);
+        if (!(v_.valid >> n & 1)) { ldrHot(a, L_, h, L_.r + 4 * n, 4); v_.valid |= uint16_t(1u << n); }
+        return h;
+    }
+    Live snap() const { need(v_.nz); need(v_.x); return v_; }
+    // A call out of the fast copy keeps what the caller saves
+    void keepLive(Asm& a, const Live& l, bool save) const {
+        if (!l.on) return;
+        uint32_t at = kSave;
+        auto one = [&](unsigned h) { if (save) a.strX(h, 31, at); else a.ldrX(h, 31, at); at += 8; };
+        for (unsigned n = 0; n < 16; n++) if (l.host[n] >= 0 && l.host[n] < 18 && (l.valid >> n & 1)) one(unsigned(l.host[n]));
+        if (l.nz) one(l.nz);
+        if (l.x && l.x != l.nz) one(l.x);
+    }
+    void flushFlags(Asm& a, Live& l) const {
+        auto bit = [&](unsigned f, unsigned b, bool inv, uint32_t off) {
+            if (inv) { a.mvnW(13, f); a.ubfxW(13, 13, b, 1); } else a.ubfxW(13, f, b, 1);
+            strHot(a, L_, 13, off, 1);
+        };
+        need(l.nz); need(l.x);
+        if (l.nz) {
+            bit(l.nz, 31, false, L_.srN);
+            bit(l.nz, 30, false, L_.srZ);
+            if (l.kind == Live::Logic) { strHot(a, L_, 31, L_.srV, 1); strHot(a, L_, 31, L_.srC, 1); }
+            else { bit(l.nz, 28, false, L_.srV); bit(l.nz, 29, l.kind == Live::Sub, L_.srC); }
+        }
+        if (l.x) bit(l.x, 29, l.xInv, L_.srX);
+        l.nz = l.x = 0;
+    }
+    void flushState(Asm& a, Live& l) const {
+        for (unsigned n = 0; n < 16; n++)
+            if (l.dirty >> n & 1) strHot(a, L_, unsigned(l.host[n]), L_.r + 4 * n, 4);
+        l.dirty = 0;
+        flushFlags(a, l);
+    }
+    // Memory and the run's own registers as the exact copy has them
+    void settle(Asm& a, Live& l) const {
+        if (!l.on) return;
+        flushState(a, l);
+        if (l.owed) a.addImmX(28, 28, unsigned(l.owed));
+        if constexpr (!G::kICache) a.movW(22, 0);   // (the fast copy runs on a full-width port only)
+        l = Live{};
+        l.on = true;
+    }
+    // A new pack of flags in `f`: whoever set one nothing read is gone
+    void packing(Asm& a, unsigned f, bool setsX) const {
+        for (const unsigned r : {kFlagsX, kFlags}) {
+            const unsigned k = flagIdx(r);
+            if (r != f && v_.x == r && !setsX) continue;
+            if (setAt_[k] != kNone && !needed_[k]) a.makeNop(setAt_[k]);
+            setAt_[k] = kNone;
+            needed_[k] = false;
+        }
+    }
+    void capture(Asm& a, typename Live::Kind kind, bool setsX) const {
+        const unsigned f = setsX ? kFlagsX : kFlags, k = flagIdx(f);
+        packing(a, f, setsX);
+        setAt_[k] = a.here();
+        a.mrsNzcv(f);
+        v_.nz = uint8_t(f); v_.kind = kind;
+        if (setsX) { v_.x = uint8_t(f); v_.xInv = kind == Live::Sub; }
+        v_.hostAt = a.flagSerial();
+    }
+    void ldX(Asm& a, unsigned w) const {
+        if (!v_.x) { ldrHot(a, L_, w, L_.srX, 1); return; }
+        need(v_.x);
+        if (v_.xInv) { a.mvnW(w, v_.x); a.ubfxW(w, w, 29, 1); } else a.ubfxW(w, v_.x, 29, 1);
+    }
+    // Z alone, from w`w` (0 or 1)
+    void flagZ(Asm& a, unsigned w) const {
+        if (!v_.nz) { strHot(a, L_, w, L_.srZ, 1); return; }
+        need(v_.nz);
+        if (v_.nz != kFlags) { a.movRegW(kFlags, v_.nz); setAt_[1] = kNone; v_.nz = kFlags; }
+        a.bfiW(kFlags, w, 30, 1);
+        v_.hostAt = ~0u;
+    }
+    bool condHot(Asm& a, int cc, int yes) const {
+        if (!v_.nz || cc < 2) return false;
+        static constexpr uint8_t kSame[16] = {14, 15, 8, 9, 2, 3, 1, 0, 7, 6, 5, 4, 10, 11, 12, 13};
+        unsigned c = kSame[cc];
+        if (v_.kind != Live::Sub) {
+            if (cc == 4 || cc == 5) c ^= 1;
+            if (cc == 2 || cc == 3) {
+                if (v_.kind == Live::Logic) c = cc == 2 ? 1 : 0;
+                else {
+                    need(v_.nz);
+                    a.ubfxW(9, v_.nz, 29, 2);
+                    if (cc == 2) a.cbzW(9, yes); else a.cbnzW(9, yes);
+                    return true;
+                }
+            }
+        }
+        if (v_.hostAt != a.flagSerial()) { need(v_.nz); a.msrNzcv(v_.nz); v_.hostAt = a.flagSerial(); }
+        a.bCond(typename Asm::Cond(c), yes);
+        return true;
+    }
+
     // A stub: the label a branch takes, what it does there, and its post
-    struct Stub { int label; StubKind kind; Post post; int resume = -1; };
+    // (`cross`: the instruction of the exact copy it goes to instead)
+    struct Stub { int label; StubKind kind; Post post; int resume = -1; Live live{}; int cross = -1; };
     static void ldrHot(Asm& a, const CpuSeam::PomNativeLayout& L, unsigned rt, uint32_t off, int bytes) {
         const uint32_t o = off - L.clock;
         if (bytes == 1) a.ldrB(rt, 20, o); else if (bytes == 2) a.ldrH(rt, 20, o);
@@ -57,14 +206,34 @@
     }
 
     // The register file
-    void ldR(Asm& a, unsigned wt, unsigned n) const { ldrHot(a, L_, wt, L_.r + 4 * n, 4); }
-    void stR(Asm& a, unsigned wt, unsigned n) const { strHot(a, L_, wt, L_.r + 4 * n, 4); }
+    void ldR(Asm& a, unsigned wt, unsigned n) const {
+        uses_[n]++;
+        if (cached(n)) a.movRegW(wt, hostOf(a, n)); else ldrHot(a, L_, wt, L_.r + 4 * n, 4);
+    }
+    void stR(Asm& a, unsigned wt, unsigned n) const {
+        uses_[n]++; written_ |= uint16_t(1u << n);
+        if (!cached(n)) { strHot(a, L_, wt, L_.r + 4 * n, 4); return; }
+        a.movRegW(unsigned(v_.host[n]), wt);
+        v_.valid |= uint16_t(1u << n); v_.dirty |= uint16_t(1u << n);
+    }
+    // ... to read: where it is, else in w`wt`
+    unsigned rd(Asm& a, unsigned wt, unsigned n) const {
+        if (cached(n)) { uses_[n]++; return hostOf(a, n); }
+        ldR(a, wt, n);
+        return wt;
+    }
     void ldD(Asm& a, unsigned wt, unsigned n) const { ldR(a, wt, n); }
     void ldA(Asm& a, unsigned wt, unsigned n) const { ldR(a, wt, 8 + n); }
     void stA(Asm& a, unsigned wt, unsigned n) const { stR(a, wt, 8 + n); }
     // writeD<S>: the operand's bytes, the rest kept
     void writeD(Asm& a, unsigned n, int size, unsigned wv) const {
         if (size == 4) { stR(a, wv, n); return; }
+        if (cached(n)) {
+            uses_[n]++; written_ |= uint16_t(1u << n);
+            a.bfiW(hostOf(a, n), wv, 0, unsigned(8 * size));
+            v_.dirty |= uint16_t(1u << n);
+            return;
+        }
         ldR(a, 12, n);
         a.bfiW(12, wv, 0, unsigned(8 * size));
         stR(a, 12, n);
@@ -78,6 +247,7 @@
     void moveFlags(Asm& a, int size, unsigned wv) const {
         if (size == 4) a.andsW(31, wv, wv);
         else { a.lslW(13, wv, unsigned(32 - 8 * size)); a.andsW(31, 13, 13); }
+        if (v_.on) { capture(a, Live::Logic, false); return; }
         flagCond(a, L_.srN, Asm::MI);
         flagCond(a, L_.srZ, Asm::EQ);
         flag(a, L_.srV, 31);
@@ -86,16 +256,28 @@
     void moveFlagsConst(Asm& a, int size, uint32_t v) const {
         const uint32_t m = size == 1 ? 0xFFu : size == 2 ? 0xFFFFu : 0xFFFFFFFFu;
         const uint32_t msb = size == 1 ? 0x80u : size == 2 ? 0x8000u : 0x80000000u;
+        if (v_.on) {
+            packing(a, kFlags, false);
+            setAt_[1] = a.here();
+            a.movHighW(kFlags, ((v & msb) ? 0x8000u : 0u) | ((v & m) ? 0u : 0x4000u));
+            v_.nz = kFlags; v_.kind = Live::Logic; v_.hostAt = ~0u;
+            return;
+        }
         flagConst(a, L_.srN, (v & msb) != 0);
         flagConst(a, L_.srZ, (v & m) == 0);
         flag(a, L_.srV, 31);
         flag(a, L_.srC, 31);
     }
-    // addsub<S> (x: also X) or cmp<S>: src w9, dst w10; the result in w11
-    void arith(Asm& a, int size, bool sub, bool x, bool keep) const {
+    // addsub<S> (x: also X) or cmp<S>: src w9, dst w10 (or where said); the result in w11
+    void arith(Asm& a, int size, bool sub, bool x, bool keep, unsigned src = 9, unsigned dst = 10) const {
         const unsigned sh = unsigned(32 - 8 * size);
-        if (sh) { a.lslW(9, 9, sh); a.lslW(10, 10, sh); }
-        if (sub) a.subsW(11, 10, 9); else a.addsW(11, 10, 9);
+        if (sh) { a.lslW(9, src, sh); a.lslW(10, dst, sh); src = 9; dst = 10; }
+        if (sub) a.subsW(11, dst, src); else a.addsW(11, dst, src);
+        if (v_.on) {
+            capture(a, sub ? Live::Sub : Live::Add, x);
+            if (keep && sh) a.lsrW(11, 11, sh);
+            return;
+        }
         flagCond(a, L_.srN, Asm::MI);
         flagCond(a, L_.srZ, Asm::EQ);
         flagCond(a, L_.srV, Asm::VS);
@@ -106,6 +288,7 @@
     }
     // evalCond: branch to `yes` when condition cc holds
     void cond(Asm& a, int cc, int yes) const {
+        if (v_.on && condHot(a, cc, yes)) return;
         auto ld = [&](unsigned w, uint32_t off) { ldrHot(a, L_, w, off, 1); };
         switch (cc) {
             case 0: a.b(yes); return;
@@ -149,7 +332,7 @@
         const bool rol = type == 3 || (type == 0 && left);
         const unsigned cycles = byReg ? (rol ? 8 : 6) : type == 1 ? 4 : rol ? 8 : type == 2 ? 12 : 6;
         bool v = false;
-        if (byReg) { ldD(a, 9, op >> 9 & 7); a.ubfxW(9, 9, 0, 6); }
+        if (byReg) a.ubfxW(9, rd(a, 9, op >> 9 & 7), 0, 6);
         ldD(a, 10, dn);
         if (type == 3) {
             if (size == 1) { a.bfiW(10, 10, 8, 8); }
@@ -165,7 +348,7 @@
         } else if (type == 2) {
             // X above the operand: a rotation of bits + 1
             if (size < 4) a.ubfxW(10, 10, 0, bits);
-            ldrHot(a, L_, 9, L_.srX, 1);
+            ldX(a, 9);
             a.addXlsl(10, 10, 9, bits);
             if (left) { a.lslX(11, 10, cnt); a.lsrX(12, 10, bits + 1 - cnt); }
             else { a.lsrX(11, 10, cnt); a.lslX(12, 10, bits + 1 - cnt); }
@@ -194,6 +377,24 @@
             }
         }
         if (byReg) a.addXuxtw(28, 28, 9);
+        if (v_.on) {
+            v_.owed += int(cycles);
+            const bool setsX = type == 2 || (type < 2 && !byReg);
+            if (type < 2 && byReg) {
+                ldX(a, 10);
+                a.cmpImmW(9, 0); a.cselW(10, 12, 10, Asm::NE);
+                flag(a, L_.srX, 10);
+                v_.x = 0;
+            }
+            if (size == 4) a.andsW(31, 11, 11); else { a.lslW(10, 11, 32 - bits); a.andsW(31, 10, 10); }
+            capture(a, Live::Add, setsX);
+            need(v_.nz);
+            a.bfiW(v_.nz, 12, 29, 1);
+            if (v) a.bfiW(v_.nz, 13, 28, 1);
+            v_.hostAt = ~0u;
+            writeD(a, dn, size, 11);
+            return true;
+        }
         a.addImmX(28, 28, cycles);
         if (v) flag(a, L_.srV, 13); else flag(a, L_.srV, 31);
         flag(a, L_.srC, 12);
@@ -219,49 +420,48 @@
                 moveFlagsConst(a, 1, uint32_t(d.imm));
                 return true;
             case Op::MoveDD:
-                ldR(a, 9, d.ry); moveFlags(a, sz, 9); writeD(a, d.rx, sz, 9);
+                { const unsigned r = rd(a, 9, d.ry); moveFlags(a, sz, r); writeD(a, d.rx, sz, r); }
                 return true;
             case Op::MoveaR:
                 ldR(a, 9, d.ry); if (sz == 2) a.sxtH(9, 9); stA(a, 9, d.rx);
                 return true;
             case Op::AddqD: case Op::SubqD:
-                a.movW(9, uint32_t(d.imm)); ldD(a, 10, d.ry);
-                arith(a, sz, d.op == Op::SubqD, true, true); writeD(a, d.ry, sz, 11);
+                a.movW(9, uint32_t(d.imm));
+                arith(a, sz, d.op == Op::SubqD, true, true, 9, rd(a, 10, d.ry)); writeD(a, d.ry, sz, 11);
                 return true;
             case Op::AddqA: case Op::SubqA:
-                ldA(a, 9, d.ry);
-                if (d.op == Op::AddqA) a.addImmW(9, 9, unsigned(d.imm)); else a.subImmW(9, 9, unsigned(d.imm));
-                stA(a, 9, d.ry);
+                bumpA(a, d.ry, d.op == Op::AddqA ? d.imm : -d.imm);
                 return true;
             case Op::TstD:
-                ldD(a, 9, d.ry); moveFlags(a, sz, 9);
+                moveFlags(a, sz, rd(a, 9, d.ry));
                 return true;
             case Op::AddR: case Op::SubR:
-                ldR(a, 9, d.ry); ldD(a, 10, d.rx);
-                arith(a, sz, d.op == Op::SubR, true, true); writeD(a, d.rx, sz, 11);
+                arith(a, sz, d.op == Op::SubR, true, true, rd(a, 9, d.ry), rd(a, 10, d.rx)); writeD(a, d.rx, sz, 11);
                 return true;
             case Op::CmpR:
-                ldR(a, 9, d.ry); ldD(a, 10, d.rx); arith(a, sz, true, false, false);
+                arith(a, sz, true, false, false, rd(a, 9, d.ry), rd(a, 10, d.rx));
                 return true;
             case Op::AndR: case Op::OrR:
-                ldD(a, 9, d.ry); ldD(a, 10, d.rx);
-                if (d.op == Op::AndR) a.andW(9, 9, 10); else a.orrW(9, 9, 10);
+                if (const unsigned y = rd(a, 9, d.ry), x = rd(a, 10, d.rx); d.op == Op::AndR) a.andW(9, y, x); else a.orrW(9, y, x);
                 moveFlags(a, sz, 9); writeD(a, d.rx, sz, 9);
                 return true;
             case Op::EorR:
-                ldD(a, 9, d.rx); ldD(a, 10, d.ry); a.eorW(9, 9, 10);
+                { const unsigned x = rd(a, 9, d.rx), y = rd(a, 10, d.ry); a.eorW(9, x, y); }
                 moveFlags(a, sz, 9); writeD(a, d.ry, sz, 9);
                 return true;
             case Op::AddaR: case Op::SubaR:
-                if (d.sub) a.movW(9, immA(s, it)); else { ldR(a, 9, d.ry); if (sz == 2) a.sxtH(9, 9); }
-                ldA(a, 10, d.rx);
-                if (d.op == Op::AddaR) a.addW(10, 10, 9); else a.subW(10, 10, 9);
-                stA(a, 10, d.rx);
+                {
+                    const unsigned y = operandA(a, s, it);
+                    const unsigned x = rd(a, 10, 8 + d.rx), to = cached(8 + d.rx) ? x : 10;
+                    if (d.op == Op::AddaR) a.addW(to, x, y); else a.subW(to, x, y);
+                    if (to == 10) stA(a, 10, d.rx); else madeA(d.rx);
+                }
                 return true;
             case Op::CmpaR:
-                if (d.sub) a.movW(9, immA(s, it)); else { ldR(a, 9, d.ry); if (sz == 2) a.sxtH(9, 9); }
-                ldA(a, 10, d.rx);
-                arith(a, 4, true, false, false);
+                {
+                    const unsigned y = operandA(a, s, it);
+                    arith(a, 4, true, false, false, y, rd(a, 10, 8 + d.rx));
+                }
                 return true;
             case Op::ExtW:
                 ldD(a, 9, d.ry); a.sxtB(9, 9); writeD(a, d.ry, 2, 9); moveFlags(a, 2, 9);
@@ -329,7 +529,7 @@
                 a.ldrLiteralX(9, reinterpret_cast<uint64_t>(&bitfieldHelper));
                 a.blr(9);
                 a.addXuxtw(28, 28, 0);
-                if (!G::kICache) a.subX(28, 28, 22);   // its last prefetch's narrow-port penalty is not charged (runBitField)
+                if (!G::kICache && !v_.on) a.subX(28, 28, 22);   // its last prefetch's narrow-port penalty is not charged (runBitField)
                 return true;
             case Op::LeaG:
                 formEa(a, s, d.mode, d.an, it.firstExt, 4, 11);
@@ -376,7 +576,7 @@
                 ldD(a, 9, d.ry);
                 a.lsrVarW(11, 9, 10); a.movW(12, 1); a.andW(11, 11, 12);
                 a.eorW(11, 11, 12);   // z
-                flag(a, L_.srZ, 11);
+                flagZ(a, 11);
                 if (d.sub) {
                     a.lslVarW(12, 12, 10);   // 1 << bit
                     if (d.sub == 1) a.eorW(9, 9, 12);
@@ -389,6 +589,24 @@
             default:
                 return false;
         }
+    }
+    // The source of ADDA, SUBA and CMPA from a register or an immediate
+    unsigned operandA(Asm& a, const Run& s, const Item& it) const {
+        if (it.d.sub) { a.movW(9, immA(s, it)); return 9; }
+        const unsigned r = rd(a, 9, it.d.ry);
+        if (it.d.size == 4) return r;
+        a.sxtH(9, r);
+        return 9;
+    }
+    // An's host register was written in place
+    void madeA(unsigned n) const {
+        n += 8;
+        uses_[n]++; written_ |= uint16_t(1u << n); v_.dirty |= uint16_t(1u << n);
+    }
+    void bumpA(Asm& a, unsigned n, int by) const {
+        const unsigned r = rd(a, 10, 8 + n), to = cached(8 + n) ? r : 10;
+        if (by >= 0) a.addImmW(to, r, unsigned(by)); else a.subImmW(to, r, unsigned(-by));
+        if (to == 10) stA(a, 10, n); else madeA(n);
     }
 
     // The address a native mode forms (computeEA<C68020>), into w1; no
@@ -405,8 +623,15 @@
         const uint32_t extAt = s.base + 2u * e;
         switch (mode) {
             case 2: case 3: ldA(a, rd, an); break;
-            case 4: ldA(a, rd, an); a.subImmW(rd, rd, step); break;
-            case 5: ldA(a, rd, an); a.movW(9, uint32_t(int32_t(int16_t(word(s, e))))); a.addW(rd, rd, 9); break;
+            case 4: a.subImmW(rd, this->rd(a, rd, 8 + an), step); break;
+            case 5: {
+                const int32_t by = int16_t(word(s, e));
+                const unsigned r = this->rd(a, rd, 8 + an);
+                if (by >= 0 && by < 4096) a.addImmW(rd, r, unsigned(by));
+                else if (by < 0 && by > -4096) a.subImmW(rd, r, unsigned(-by));
+                else { a.movW(9, uint32_t(by)); a.addW(rd, r, 9); }
+                break;
+            }
             case 7: a.movW(rd, uint32_t(int32_t(int16_t(word(s, e))))); break;
             case 8: a.movW(rd, uint32_t(word(s, e)) << 16 | word(s, e + 1)); break;
             case 9: a.movW(rd, extAt + uint32_t(int32_t(int16_t(word(s, e))))); break;
@@ -428,10 +653,7 @@
         return d.op == Op::BtstImM ? 1u : d.op == Op::CmpiM ? (d.size == 4 ? 2u : 1u) : 0u;
     }
     void stepAn(Asm& a, const DirectInstr& d, uint32_t step) const {
-        if (d.mode != 3 && d.mode != 4) return;
-        ldA(a, 10, d.an);
-        if (d.mode == 3) a.addImmW(10, 10, step); else a.subImmW(10, 10, step);
-        stA(a, 10, d.an);
+        if (d.mode == 3 || d.mode == 4) bumpA(a, d.an, d.mode == 3 ? int(step) : -int(step));
     }
     // The probe of [w1, w1 + span), x0 its host byte, else to refuseL with
     // nothing changed. The TLB, inline: an even address (above a byte) on
@@ -456,19 +678,21 @@
         a.ldrX(5, 4, at + uint32_t(offsetof(TlbEntry, delta))); a.addXuxtw(0, 5, 1);
         // The out-of-line probe: after the run's stubs (emitCold()), off
         // the lines the hits run through
-        cold_.push_back(ColdProbe{miss, hit, refuseL, span, write, helper});
+        cold_.push_back(ColdProbe{miss, hit, refuseL, span, write, helper, v_});
         a.bind(hit);
         dataCycles(a, cycles);
     }
-    struct ColdProbe { int miss, hit, refuse; unsigned span; bool write; uint64_t helper; };
+    struct ColdProbe { int miss, hit, refuse; unsigned span; bool write; uint64_t helper; Live live; };
     mutable std::vector<ColdProbe> cold_;
-    static void emitCold(Asm& a, const ColdProbe& c) {
+    void emitCold(Asm& a, const ColdProbe& c) const {
         a.bind(c.miss);
+        keepLive(a, c.live, true);
         a.movRegX(0, 19);
         a.movW(2, c.span);
         a.movW(3, c.write ? 1u : 0u);
         a.ldrLiteralX(9, c.helper);
         a.blr(9);
+        keepLive(a, c.live, false);
         a.cbzX(0, c.refuse);
         a.b(c.hit);
     }
@@ -554,8 +778,8 @@
         probeInto(a, unsigned(sz), true, 0, reinterpret_cast<uint64_t>(&spanProbe), refuseL);
         smcCheck(a, s, unsigned(sz), refuseL);
         dataCycles(a, 2);
-        a.ldrX(2, 31, kScratch);
-        loadBE(a, 9, 2, 0, sz);
+        a.ldrX(3, 31, kScratch);
+        loadBE(a, 9, 3, 0, sz);
         stepAn(a, d, sstep);
         // writeBuffer: the operand's (its high word for a long), the low
         // word for -(An); abs.L's path sets none
@@ -640,8 +864,8 @@
         probeInto(a, 16, true, 0, reinterpret_cast<uint64_t>(&spanProbe), refuseL);
         smcCheck(a, s, 16, refuseL);
         dataCycles(a, 8);
-        a.ldrX(2, 31, kScratch);
-        a.ldpX(9, 10, 2, 0);
+        a.ldrX(3, 31, kScratch);
+        a.ldpX(9, 10, 3, 0);
         a.stpX(9, 10, 0, 0);
         if (ax != ay) { ldA(a, 9, ax); a.addImmW(9, 9, 16); stA(a, 9, ax); }
         ldA(a, 9, ay); a.addImmW(9, 9, 16); stA(a, 9, ay);
@@ -767,18 +991,17 @@
             case Op::LdMove: moveFlags(a, sz, 9); writeD(a, d.rx, sz, 9); return true;
             case Op::LdMovea: if (sz == 2) a.sxtH(9, 9); stA(a, 9, d.rx); return true;
             case Op::LdTst: moveFlags(a, sz, 9); return true;
-            case Op::LdCmp: ldD(a, 10, d.rx); arith(a, sz, true, false, false); return true;
+            case Op::LdCmp: arith(a, sz, true, false, false, 9, rd(a, 10, d.rx)); return true;
             case Op::LdAdd: case Op::LdSub:
-                ldD(a, 10, d.rx); arith(a, sz, d.op == Op::LdSub, true, true); writeD(a, d.rx, sz, 11);
+                arith(a, sz, d.op == Op::LdSub, true, true, 9, rd(a, 10, d.rx)); writeD(a, d.rx, sz, 11);
                 return true;
             case Op::LdAnd: case Op::LdOr:
-                ldD(a, 10, d.rx);
-                if (d.op == Op::LdAnd) a.andW(9, 9, 10); else a.orrW(9, 9, 10);
+                if (const unsigned x = rd(a, 10, d.rx); d.op == Op::LdAnd) a.andW(9, 9, x); else a.orrW(9, 9, x);
                 moveFlags(a, sz, 9); writeD(a, d.rx, sz, 9);
                 return true;
             case Op::CmpaM:
                 if (sz == 2) a.sxtH(9, 9);
-                ldA(a, 10, d.rx); arith(a, 4, true, false, false);
+                arith(a, 4, true, false, false, 9, rd(a, 10, 8 + d.rx));
                 return true;
             case Op::CmpiM: {
                 // cmp<S>(imm, operand): the operand minus the immediate
@@ -793,7 +1016,7 @@
                 if (d.op == Op::BtstImM) a.movW(10, word(s, it.firstExt) & 7u);
                 else { ldD(a, 10, d.rx); a.movW(11, 7); a.andW(10, 10, 11); }
                 a.lsrVarW(11, 9, 10); a.movW(12, 1); a.andW(11, 11, 12); a.eorW(11, 11, 12);
-                flag(a, L_.srZ, 11);
+                flagZ(a, 11);
                 return true;
             default:
                 return false;
@@ -814,7 +1037,15 @@
     // prologue's): the tail finds which of the two was reached. (Without
     // the raise a run would only leave one instruction early at times: the
     // tail tests the clock itself.)
+    // The fast copy's segment has passed the limit's test: counted, for the
+    // segment's end.
     void charge(Asm& a, std::vector<Stub>& stubs, unsigned cycles, unsigned f, const Post& post) const {
+        if (v_.on) {
+            v_.owed += int(cycles);
+            if (post.pen && post.penConst) v_.owed += post.penK;
+            else if (G::kICache && post.pen) a.addX(28, 28, 22);
+            return;
+        }
         if (cycles) a.addImmX(28, 28, cycles);
         if constexpr (G::kICache) {
             if (post.pen) a.addX(28, 28, 22);   // what its misses cost
@@ -896,6 +1127,7 @@
         a.movRegX(2, 27);
         a.ldrLiteralX(9, fn);
         a.blr(9);
+        v_.valid = 0;
     }
     // JitBackendNativeFpu.inl: what the FPU instructions of a run rest on, else to `refuse`
     void fpGuard(Asm& a, int refuse) const {
@@ -926,13 +1158,19 @@
         // whether its fetches (falling through) left a penalty in w22
         Fetch fetch{(s.pc0 + 2) & ~3u, {}};
         std::vector<bool> pens(static_cast<size_t>(n));
+        std::vector<int> penK(static_cast<size_t>(n));   // ... the fast copy's, known here
+        bool hot = false;        // the fast copy is being emitted
+        std::vector<std::function<void()>> late;   // its ways out, after it
+        const int hotIn = a.label(), hotTop = a.label();
+        bool hasHot = false;
+        Live head{};             // the fast loop's state at its top
         Post backPost;   // 68030: after the loop's back edge
         std::vector<int> bodyL(static_cast<size_t>(n));
         for (int i = 0; i < n; i++) bodyL[size_t(i)] = a.label();
         const int ret0 = a.label();
 
         // Prologue
-        a.stpPreX(29, 30, 31, -128);   // [sp, #96..127]: the scratch, target and debt index slots
+        a.stpPreX(29, 30, 31, -kFrame);   // above the registers: the slots (kScratch ... kSave)
         a.stpX(19, 20, 31, 16); a.stpX(21, 22, 31, 32); a.stpX(23, 24, 31, 48);
         a.stpX(25, 26, 31, 64); a.stpX(27, 28, 31, 80);
         a.movRegX(19, 0);
@@ -955,7 +1193,7 @@
             a.cmpX(9, 10); a.cselX(24, 9, 10, Asm::LT);
             a.eorW(9, 24, 23); a.ubfxW(9, 9, 0, 1); a.addX(24, 24, 9);
             ldrHot(a, L_, 9, L_.accumulated, 4); a.addXsxtw(28, 23, 9);
-            if constexpr (G::kICache) a.strX(28, 31, kSumIn); else a.movRegX(25, 28);
+            a.strX(28, 31, kSumIn); a.strX(23, 31, kClock0);
             const int ok = a.label();
             a.cmpX(28, 23); a.bCond(Asm::GE, ok);
             a.movX(24, 0x8000000000000000ull);
@@ -980,7 +1218,7 @@
         auto linearPost = [&](int i) {
             const Item& it = items[size_t(i)];
             Post p;
-            p.pen = pens[size_t(i)];
+            p.pen = pens[size_t(i)]; p.penConst = hot; p.penK = penK[size_t(i)];
             if (it.follow) {
                 // a followed BRA: the state after it is the taken branch's
                 const uint32_t t = it.pc0 + 2 + (it.d.op == Op::BccB ? uint32_t(int32_t(int8_t(it.op & 0xFF)))
@@ -1003,29 +1241,173 @@
         // A refusal before item i: the state after item i - 1
         auto refuse = [&](int i, bool stale = false) {
             if (i > 0) {
-                Stub st{a.label(), StubKind::Exit, linearPost(i - 1)};
+                Stub st{a.label(), StubKind::Exit, linearPost(i - 1), -1, snap()};
                 st.post.stale = stale;
                 stubs.push_back(st);
                 return st.label;
             }
-            Stub st{a.label(), StubKind::Refuse0, Post{}};
+            Stub st{a.label(), StubKind::Refuse0, Post{}, -1, snap()};
+            st.post.pen = st.post.penConst = hot;
             st.post.stale = stale;
             stubs.push_back(st);
             return st.label;
         };
 
         // 68030: the reads the emitted lookup does not serve, after the run
-        struct ColdRead { int i, miss, have; Fetch before; };
+        struct ColdRead { int i, miss, have; Fetch before; Live live{}; };
         std::vector<ColdRead> coldReads;
+        auto exitTo = [&](const Post& p) {
+            Stub st{a.label(), StubKind::Exit, p, -1, snap()};
+            a.b(st.label);
+            stubs.push_back(st);
+        };
 
+        // ── The fast copy's side of pass() ──
+        // What item i may cost at most (0: it tests the limit itself)
+        auto bound = [&](int i) -> unsigned {
+            const Item& it = items[size_t(i)];
+            if (callOp(it.d.op)) return 0;
+            if (it.aux && fpAux(*it.aux) && it.d.op == Op::Aux) return 0;
+            if (terminator(it.d.op)) return 10u + (G::kICache ? 2 * s.cost : 0u);
+            if (it.d.op == Op::ShiftD) return 12u + 63u;
+            if (it.d.op == Op::BitFieldD) return 18u;
+            return cyclesOf(s, it) + unsigned(it.extra > 0 ? it.extra : 0);
+        };
+        unsigned room = 0;
+        // 68030: the longwords of the run's straight line, by cache line, the
+        // fast copy's first need of one proving all of its line's
+        struct Line { uint32_t block = 1; uint8_t valid = 0; };
+        std::array<Line, 16> lines{};
+        // The fetches of item i falling through, as the exact copy makes
+        // them: what is left to look up
+        auto fetchesOf = [&](Fetch& f, int i, auto&& want) {
+            const Item& it = items[size_t(i)];
+            Need need[3];
+            auto one = [&](uint32_t addr, unsigned words) { const unsigned k = plan(s, f, addr, words, need); want(need, k); };
+            if (callOp(it.d.op)) return;
+            if (it.follow) { f.latch = ~0u; one(items[size_t(i) + 1].pc0, 2); }
+            else if (terminator(it.d.op) && i == n - 1 && loop) { f.latch = ~0u; one(s.pc0, 2); }
+            else if (it.d.op == Op::Dbcc || (terminator(it.d.op) && it.d.imm == 0 && !it.aux)) return;
+            else if (it.srSet && it.aux && !it.aux->sub) { f.latch = ~0u; one(it.next, 2); }
+            else one(it.pc0 + 4, it.fetches);
+        };
+        // False where two longwords of the run share a place in the cache: it would never settle
+        auto steady = [&](Fetch& f) {
+            bool ok = true;
+            auto note = [&](const Need* need, unsigned k) {
+                for (unsigned j = 0; j < k; j++) {
+                    Line& l = lines[need[j].at >> 4 & 15];
+                    const uint32_t block = need[j].at & ~0xFFu;
+                    if (l.valid && l.block != block) ok = false;
+                    l.block = block; l.valid |= uint8_t(1u << (need[j].at >> 2 & 3));
+                }
+            };
+            for (int i = 0; i < n; i++) fetchesOf(f, i, note);
+            if (loop) for (int i = 0; i < n; i++) fetchesOf(f, i, [&](const Need*, unsigned k) { ok = ok && !k; });
+            return ok;
+        };
+        // The cache holds the longwords of line `k`, else to `no`
+        auto proveLine = [&](unsigned k, int no) {
+            if constexpr (G::kICache) {
+                const Line& l = lines[k];
+                uint32_t mask = 0;
+                for (unsigned j = 0; j < 4; j++) if (l.valid >> j & 1) mask |= 1u << 8 * j;
+                a.ldrW(9, 26, CpuSeam::PomICache030::kValid + 4 * k);
+                a.ldrW(10, 26, CpuSeam::PomICache030::kTags + 4 * k);
+                const int32_t delta = int32_t(l.block - (s.pc0 & ~0xFFu));
+                if (delta > 0) a.addImmW(11, 25, unsigned(delta)); else if (delta < 0) a.subImmW(11, 25, unsigned(-delta));
+                a.eorW(10, 10, delta ? 11 : 25);
+                a.movW(12, mask);
+                if (l.valid != 15) a.andW(9, 9, 12);
+                a.eorW(9, 9, 12); a.orrW(9, 9, 10);
+                for (unsigned j = 0; j < 4; j++) {
+                    if (!(l.valid >> j & 1)) continue;
+                    const uint32_t at = l.block + 16 * k + 4 * j;
+                    if (!(j & 1) && (l.valid >> j & 2)) {
+                        a.ldrX(10, 26, 16 * k + 4 * j);
+                        a.ldrLiteralX(11, uint64_t(longAt(s, at + 4)) << 32 | longAt(s, at));
+                        a.eorX(10, 10, 11); a.orrX(9, 9, 10);
+                        j++;
+                    } else {
+                        a.ldrW(10, 26, 16 * k + 4 * j); a.movW(11, longAt(s, at));
+                        a.eorW(10, 10, 11); a.orrX(9, 9, 10);
+                    }
+                }
+                a.cbnzX(9, no);
+            } else (void)k, (void)no;
+        };
+        auto proved = [&](unsigned k) {
+            if constexpr (G::kICache) {
+                auto& l = fetch.line[k];
+                if (l.block != lines[k].block) l = {lines[k].block, 0};
+                l.valid |= lines[k].valid;
+            } else (void)k;
+        };
+        // To the same instruction of the exact copy
+        auto crossing = [&](int i) {
+            Stub st{a.label(), StubKind::Exit, i ? linearPost(i - 1) : Post{}, -1, snap(), bodyL[size_t(i)]};
+            if (!i || !st.post.pen) { st.post.pen = st.post.penConst = true; st.post.penK = 0; }
+            stubs.push_back(st);
+            return st.label;
+        };
+        // What an exit owes is paid here, in line
+        auto leaving = [&] { settle(a, v_); };
+        // The loop's way back: the state its top expects
+        auto backEdge = [&](unsigned cycles) {
+            v_.owed += int(cycles);
+            a.addImmX(28, 28, unsigned(v_.owed)); v_.owed = 0;
+            a.addImmW(21, 21, 1);
+            for (unsigned r = 0; r < 16; r++) if (head.host[r] >= 0) hostOf(a, r);
+            if (v_.kind == Live::Logic) v_.kind = Live::Add;   // (on the way in, V and C are any)
+            if (v_.nz && v_.nz == v_.x) { need(v_.x); a.movRegW(kFlags, v_.nz); setAt_[1] = kNone; v_.nz = kFlags; }
+            need(v_.nz); need(v_.x);
+            a.b(hotTop);
+        };
+
+        auto pass = [&]() -> bool {
+        dcyc_ = 0; fpKnown = false; room = 0;
         for (int i = 0; i < n; i++) {
             const Item& it = items[size_t(i)];
             const DirectInstr& d = it.d;
+            bool outside = false;
             // charge()'s premise: 2 cycles at least (a shift's and a bit
             // field's come from their helpers: 6 and more)
             const bool fp = it.aux && fpAux(*it.aux);   // (no cycle, no charge())
             if (d.op != Op::ShiftD && d.op != Op::BitFieldD && !terminator(d.op) && !fp && cyclesOf(s, it) < 2) return false;
-            a.bind(bodyL[size_t(i)]);
+            if (hot) {
+                if (i == 0) a.bind(hotTop);
+                if (v_.owed > 2000) { a.addImmX(28, 28, unsigned(v_.owed)); v_.owed = 0; }
+                if (const unsigned most = bound(i); most > room) {
+                    for (int j = i; j < n && (j == i || room < 200); j++) {
+                        const unsigned b = bound(j);
+                        if (!b && callOp(items[size_t(j)].d.op)) break;
+                        room = j == i ? b : room + b;
+                    }
+                    a.addImmX(11, 28, unsigned(v_.owed) + room);
+                    a.cmpX(11, 24);
+                    a.bCond(Asm::GE, crossing(i));
+                }
+                room -= bound(i);
+                if constexpr (G::kICache) {
+                    if (!loop) {
+                        Fetch f = fetch;
+                        uint32_t want = 0;
+                        fetchesOf(f, i, [&](const Need* need, unsigned k) { for (unsigned j = 0; j < k; j++) want |= 1u << (need[j].at >> 4 & 15); });
+                        if (want) {
+                            const int no = crossing(i);
+                            for (unsigned k = 0; k < 16; k++) if (want >> k & 1) { proveLine(k, no); proved(k); }
+                        }
+                    }
+                }
+                // What C++ makes, it makes on the guest's own registers; a
+                // call is the exact copy's
+                if (callOp(d.op)) { leaving(); v_ = Live{}; }
+                else if (d.op == Op::Aux || d.op == Op::BitFieldD || (d.op == Op::ShiftD && (it.op & 0x38) == 0x30) ||
+                         (G::kICache && (d.op == Op::MovemLoad || d.op == Op::MovemStore))) { flushState(a, v_); outside = true; }
+                else if (d.op == Op::MoveSrD) flushFlags(a, v_);
+            } else a.bind(bodyL[size_t(i)]);
+            // (after it: nothing of the guest's is in a register)
+            struct After { const bool& on; Live& l; ~After() { if (on) l.valid = 0; } } after{outside, v_};
             if (fp && !fpKnown) { fpGuard(a, refuse(i)); fpKnown = true; }
             if (d.op == Op::Aux) {
                 const uint64_t proof = fp ? reinterpret_cast<uint64_t>(&fpProof) : reinterpret_cast<uint64_t>(&auxProof);
@@ -1040,7 +1422,8 @@
                     if (refill) fetch.latch = ~0u;
                     bool pen = fetches(a, s, fetch, refill ? it.next : it.pc0 + 4, refill ? 2 : it.fetches,
                                        [&] { return refuse(i, true); });
-                    if (it.extra) {
+                    if (it.extra && hot) { penK[size_t(i)] = it.extra; pen = true; }
+                    else if (it.extra) {
                         if (!pen) a.movX(22, uint64_t(int64_t(it.extra)));
                         else if (it.extra > 0) a.addImmX(22, 22, unsigned(it.extra));
                         else a.subImmX(22, 22, unsigned(-it.extra));
@@ -1053,7 +1436,7 @@
                 if (it.aux->kind == Aux::Kind::FpCtrl) fpKnown = false;
                 Post p = linearPost(i);
                 if (!fp) charge(a, stubs, d.cycles + (G::kICache ? 0u : unsigned(it.extra)), it.fetches, p);
-                if (i == n - 1) { Stub st{a.label(), StubKind::Exit, p}; a.b(st.label); stubs.push_back(st); }
+                if (i == n - 1) exitTo(p);
                 continue;
             }
             // 68030: every fetch of an instruction is proved, then made,
@@ -1066,7 +1449,7 @@
                     p.pen = p.dynamic = true;
                     call030(a, s, it, fetch, refuse(i), staleL);
                     charge(a, stubs, it.aux ? d.cycles : cycles030(d), 2, p);
-                    Stub st{a.label(), StubKind::Exit, p}; a.b(st.label); stubs.push_back(st);
+                    exitTo(p);
                     continue;
                 }
                 if (storeOp(d.op) || d.op == Op::Unlk || d.op == Op::MovemLoad) {
@@ -1075,7 +1458,7 @@
                     pens[size_t(i)] = pen;
                     Post p = linearPost(i);
                     charge(a, stubs, cyclesOf(s, it), it.fetches, p);
-                    if (i == n - 1) { Stub st{a.label(), StubKind::Exit, p}; a.b(st.label); stubs.push_back(st); }
+                    if (i == n - 1) exitTo(p);
                     continue;
                 }
                 // privileged: the trap is Moira's
@@ -1085,13 +1468,14 @@
                 if (memoryOp(d.op)) {
                     // The operand first, nothing changed yet (in w17, which
                     // fetches() leaves alone), then the fetches
-                    const ColdRead c{i, a.label(), a.label(), fetch};
+                    ColdRead c{i, a.label(), a.label(), fetch};
                     readHit(a, s, it, c.miss);
+                    c.live = v_;
                     a.bind(c.have);
                     coldReads.push_back(c);
                 }
             bool charged = true;   // BFxxx Dn
-            if (d.op == Op::BitFieldD) {
+            if (d.op == Op::BitFieldD && !hot) {
                 const unsigned reach = bitfieldReach(s, fetch, it, charged);
                 if (reach) { a.addImmX(11, 28, reach); a.cmpX(11, 24); a.bCond(Asm::GE, refuse(i)); }
                 else a.b(refuse(i));
@@ -1102,12 +1486,13 @@
                 if (!(d.op == Op::Move16 ? move16Body(a, s, it, refuse(i)) : stackBody(a, s, it, refuse(i)))) return false;
                 Post p = linearPost(i);
                 charge(a, stubs, d.cycles, it.fetches, p);
-                if (i == n - 1) { Stub st{a.label(), StubKind::Exit, p}; a.b(st.label); stubs.push_back(st); }
+                if (i == n - 1) exitTo(p);
                 continue;
             }
             if (G::kICache && memoryOp(d.op)) {
                 // Moira::cmpEaAdjustment030(): a cycle less, in the penalty
-                if (compareLess(d)) {
+                if (compareLess(d) && hot) { penK[size_t(i)] = -1; pens[size_t(i)] = true; }
+                else if (compareLess(d)) {
                     if (pens[size_t(i)]) a.subImmX(22, 22, 1); else a.movX(22, ~0ull);
                     pens[size_t(i)] = true;
                 }
@@ -1115,7 +1500,7 @@
                 if (!loadBody(a, s, it, readStep(d))) return false;
                 Post p = linearPost(i);
                 charge(a, stubs, cyclesOf(s, it), it.fetches, p);
-                if (i == n - 1) { Stub st{a.label(), StubKind::Exit, p}; a.b(st.label); stubs.push_back(st); }
+                if (i == n - 1) exitTo(p);
                 continue;
             }
             if (memoryOp(d.op)) {
@@ -1126,7 +1511,7 @@
                 if (!ok) return false;
                 Post p = linearPost(i);
                 charge(a, stubs, cyclesOf(s, it), it.fetches, p);
-                if (i == n - 1) { Stub st{a.label(), StubKind::Exit, p}; a.b(st.label); stubs.push_back(st); }
+                if (i == n - 1) exitTo(p);
                 continue;
             }
             if (callOp(d.op)) {
@@ -1226,7 +1611,7 @@
                 p.cumD = dcyc_;
                 p.links = true;
                 charge(a, stubs, d.cycles + unsigned(it.extra), p.f, p);
-                Stub st{a.label(), StubKind::Exit, p}; a.b(st.label); stubs.push_back(st);
+                exitTo(p);
                 continue;
             }
             if (!G::kICache && d.op == Op::MoveSrD) {
@@ -1240,7 +1625,7 @@
                     if (d.op == Op::BitFieldD && pens[size_t(i)] && !charged) a.subX(28, 28, 22);   // (charge() adds it)
                 Post p = linearPost(i);
                 charge(a, stubs, d.cycles, it.fetches, p);
-                if (i == n - 1) { Stub st{a.label(), StubKind::Exit, p}; a.b(st.label); stubs.push_back(st); }
+                if (i == n - 1) exitTo(p);
                 continue;
             }
             if (it.follow) {
@@ -1256,6 +1641,7 @@
             // Bcc, BRA, DBcc: taken, the run's loop when it is the last item
             // and goes back to the start, else an exit; Bcc not taken goes on
             const bool last = i == n - 1, back = last && loop;
+            pens[size_t(i)] = hot ? false : bool(pens[size_t(i)]);
             const uint32_t target = d.op == Op::BccB ? it.pc0 + 2 + uint32_t(int32_t(int8_t(it.op & 0xFF)))
                                                      : it.pc0 + 2 + uint32_t(int32_t(int16_t(word(s, it.firstExt))));
             const unsigned cumBefore = it.cumF - it.fetches;
@@ -1289,12 +1675,105 @@
                 if (!fp) charge(a, stubs, cycles, 2, taken);
                 if (back) {
                     a.addImmW(21, 21, 1);
-                    a.b(bodyL[0]);
-                } else {
-                    Stub st{a.label(), StubKind::Exit, taken}; a.b(st.label); stubs.push_back(st);
-                }
+                    // (w22, a miss at the back edge, is the next refusal's)
+                    if (hasHot && G::kICache && taken.pen) a.cbnzW(22, bodyL[0]);
+                    a.b(hasHot ? hotIn : bodyL[0]);
+                } else exitTo(taken);
             };
             if (back) loopF = taken.cumF;
+            if (hot) {
+                // The ways out come after the fast copy's straight line, from
+                // the state (and the count of data cycles) here
+                auto later = [&](int from, std::function<void()> f) {
+                    late.push_back([&a, this, from, f = std::move(f), live = snap(), dcyc = dcyc_] {
+                        const unsigned keep = dcyc_;
+                        dcyc_ = dcyc;
+                        v_ = live;
+                        a.bind(from);
+                        f();
+                        dcyc_ = keep;
+                    });
+                };
+                const Fetch before = fetch;
+                // (what the lambdas below hold of this item, by value)
+                auto takenOut = [&, i, target, here = inSnap, targetNear, taken, before, fp, dbcc = d.op == Op::Dbcc, dn = d.ry]
+                                (unsigned cycles) mutable {
+                    (void)before;
+                    if ((target & 1) || (G::kICache && !targetNear)) { a.b(refuse(i)); return; }
+                    leaving();
+                    const int no = refuse(i);
+                    if (!here) { a.movW(9, target); nearTo(a, 9, no); }
+                    if constexpr (G::kICache) {
+                        Fetch f = before;
+                        f.latch = ~0u;
+                        taken.pen = fetches(a, s, f, target, 2, [&] { return refuse(i, true); });
+                    }
+                    if (dbcc) { ldD(a, 9, dn); a.subImmW(10, 9, 1); a.bfiW(9, 10, 0, 16); stR(a, 9, dn); }
+                    if (!fp) charge(a, stubs, cycles, 2, taken);
+                    exitTo(taken);
+                };
+                if (d.op == Op::Dbcc) {
+                    if (target & 1) return false;
+                    const int metL = a.label(), zeroL = a.label();
+                    for (const bool zero : {false, true}) {
+                        if (zero) {
+                            if (d.imm != 1) cond(a, d.imm, metL);
+                            a.ubfxW(10, rd(a, 9, d.ry), 0, 16);
+                            a.cbzW(10, zeroL);
+                        }
+                        later(zero ? zeroL : metL, [&, i, zero, before, cumBefore] {
+                            (void)before;
+                            leaving();
+                            if constexpr (G::kICache) {
+                                Fetch f = before;
+                                f.latch = ~0u;
+                                pens[size_t(i)] = fetches(a, s, f, items[size_t(i)].next, 2, [&] { return refuse(i, true); });
+                            }
+                            a.addImmX(28, 28, zero ? 10 : 6);
+                            const unsigned dn = items[size_t(i)].d.ry;
+                            if (zero) { ldD(a, 9, dn); a.subImmW(10, 9, 1); a.bfiW(9, 10, 0, 16); stR(a, 9, dn); }
+                            Post p = linearPost(i);
+                            p.penConst = false;
+                            p.f = zero && !G::kICache ? 3 : 2;
+                            p.cumF = cumBefore + p.f;
+                            exitTo(p);
+                        });
+                    }
+                    if (back) { a.subImmW(10, 10, 1); writeD(a, d.ry, 2, 10); backEdge(6); }
+                    else takenOut(6);
+                    continue;
+                }
+                const unsigned cost = fp ? 0 : d.imm == 0 ? 10 : 6, past = fp ? 0 : d.op == Op::BccB ? 4 : 6;
+                if (d.imm == 0 && !fp) { if (back) backEdge(cost); else takenOut(cost); continue; }
+                const int out = a.label();
+                const int refuseL = fp ? refuse(i) : -1;
+                if (back) {
+                    if (fp) { const int on = a.label(); fpCond(a, it.aux->sub, on, refuseL); a.b(out); a.bind(on); }
+                    else cond(a, d.imm ^ 1, out);
+                    later(out, [&, i, past, before] {
+                        (void)before;
+                        if constexpr (G::kICache) {
+                            leaving();
+                            Fetch f = before;
+                            const Item& it = items[size_t(i)];
+                            pens[size_t(i)] = fetches(a, s, f, it.pc0 + 4, it.fetches, [&] { return refuse(i, true); });
+                        }
+                        Post p = linearPost(i);
+                        p.penConst = false;
+                        charge(a, stubs, past, 0, p);
+                        exitTo(p);
+                    });
+                    backEdge(cost);
+                    continue;
+                }
+                if (fp) fpCond(a, it.aux->sub, out, refuseL); else cond(a, d.imm, out);
+                later(out, [takenOut, cost]() mutable { takenOut(cost); });
+                if constexpr (G::kICache) fetches(a, s, fetch, it.pc0 + 4, it.fetches, [&] { return refuse(i, true); });
+                const Post p = linearPost(i);
+                charge(a, stubs, past, 0, p);
+                if (last) exitTo(p);
+                continue;
+            }
             if (d.op == Op::Dbcc) {
                 if (target & 1) return false;
                 const int metL = a.label(), zeroL = a.label();
@@ -1326,7 +1805,7 @@
                     Post p = linearPost(i);
                     p.f = zero && !G::kICache ? 3 : 2;
                     p.cumF = cumBefore + p.f;
-                    Stub st{a.label(), StubKind::Exit, p}; a.b(st.label); stubs.push_back(st);
+                    exitTo(p);
                 }
                 continue;
             }
@@ -1339,7 +1818,7 @@
                 // not taken: .B prefetch (4), .W readExt + prefetch (6)
                 Post p = linearPost(i);
                 if (!fp) charge(a, stubs, d.op == Op::BccB ? 4 : 6, it.fetches, p);
-                if (last) { Stub st{a.label(), StubKind::Exit, p}; a.b(st.label); stubs.push_back(st); }
+                if (last) { exitTo(p); }
                 else a.b(bodyL[size_t(i) + 1]);
             }
             a.bind(takenL);
@@ -1349,10 +1828,97 @@
             takenEnd(d.imm == 0 ? 10 : 6);
         }
 
-        if constexpr (G::kICache)
-            for (const ColdRead& c : coldReads)
-                readCold(a, s, items[size_t(c.i)], c.before, c.miss, c.have, refuse(c.i),
+        const Live end = v_;
+        if constexpr (G::kICache) {
+            for (const ColdRead& c : coldReads) {
+                v_ = c.live;
+                const int no = refuse(c.i);
+                readCold(a, s, items[size_t(c.i)], c.before, c.miss, c.have, no,
                          [&] { return refuse(c.i, true); });
+            }
+            coldReads.clear();
+        }
+        // (by index: one may ask for a stub, none for another way out)
+        for (size_t k = 0; k < late.size(); k++) late[k]();
+        late.clear();
+        v_ = end;
+        return true;
+        };
+
+        // The fast copy, emitted twice: the first, kept nowhere, tells what
+        // uses which register and how the loop leaves the flags
+        const Fetch first = fetch;
+        if (Fetch f = fetch; (n > 1 || loop) && (!G::kICache || steady(f))) {
+            const auto at = a.mark();
+            const size_t stubs0 = stubs.size();
+            auto undo = [&] {
+                a.rewind(at);
+                stubs.resize(stubs0);
+                cold_.clear(); coldNear_.clear(); coldReads.clear(); late.clear();
+                if constexpr (G::kICache) cold030_.clear();
+                fetch = first;
+            };
+            auto fast = [&] {
+                setAt_[0] = setAt_[1] = kNone; needed_[0] = needed_[1] = false;
+                if (loop) { if constexpr (G::kICache) { fetch = f; for (unsigned k = 0; k < 16; k++) if (lines[k].valid) proved(k); } }
+                std::fill(penK.begin(), penK.end(), 0);
+                v_ = head;
+                return pass();
+            };
+            hot = true;
+            head = Live{}; head.on = true;
+            std::fill(std::begin(uses_), std::end(uses_), 0u); written_ = 0;
+            bool ok = fast();
+            const Live end = v_;
+            undo();
+            if (ok) {
+                // Its registers, the most used first
+                std::array<uint8_t, 16> by{};
+                for (unsigned r = 0; r < 16; r++) by[r] = uint8_t(r);
+                std::stable_sort(by.begin(), by.end(), [&](uint8_t x, uint8_t y) { return uses_[x] > uses_[y]; });
+                for (size_t k = 0; k < kHostRegs.size() && uses_[by[k]] > (loop ? 0u : 1u); k++) head.host[by[k]] = int8_t(kHostRegs[k]);
+                if constexpr (G::kICache) {
+                    if (loop) for (unsigned k = 0; k < 16; k++) if (lines[k].valid) proveLine(k, bodyL[0]);
+                }
+                a.bind(hotIn);
+                if constexpr (!G::kICache) a.cbnzW(22, bodyL[0]);
+                if (loop) {
+                    head.nz = end.nz; head.kind = end.kind; head.x = end.x; head.xInv = end.xInv;
+                    unsigned most = 0;
+                    for (int j = 0; j < n && (j == 0 || most < 200); j++) most += bound(j);
+                    a.addImmX(11, 28, most); a.cmpX(11, 24); a.bCond(Asm::GE, bodyL[0]);
+                    for (unsigned r = 0; r < 16; r++) {
+                        if (head.host[r] < 0) continue;
+                        ldrHot(a, L_, unsigned(head.host[r]), L_.r + 4 * r, 4);
+                        head.valid |= uint16_t(1u << r);
+                        if (written_ >> r & 1) head.dirty |= uint16_t(1u << r);
+                    }
+                    if (head.nz) {
+                        const unsigned f2 = head.nz;
+                        ldrHot(a, L_, f2, L_.srV, 1);
+                        ldrHot(a, L_, 9, L_.srC, 1);
+                        if (head.kind == Live::Sub) { a.movW(10, 1); a.eorW(9, 9, 10); }
+                        a.bfiW(f2, 9, 1, 1);
+                        ldrHot(a, L_, 9, L_.srZ, 1); a.bfiW(f2, 9, 2, 1);
+                        ldrHot(a, L_, 9, L_.srN, 1); a.bfiW(f2, 9, 3, 1);
+                        a.lslW(f2, f2, 28);
+                    }
+                    if (head.x) {
+                        ldrHot(a, L_, head.x, L_.srX, 1);
+                        if (head.xInv) { a.movW(10, 1); a.eorW(head.x, head.x, 10); }
+                        a.lslW(head.x, head.x, 29);
+                    }
+                }
+                ok = fast() && (!loop || v_.sameFlags(head));
+                if (!ok) undo();
+            }
+            hasHot = ok;
+            hot = false;
+            v_ = Live{};
+            fetch = first;
+            std::fill(pens.begin(), pens.end(), false);
+        }
+        if (!pass()) return false;
 
         if constexpr (G::kICache) emitCold030(a, s);
 
@@ -1378,6 +1944,11 @@
         for (size_t k = 0; k < stubs.size(); k++) {
             const Stub& st = stubs[k];
             a.bind(st.label);
+            Live owes = st.live;
+            settle(a, owes);
+            if constexpr (G::kICache)
+                if (st.post.pen && st.post.penConst) a.movX(22, uint64_t(int64_t(st.post.penK)));
+            if (st.cross >= 0) { a.b(st.cross); continue; }
             if (st.kind == StubKind::Refuse0) {
                 if (loop) {
                     // after a back edge: the state after the loop's branch
@@ -1438,17 +2009,15 @@
             a.movRegW(0, countReg);
             a.ldpX(19, 20, 31, 16); a.ldpX(21, 22, 31, 32); a.ldpX(23, 24, 31, 48);
             a.ldpX(25, 26, 31, 64); a.ldpX(27, 28, 31, 80);
-            a.ldpPostX(29, 30, 31, 128);
+            a.ldpPostX(29, 30, 31, kFrame);
             a.ret();
         };
         // The clock in x10 and budget.accumulated in w9, from x28 (charge())
-        auto budgetOf = [&] { a.eorW(9, 28, 23); a.ubfxW(9, 9, 0, 1); a.subX(10, 28, 9); };
+        auto budgetOf = [&] { a.ldrX(9, 31, kClock0); a.eorW(9, 28, 9); a.ubfxW(9, 9, 0, 1); a.subX(10, 28, 9); };
         // They are stored, with budget.stalled as a fast charge leaves it
         // (0) when the run made one (the sum moved), then the common exit.
         // The posts' address is final once every stub has recorded its own.
-        auto sumIn = [&](unsigned tmp) {   // x28 at entry
-            if constexpr (G::kICache) { a.ldrX(tmp, 31, kSumIn); return tmp; } else return 25u;
-        };
+        auto sumIn = [&](unsigned tmp) { a.ldrX(tmp, 31, kSumIn); return tmp; };   // x28 at entry
         const int goOn = a.label(), pendL = a.label();
         auto callExit = [&](uint64_t fn, int stored, bool resumes = G::kICache) {
             const int none = a.label();
@@ -1472,7 +2041,7 @@
         // (the sum at entry below the clock) first; else the deadline, as
         // pomDirectCharge() tests it, else the slice's end
         a.bind(limitTail);
-        a.cmpX(sumIn(9), 23); a.bCond(Asm::LT, debtTail);
+        a.ldrX(10, 31, kClock0); a.cmpX(sumIn(9), 10); a.bCond(Asm::LT, debtTail);
         budgetOf();
         ldrFar(a, 11, L_.batchDeadline, 8); a.ldrX(11, 11, 0);
         a.cmpX(10, 11); a.bCond(Asm::GE, dueTail);
@@ -1534,6 +2103,6 @@
         }
         epilogue(31);
         entryAt_ = kNoEntry;
-        if (kChain) linkIn040(a, s, bodyL[0], ret0);
+        if (kChain) linkIn040(a, s, hasHot ? hotIn : bodyL[0], ret0);
         return true;
     }

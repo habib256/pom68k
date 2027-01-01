@@ -39,6 +39,8 @@
 #include <array>
 #include <cstddef>
 #include <deque>
+#include <algorithm>
+#include <functional>
 #include <memory>
 #include <unordered_map>
 #include <cstring>

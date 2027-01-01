@@ -729,6 +729,8 @@ private:
         bool srSet = false;        // PostRec
         int extra = 0;
         bool pen = false, stale = false;   // 68030 (PostRec)
+        bool penConst = false;     // ... its penalty is penK, not in w22 yet (the fast copy)
+        int penK = 0;
         bool links = false;        // kChain: an address of the page known here, the run's natural end
         uint32_t latch = 0;
     };

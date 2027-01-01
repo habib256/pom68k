@@ -11,9 +11,7 @@
 // compareLess()'s cycle: signed), w25 the
 // cache tag of the run's 256-byte block (its address bits and the live
 // supervisor bit), x26 the cache's data[0], x27 the host byte 0 of the run's
-// 4 KB page, [sp, #kSumIn] x28 at entry.
-
-    static constexpr uint32_t kSumIn = 120;
+// 4 KB page.
 
     // (x0 the CpuSeam, x1 the page)
     void prologue030(Asm& a) const {
@@ -119,17 +117,17 @@
     }
     // The host byte of the `size` bytes at w1 into x17, from the page table at
     // `table` (stores_ or the CPU's pomReads030, whose entries are laid out
-    // alike), else to `miss` (w3 to w7)
+    // alike), else to `miss` (w3 to w6)
     void pageLookup(Asm& a, unsigned size, uint64_t table, int miss) const {
         using P = CpuSeam::PomPage030;
         static_assert(sizeof(P) == 64 && kStores030 == 32 && CpuSeam::kPomPages030 == 32, "the emitted page lookup's layout");
         if (size > 1) { a.addImmW(3, 1, size - 1); a.lsrW(3, 3, 12); } else a.lsrW(3, 1, 12);
         a.ubfxW(4, 1, 12, 5);
-        a.ldrLiteralX(7, table); a.addXlsl(4, 7, 4, 6);
+        a.ldrLiteralX(17, table); a.addXlsl(4, 17, 4, 6);
         a.ldrW(5, 4, 0); a.cmpW(5, 3); a.bCond(Asm::NE, miss);   // over a page's end: another tag
         a.ldrX(6, 4, offsetof(P, entry));
-        a.ldrX(5, 6, 0); a.ldrX(7, 4, offsetof(P, pages)); a.cmpX(5, 7); a.bCond(Asm::NE, miss);
-        a.ldrX(5, 6, 8); a.ldrX(7, 4, offsetof(P, state)); a.lslX(5, 5, 8); a.cmpX(5, 7); a.bCond(Asm::NE, miss);
+        a.ldrX(5, 6, 0); a.ldrX(17, 4, offsetof(P, pages)); a.cmpX(5, 17); a.bCond(Asm::NE, miss);
+        a.ldrX(5, 6, 8); a.ldrX(17, 4, offsetof(P, state)); a.lslX(5, 5, 8); a.cmpX(5, 17); a.bCond(Asm::NE, miss);
         a.ldrX(5, 4, offsetof(P, delta)); a.addXuxtw(17, 5, 1);
     }
     // The operand into w17 from the data cache (DCache::read()'s hit), or to
@@ -148,15 +146,15 @@
             a.ubfxW(5, 1, 0, 2);
             if (sz == 4) a.cbnzW(5, miss); else { a.cmpImmW(5, 3); a.bCond(Asm::EQ, miss); }
         }
-        if (dcData_ > icData_ && dcData_ - icData_ < 4096) a.addImmX(8, 26, unsigned(dcData_ - icData_));
-        else a.ldrLiteralX(8, dcData_);
-        a.ubfxW(6, 1, 4, 4); a.addXlsl(6, 8, 6, 2); a.ldrW(6, 6, CpuSeam::PomICache030::kTags);
-        a.movRegW(7, 1); a.bfiW(7, 25, 0, 8);
-        a.cmpW(6, 7); a.bCond(Asm::NE, miss);
+        unsigned base = 26, at = unsigned(dcData_ - icData_);
+        if (!(dcData_ > icData_ && dcData_ - icData_ < 2048 && !(at & 3))) { a.ldrLiteralX(3, dcData_); base = 3; at = 0; }
+        a.ubfxW(6, 1, 4, 4); a.addXlsl(6, base, 6, 2); a.ldrW(6, 6, at + CpuSeam::PomICache030::kTags);
+        a.movRegW(17, 1); a.bfiW(17, 25, 0, 8);
+        a.cmpW(6, 17); a.bCond(Asm::NE, miss);
         a.ubfxW(4, 1, 2, 6);
-        a.addXlsl(6, 8, 4, 0); a.ldrB(6, 6, CpuSeam::PomICache030::kValid);
+        a.addXlsl(6, base, 4, 0); a.ldrB(6, 6, at + CpuSeam::PomICache030::kValid);
         a.cbzW(6, miss);
-        a.addXlsl(4, 8, 4, 2); a.ldrW(17, 4, 0);
+        a.addXlsl(4, base, 4, 2); a.ldrW(17, 4, at);
         if (sz == 4) return;
         // >> 8 * (4 - size - offset)
         if (sz == 1) a.ubfxW(5, 1, 0, 2);
@@ -172,12 +170,14 @@
         a.bind(miss);
         fetches(a, s, f, it.pc0 + 4, it.fetches, stale, true);
         readAddress(a, s, it);
+        keepLive(a, v_, true);
         a.movRegX(0, 19);
         a.movW(2, uint32_t(it.d.size));
         a.ldrLiteralX(9, reinterpret_cast<uint64_t>(&readHelper));
         a.blr(9);
-        a.cbzX(0, refuseL);
-        a.movRegW(17, 0);
+        a.movRegX(17, 0);
+        keepLive(a, v_, false);
+        a.cbzX(17, refuseL);
         a.b(have);
     }
     // ── Data writes ─────────────────────────────────────────────────────
@@ -189,6 +189,7 @@
         unsigned size = 0, value = 0;
         const Item* it = nullptr;
         Fetch before{};
+        Live live{};
     };
     mutable std::vector<Cold030> cold030_;
 
@@ -199,7 +200,7 @@
         a.movRegW(8, 1);
         pageLookup(a, size, reinterpret_cast<uint64_t>(stores_.data()), miss);
         Cold030 c{Cold030::Page, miss, have, refuseL};
-        c.size = size;
+        c.size = size; c.live = v_;
         cold030_.push_back(c);
         a.bind(have);
     }
@@ -224,25 +225,25 @@
             a.ldrLiteralX(t, reinterpret_cast<uint64_t>(stores_.data()) + offsetof(CpuSeam::PomPage030, inhibited));
             a.ubfxW(u, 8, 12, 5); a.addXlsl(t, t, u, 6); a.ldrW(t, t, 0); a.cbnzW(t, over);
         };
-        if (size == 4 && s.allocate()) inhibited(7, 5);
+        if (size == 4 && s.allocate()) inhibited(17, 5);
         if (size > 1) {
             a.ubfxW(5, 8, 0, 2);
             if (size == 4) a.cbnzW(5, over); else { a.cmpImmW(5, 3); a.bCond(Asm::EQ, over); }
         }
         Cold030 c{Cold030::Cache, over, done};
-        c.size = size; c.value = v;
+        c.size = size; c.value = v; c.live = v_;
         cold030_.push_back(c);
         if (dcData_ > icData_ && dcData_ - icData_ < 4096) a.addImmX(4, 26, unsigned(dcData_ - icData_));
         else a.ldrLiteralX(4, dcData_);
         a.ubfxW(6, 8, 4, 4); a.addXlsl(6, 4, 6, 2);      // its line
-        a.ldrW(7, 6, D::kTags);
+        a.ldrW(17, 6, D::kTags);
         a.movRegW(10, 8); a.bfiW(10, 25, 0, 8);
         a.ubfxW(12, 8, 2, 6);                            // its longword
         if (size == 4 && s.allocate()) {
             // held or not, it is there after: another tag's longwords go
             a.ldrW(5, 6, D::kValid);
-            a.cmpW(7, 10); a.cselW(5, 5, 31, Asm::EQ);
-            a.ubfxW(7, 8, 2, 2); a.lslW(7, 7, 3); a.movW(13, 1); a.lslVarW(13, 13, 7); a.orrW(5, 5, 13);
+            a.cmpW(17, 10); a.cselW(5, 5, 31, Asm::EQ);
+            a.ubfxW(17, 8, 2, 2); a.lslW(17, 17, 3); a.movW(13, 1); a.lslVarW(13, 13, 17); a.orrW(5, 5, 13);
             a.strW(5, 6, D::kValid); a.strW(10, 6, D::kTags);
             a.addXlsl(12, 4, 12, 2); a.strW(v, 12, 0);
             a.bind(done);
@@ -250,19 +251,19 @@
         }
         const int absent = a.label();
         a.addXlsl(5, 4, 12, 0); a.ldrB(13, 5, D::kValid);
-        a.cmpW(7, 10); a.cselW(13, 13, 31, Asm::EQ);
+        a.cmpW(17, 10); a.cselW(13, 13, 31, Asm::EQ);
         a.cbzW(13, s.allocate() ? absent : done);
         a.addXlsl(12, 4, 12, 2);
         if (size == 4) a.strW(v, 12, 0);
         else {
             // byte `offset` of the longword, whose host order is reversed
-            a.ubfxW(7, 8, 0, 2); a.movW(10, 4 - size); a.subW(7, 10, 7); a.addXuxtw(12, 12, 7);
+            a.ubfxW(17, 8, 0, 2); a.movW(10, 4 - size); a.subW(17, 10, 17); a.addXuxtw(12, 12, 17);
             if (size == 2) a.strH(v, 12, 0); else a.strB(v, 12, 0);
         }
         if (s.allocate()) {
             a.b(done);
             a.bind(absent);
-            inhibited(7, 10);
+            inhibited(17, 10);
             a.strB(31, 5, D::kValid);                    // whatever its tag
         }
         a.bind(done);
@@ -279,6 +280,7 @@
             Cold030 c{Cold030::Read, a.label(), a.label(), refuseL, stale()};
             c.it = &it; c.before = f;
             readHit(a, s, it, c.from);
+            c.live = v_;
             a.bind(c.back);
             cold030_.push_back(c);
         };
@@ -390,14 +392,15 @@
                 const uint32_t list = word(s, it.firstExt), n = uint32_t(std::popcount(list));
                 const bool load = d.op == Op::MovemLoad;
                 auto call = [&](uint64_t fn) {
-                    a.movRegX(0, 19);
                     if (d.mode == 4) { ldA(a, 1, d.an); a.subImmW(1, 1, n * sz); } else eaInto(a, s, it, sz);
+                    a.movRegX(0, 19);
                     a.movW(2, list | sz << 16 | uint32_t(load) << 20 | uint32_t(d.mode) << 24 | uint32_t(d.an) << 28);
                     uint32_t lo, hi;
                     fetchRange(it, lo, hi);
                     a.addImmX(3, 27, lo); a.movW(4, hi - lo);
                     a.ldrLiteralX(9, fn);
                     a.blr(9);
+                    v_.valid = 0;
                 };
                 call(reinterpret_cast<uint64_t>(&movemProof));
                 a.cbzX(0, refuseL);
@@ -462,11 +465,13 @@
     void emitCold030(Asm& a, const Run& s) const {
         for (size_t i = 0; i < cold030_.size(); i++) {
             const Cold030 c = cold030_[i];
+            v_ = c.live;
             if (c.kind == Cold030::Read) {
                 readCold(a, s, *c.it, c.before, c.from, c.back, c.refuse, [&] { return c.stale; });
                 continue;
             }
             a.bind(c.from);
+            keepLive(a, v_, true);
             if (c.kind == Cold030::Page) a.strW(1, 31, kTarget);
             else { a.movRegW(3, c.value); a.movRegW(1, 8); }
             a.movRegX(0, 19);
@@ -474,12 +479,14 @@
             a.ldrLiteralX(9, c.kind == Cold030::Page ? reinterpret_cast<uint64_t>(&storePage)
                                                      : reinterpret_cast<uint64_t>(&storeCache));
             a.blr(9);
+            if (c.kind == Cold030::Page) a.movRegX(17, 0);
+            keepLive(a, v_, false);
             if (c.kind == Cold030::Page) {
-                a.cbzX(0, c.refuse);
-                a.movRegX(17, 0);
+                a.cbzX(17, c.refuse);
                 a.ldrW(8, 31, kTarget);
             }
             a.b(c.back);
         }
         cold030_.clear();
+        v_ = Live{};
     }
