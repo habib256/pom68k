@@ -23,7 +23,7 @@ The normal local loop builds the GUI and the asset-free verification tier:
 ./setup_imgui.sh
 git config core.hooksPath tools/githooks   # once per clone: the pre-push CI gate
 cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
-cmake --build build --parallel
+cmake --build build --parallel 4   # bounded: a bare --parallel exhausts memory
 ctest --test-dir build -L asset-none --output-on-failure
 git diff --check
 ```

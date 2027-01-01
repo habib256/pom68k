@@ -269,7 +269,7 @@ The selected data directory is printed on stderr by the Linux launcher.
 ```bash
 ./setup_imgui.sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel
+cmake --build build --parallel 4
 ./build/POM68K
 ```
 

@@ -108,7 +108,7 @@ Focused research notes under `docs/`:
 | `68K_FAMILY_SCOPE.md` | reachability of other 68k Macintosh families |
 | `APPLETALK.md` | AppleTalk, LocalTalk, bridges and protocol behaviour |
 | `BASILISK_ROM_NOTES.md` | ROM behaviour cross-checks |
-| `CACHE_040.md` | 68040 cache model and cache-aware JIT contract |
+| `CACHE_040.md` | the previous fork's 68040 cache model (`0139930a`), not on `main` |
 | `CACHE_BUS_030.md` | 68030 CIIN, /CDIS and bus termination (DSACK width, STERM, burst) per board |
 | `DUO_BRINGUP.md` | MSC and PG&E Power Manager |
 | `HLE_OVERLAY.md` | optional non-conformant HLE acceleration study |
@@ -120,6 +120,8 @@ Focused research notes under `docs/`:
 | `MAME_PARITY_AUDIT.md` | chip-level POM68K/MAME comparison |
 | `MEASURING.md` | rules for publishable performance measurements |
 | `MOIRA_CONVERGENCE.md` | the fork's 158 changes sorted against Dirk Hoffmann's rewritten Moira (the base) |
+| `PB030_BRINGUP.md` | PowerBook 140–180, M50753 Power Manager |
+| `PORTABLE_BRINGUP.md` | Macintosh Portable and PowerBook 100 |
 | `RASPBERRY_PI.md` | Pi tuning, packaging and PGO |
 | `SCSI_HOTPLUG.md` | live SCSI attach, guest-side mount/unmount and the bus view the GUI needs |
 | `SIMPLIFICATIONS_REVIEW.md` | reviewed implementation simplifications |
@@ -137,7 +139,7 @@ Focused research notes under `docs/`:
 - **HLE fallback is never silent.** Devices report whether firmware LLE or a
   fallback is active; strict LLE mode refuses a mixed-provenance session.
 - **Save and load share one visitor.** Rebind pointers/callbacks, flush derived
-  caches, restore architectural 040 cache bytes, and keep disk payloads host-owned.
+  caches, restore the emulated 68020/68030 cache contents, and keep disk payloads host-owned.
 - **Reference media remain immutable.** Repository fixtures under `hdv/ref/`
   are read-only; writable GUI sessions use `hdv/work/` clones.
 - **One concern per owner.** Extend a focused class/module instead of growing
@@ -192,7 +194,7 @@ that composition, and `extern/moira/patches/queue.tsv` tracks each patch's
 evidence and pull request. The Macintosh layer lives above it, in
 `src/MoiraCompat.h` and the CPU wrappers. Before any patch, fetch his
 `master`, read his new commits and drop a patch he covers. Commit `0139930a` (an ancestor of `main`; its code is the source release
-`moira-pom68k-20261122-228e63a5`; branch `main_old`, deleted 2026-12-03) freezes
+`moira-pom68k-20261122-228e63a5`) freezes
 the previous POM68K (the NeoST fork, JIT on): a reference to compare against
 and the source for rebuilding the JIT, never a base to develop on. `main`
 proves the interpreter first, then rebuilds the JIT on it piece by piece
@@ -222,16 +224,15 @@ tests run against classified known lists (`tests/known/`).
 
 ### JIT policy
 
-**The JIT is being rebuilt on Dirk's core by stages** (`TODO.md`, compiled out
-from 2026-11-23, `POM68K_JIT=ON` again by default since 2026-12-10). The
-engine runs a family by default only where a backend measured faster than the
-interpreter and the family's tier is green under it (owner's ruling
-2026-12-10): the 68040, on `native040` (AArch64 and x86-64 hosts, since
-2026-12-25; Windows included since 2026-12-30) or the portable `direct040` elsewhere, and the 68030, on
-`native030` (the same hosts: AArch64 since 2026-12-28, x86-64 since 2026-12-30); every
+The engine runs a family by default only where a backend measured faster than
+the interpreter and the family's tier is green under it (owner's ruling
+2026-12-10): the 68040 on `native040` and the 68030 on `native030`, on AArch64
+and x86-64 hosts (Windows x86-64 included), with the portable `direct040` for
+the 68040 elsewhere. `POM68K_JIT` is ON by default. Every
 other family runs the interpreter (the 68000 with its fetch window, `POM68K_JIT.md` § 2.2) until
 a measurement admits it. Only the gates in `cmake/pom68k_jit_admitted.tsv`
-register. `threaded` is always compiled and correct for every family;
+run; the other rows of `cmake/pom68k_jit_gates.tsv` are held (disabled).
+`threaded` is always compiled and correct for every family;
 `native040` (stage S5) compiles `direct040`'s runs to host code, `native030`
 (S6b) the 68030's through its emulated caches; the fork's
 generators (`a64`, `x64`) stay out of every build.
