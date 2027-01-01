@@ -130,7 +130,7 @@
             if (x.from) a.movRI(T12, 1u << (x.imm & 7));
             else { ldR(a, XReg::RCX, x.rx); a.aluRI(AOp::AND, Sz::L, XReg::RCX, 7); a.movRI(T12, 1); a.shiftRCl(Sz::L, T12, 4); }
             a.testRR(Sz::L, T10, T12);
-            flagSet(a, L_.srZ, Cc::E);
+            flagSet(a, L_.srZ, Cc::E); zStored();
             a.movRR(Sz::L, T11, T10);
             if (x.sub == 2) a.notR(Sz::L, T12);
             a.aluRR(x.sub == 1 ? AOp::XOR : x.sub == 2 ? AOp::AND : AOp::OR, Sz::L, T11, T12);

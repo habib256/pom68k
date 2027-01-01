@@ -75,7 +75,10 @@ public:
     void dq(uint64_t v) { dd(uint32_t(v)); dd(uint32_t(v >> 32)); }
 
     // ── labels ───────────────────────────────────────────────────────────
-    void bind(Label& l) { l.bound = int32_t(size()); }
+    void bind(Label& l) { l.bound = int32_t(size()); serial_++; }
+    // Changes whenever the host's flags may: what set them last, or a place
+    // the code can be reached from elsewhere
+    unsigned flagSerial() const { return serial_; }
 
     // A label with the Asm's lifetime. Returns nullptr when the pool is
     // exhausted, which the caller must treat as "give up on this block".
@@ -99,11 +102,13 @@ public:
     // Byte offset and fixup count, for rewind(). An instruction family that
     // gives up half-way has to leave no trace: not the bytes it emitted, and
     // not the branch fixups pointing into them.
-    struct Mark { size_t bytes; int fixups; };
-    Mark mark() const { return Mark{ size(), nFixups_ }; }
+    struct Mark { size_t bytes; int fixups, labels; };
+    Mark mark() const { return Mark{ size(), nFixups_, nLabels_ }; }
     void rewind(const Mark& m) {
         p_ = base_ + m.bytes;
         nFixups_ = m.fixups;
+        nLabels_ = m.labels;
+        serial_++;
     }
 
     // Patches every recorded reference. Safe to call once, at the end.
@@ -221,7 +226,7 @@ public:
     // Bit Scan Reverse: dst = index of the highest set bit of src.
     // UNDEFINED when src is zero — every caller branches around that case
     // (BFFFO's zero-field arm). Baseline x86-64; no LZCNT/ABM assumed.
-    void bsrRR(Sz sz, Reg dst, Reg src) {
+    void bsrRR(Sz sz, Reg dst, Reg src) { serial_++;
         opsize(sz); rex(sz, dst, src, true);
         db(0x0F); db(0xBD);
         modrm(dst, src);
@@ -257,22 +262,22 @@ public:
     enum class Op : uint8_t { ADD = 0, OR = 1, ADC = 2, SBB = 3,
                               AND = 4, SUB = 5, XOR = 6, CMP = 7 };
 
-    void aluMR(Op op, Sz sz, const Mem& m, Reg src) {          // [m] op= src
+    void aluMR(Op op, Sz sz, const Mem& m, Reg src) { serial_++;          // [m] op= src
         opsize(sz); rex(sz, src, m.base);
         db(uint8_t(uint8_t(op) * 8 + (sz == Sz::B ? 0x00 : 0x01)));
         modrm(src, m);
     }
-    void aluRM(Op op, Sz sz, Reg dst, const Mem& m) {          // dst op= [m]
+    void aluRM(Op op, Sz sz, Reg dst, const Mem& m) { serial_++;          // dst op= [m]
         opsize(sz); rex(sz, dst, m.base);
         db(uint8_t(uint8_t(op) * 8 + (sz == Sz::B ? 0x02 : 0x03)));
         modrm(dst, m);
     }
-    void aluRR(Op op, Sz sz, Reg dst, Reg src) {               // dst op= src
+    void aluRR(Op op, Sz sz, Reg dst, Reg src) { serial_++;               // dst op= src
         opsize(sz); rex(sz, src, dst, true);
         db(uint8_t(uint8_t(op) * 8 + (sz == Sz::B ? 0x00 : 0x01)));
         modrm(src, dst);
     }
-    void aluMI(Op op, Sz sz, const Mem& m, int32_t imm) {      // [m] op= imm
+    void aluMI(Op op, Sz sz, const Mem& m, int32_t imm) { serial_++;      // [m] op= imm
         const bool imm8 = sz != Sz::B && imm >= -128 && imm <= 127;
         opsize(sz); rex(sz, 0, m.base);
         db(sz == Sz::B ? 0x80 : imm8 ? 0x83 : 0x81);
@@ -281,7 +286,7 @@ public:
         else if (sz == Sz::W) dw(uint16_t(imm));
         else dd(uint32_t(imm));
     }
-    void aluRI(Op op, Sz sz, Reg dst, int32_t imm) {
+    void aluRI(Op op, Sz sz, Reg dst, int32_t imm) { serial_++;
         const bool imm8 = sz != Sz::B && imm >= -128 && imm <= 127;
         opsize(sz); rex(sz, 0, dst, true);
         db(sz == Sz::B ? 0x80 : imm8 ? 0x83 : 0x81);
@@ -291,7 +296,7 @@ public:
         else dd(uint32_t(imm));
     }
 
-    void testMI(Sz sz, const Mem& m, int32_t imm) {
+    void testMI(Sz sz, const Mem& m, int32_t imm) { serial_++;
         opsize(sz); rex(sz, 0, m.base);
         db(sz == Sz::B ? 0xF6 : 0xF7);
         modrm(0, m);
@@ -299,7 +304,7 @@ public:
         else if (sz == Sz::W) dw(uint16_t(imm));
         else dd(uint32_t(imm));
     }
-    void testRI(Sz sz, Reg r, int32_t imm) {
+    void testRI(Sz sz, Reg r, int32_t imm) { serial_++;
         opsize(sz); rex(sz, 0, r, true);
         db(sz == Sz::B ? 0xF6 : 0xF7);
         modrm(0, r);
@@ -307,7 +312,7 @@ public:
         else if (sz == Sz::W) dw(uint16_t(imm));
         else dd(uint32_t(imm));
     }
-    void testRR(Sz sz, Reg a, Reg b) {
+    void testRR(Sz sz, Reg a, Reg b) { serial_++;
         opsize(sz); rex(sz, b, a, true);
         db(sz == Sz::B ? 0x84 : 0x85);
         modrm(b, a);
@@ -320,34 +325,34 @@ public:
     void notR(Sz sz, Reg r) { unaryR(sz, r, 2); }
     void cdq() { db(0x99); }                         // EDX:EAX = signext(EAX)
     void cqo() { db(0x48); db(0x99); }               // RDX:RAX = signext(RAX)
-    void divR(bool sign, Reg divisor) {             // EDX:EAX / r32
+    void divR(bool sign, Reg divisor) { serial_++;             // EDX:EAX / r32
         rex(Sz::L, 0, divisor, true);
         db(0xF7); modrm(sign ? 7 : 6, divisor);
     }
-    void divR64(bool sign, Reg divisor) {           // RDX:RAX / r64
+    void divR64(bool sign, Reg divisor) { serial_++;           // RDX:RAX / r64
         rex(Sz::Q, 0, divisor, true);
         db(0xF7); modrm(sign ? 7 : 6, divisor);
     }
-    void imulRR(Reg dst, Reg src) {                 // dst = low32(dst * src)
+    void imulRR(Reg dst, Reg src) { serial_++;                 // dst = low32(dst * src)
         rex(Sz::L, dst, src, true);
         db(0x0F); db(0xAF); modrm(dst, src);
     }
-    void imulRR64(Reg dst, Reg src) {               // dst = dst * src
+    void imulRR64(Reg dst, Reg src) { serial_++;               // dst = dst * src
         rex(Sz::Q, dst, src, true);
         db(0x0F); db(0xAF); modrm(dst, src);
     }
-    void incM(Sz sz, const Mem& m) {
+    void incM(Sz sz, const Mem& m) { serial_++;
         opsize(sz); rex(sz, 0, m.base); db(sz == Sz::B ? 0xFE : 0xFF); modrm(0, m);
     }
 
     // ── shifts ───────────────────────────────────────────────────────────
     // ext: 4 = SHL, 5 = SHR, 7 = SAR, 0 = ROL, 1 = ROR
-    void shiftRI(Sz sz, Reg r, int ext, uint8_t count) {
+    void shiftRI(Sz sz, Reg r, int ext, uint8_t count) { serial_++;
         opsize(sz); rex(sz, 0, r, true);
         if (count == 1) { db(sz == Sz::B ? 0xD0 : 0xD1); modrm(ext, r); return; }
         db(sz == Sz::B ? 0xC0 : 0xC1); modrm(ext, r); db(count);
     }
-    void shiftRCl(Sz sz, Reg r, int ext) {
+    void shiftRCl(Sz sz, Reg r, int ext) { serial_++;
         opsize(sz); rex(sz, 0, r, true);
         db(sz == Sz::B ? 0xD2 : 0xD3); modrm(ext, r);
     }
@@ -382,10 +387,10 @@ public:
     void jcc(Cc cc, Label& l) { db(0x0F); db(uint8_t(0x80 + uint8_t(cc))); rel32(l); }
     void jmpShort(Label& l)      { db(0xEB); rel8(l); }
     void jccShort(Cc cc, Label& l) { db(uint8_t(0x70 + uint8_t(cc))); rel8(l); }
-    void callR(Reg r)       { rex(Sz::L, 0, r); db(0xFF); modrm(2, r); }
-    void callL(Label& l)    { db(0xE8); rel32(l); }   // a call to code of the same buffer
+    void callR(Reg r)       { serial_++; rex(Sz::L, 0, r); db(0xFF); modrm(2, r); }
+    void callL(Label& l)    { serial_++; db(0xE8); rel32(l); }   // a call to code of the same buffer
     void jmpR(Reg r)        { rex(Sz::L, 0, r); db(0xFF); modrm(4, r); }
-    void callM(const Mem& m) { rex(Sz::L, 0, m.base); db(0xFF); modrm(2, m); }
+    void callM(const Mem& m) { serial_++; rex(Sz::L, 0, m.base); db(0xFF); modrm(2, m); }
     // Indirect jump through memory — how a linked block exit reaches the
     // next block's entry without the engine in between.
     void jmpM(const Mem& m)  { rex(Sz::L, 0, m.base); db(0xFF); modrm(4, m); }
@@ -395,10 +400,10 @@ public:
     void pop(Reg r)  { if (r & 8) db(0x41); db(uint8_t(0x58 + (r & 7))); }
 
 private:
-    void unary(Sz sz, const Mem& m, int ext) {
+    void unary(Sz sz, const Mem& m, int ext) { serial_++;
         opsize(sz); rex(sz, 0, m.base); db(sz == Sz::B ? 0xF6 : 0xF7); modrm(ext, m);
     }
-    void unaryR(Sz sz, Reg r, int ext) {
+    void unaryR(Sz sz, Reg r, int ext) { serial_++;
         opsize(sz); rex(sz, 0, r, true); db(sz == Sz::B ? 0xF6 : 0xF7); modrm(ext, r);
     }
 
@@ -417,6 +422,7 @@ private:
     uint8_t* base_;
     size_t   cap_;
     bool     overflow_ = false;
+    unsigned serial_ = 0;
     Fixup    fixups_[kMaxFixups];
     int      nFixups_ = 0;
     Label    labels_[kMaxLabels];
