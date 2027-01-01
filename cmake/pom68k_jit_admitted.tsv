@@ -149,6 +149,7 @@ jit_program_fuzz_030_native030_smc_test	S6b	CHANGELOG.md#2026-12-25-native030-ru
 jit_program_fuzz_030_native030_modes_test	S6b	CHANGELOG.md#2026-12-25-native030-runs
 jit_program_fuzz_030_native030_debt_test	S6b	CHANGELOG.md#2026-12-25-native030-runs
 jit_program_fuzz_030_native030_mmu_test	S6b	CHANGELOG.md#2026-12-25-native030-runs
+jit_program_fuzz_030_native030_ext_test	S6b	CHANGELOG.md#2027-01-01-jit-fast-copy
 jit_program_fuzz_030_native030_tinybuf_test	S6b	CHANGELOG.md#2026-12-25-native030-runs
 jit_lockstep_030_native030_test	S6b	CHANGELOG.md#2026-12-25-native030-runs
 jit_lockstep_board_iici_native030_test	S6b	CHANGELOG.md#2026-12-27-native030-boards

@@ -1404,7 +1404,7 @@
                 // What C++ makes, it makes on the guest's own registers; a
                 // call is the exact copy's
                 if (callOp(d.op)) { leaving(); v_ = Live{}; }
-                else if (d.op == Op::Aux || d.op == Op::BitFieldD || (d.op == Op::ShiftD && (it.op & 0x38) == 0x30) ||
+                else if ((d.op == Op::Aux && (fp || !auxEmits(*it.aux))) || d.op == Op::BitFieldD || (d.op == Op::ShiftD && (it.op & 0x38) == 0x30) ||
                          (G::kICache && (d.op == Op::MovemLoad || d.op == Op::MovemStore))) { flushState(a, v_); outside = true; }
                 else if (d.op == Op::MoveSrD) flushFlags(a, v_);
             } else a.bind(bodyL[size_t(i)]);
@@ -1412,27 +1412,41 @@
             struct After { const bool& on; Live& l; ~After() { if (on) l.valid = 0; } } after{outside, v_};
             if (fp && !fpKnown) { fpGuard(a, refuse(i)); fpKnown = true; }
             if (d.op == Op::Aux) {
+                // 68030: its fetches, and the cycles of its own that go with them
+                auto fetched = [&] {
+                    if constexpr (G::kICache) {
+                        // MOVE to SR fetches again from the next instruction, the latch flushed
+                        const bool refill = it.srSet && !it.aux->sub;
+                        if (refill) fetch.latch = ~0u;
+                        bool pen = fetches(a, s, fetch, refill ? it.next : it.pc0 + 4, refill ? 2 : it.fetches,
+                                           [&] { return refuse(i, true); });
+                        if (it.extra && hot) { penK[size_t(i)] = it.extra; pen = true; }
+                        else if (it.extra) {
+                            if (!pen) a.movX(22, uint64_t(int64_t(it.extra)));
+                            else if (it.extra > 0) a.addImmX(22, 22, unsigned(it.extra));
+                            else a.subImmX(22, 22, unsigned(-it.extra));
+                            pen = true;
+                        }
+                        pens[size_t(i)] = pen;
+                    }
+                };
+                if (!fp && auxEmits(*it.aux)) {
+                    const Fetch before = fetch;
+                    const int no = refuse(i);
+                    if (!auxInline(a, s, it, before, no, fetched, [&] { return refuse(i, true); })) return false;
+                    dataCycles(a, it.dcyc);
+                    Post p = linearPost(i);
+                    charge(a, stubs, d.cycles + (G::kICache ? 0u : unsigned(it.extra)), it.fetches, p);
+                    if (i == n - 1) exitTo(p);
+                    continue;
+                }
                 const uint64_t proof = fp ? reinterpret_cast<uint64_t>(&fpProof) : reinterpret_cast<uint64_t>(&auxProof);
                 if (!certain(*it.aux)) {
                     const int refuseL = refuse(i);
                     auxCall(a, it, proof);
                     a.cbzX(0, refuseL);
                 }
-                if constexpr (G::kICache) {
-                    // MOVE to SR fetches again from the next instruction, the latch flushed
-                    const bool refill = it.srSet && !it.aux->sub;
-                    if (refill) fetch.latch = ~0u;
-                    bool pen = fetches(a, s, fetch, refill ? it.next : it.pc0 + 4, refill ? 2 : it.fetches,
-                                       [&] { return refuse(i, true); });
-                    if (it.extra && hot) { penK[size_t(i)] = it.extra; pen = true; }
-                    else if (it.extra) {
-                        if (!pen) a.movX(22, uint64_t(int64_t(it.extra)));
-                        else if (it.extra > 0) a.addImmX(22, 22, unsigned(it.extra));
-                        else a.subImmX(22, 22, unsigned(-it.extra));
-                        pen = true;
-                    }
-                    pens[size_t(i)] = pen;
-                }
+                fetched();
                 dataCycles(a, it.dcyc);
                 if (it.aux->kind != Aux::Kind::FpNop) auxCall(a, it, fp ? fpMake(*it.aux) : reinterpret_cast<uint64_t>(&auxMake));
                 if (it.aux->kind == Aux::Kind::FpCtrl) fpKnown = false;

@@ -113,7 +113,8 @@
 
     // ── Data reads ──────────────────────────────────────────────────────
     void readAddress(Asm& a, const Run& s, const Item& it) const {
-        if (it.d.op == Op::Unlk) ldA(a, 1, it.d.ry); else eaInto(a, s, it, readStep(it.d));
+        if (it.d.op == Op::Aux) auxAddr(a, it.aux->src, 1);
+        else if (it.d.op == Op::Unlk) ldA(a, 1, it.d.ry); else eaInto(a, s, it, readStep(it.d));
     }
     // The host byte of the `size` bytes at w1 into x17, from the page table at
     // `table` (stores_ or the CPU's pomReads030, whose entries are laid out

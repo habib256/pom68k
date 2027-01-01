@@ -119,7 +119,11 @@ if(POM68K_JIT_NATIVE040)
              --mmu --mmupage --mmuprot --mmutt --seeds 1000)
     add_test(NAME jit_program_fuzz_030_native030_tinybuf_test COMMAND jit_program_fuzz --model 30 --batch --icache
              --codebytes 8192 --seeds 1000)
+    # (seed 200717: a jump's link into a run that writes, the data cache frozen)
+    add_test(NAME jit_program_fuzz_030_native030_ext_test COMMAND jit_program_fuzz --model 30 --batch --icache
+             --ext --ext2 --slices 60 --first 201000 --seeds 1000 --extra 200717)
     set_tests_properties(jit_program_fuzz_030_native030_test
+                         jit_program_fuzz_030_native030_ext_test
                          jit_program_fuzz_030_native030_smc_test
                          jit_program_fuzz_030_native030_modes_test
                          jit_program_fuzz_030_native030_debt_test
@@ -168,6 +172,7 @@ else()
         "jit_program_fuzz_030_native030_modes_test\tunit,jit,m030,asset-none,host-native,scope-engine,tier-daily\n"
         "jit_program_fuzz_030_native030_debt_test\tunit,jit,m030,asset-none,host-native,scope-engine,tier-daily\n"
         "jit_program_fuzz_030_native030_mmu_test\tunit,jit,m030,asset-none,host-native,scope-engine,tier-daily\n"
+        "jit_program_fuzz_030_native030_ext_test\tunit,jit,m030,asset-none,host-native,scope-engine,tier-daily\n"
         "jit_program_fuzz_030_native030_tinybuf_test\tunit,jit,m030,asset-none,host-native,scope-engine,tier-daily\n"
         "jit_fpu_test\tunit,jit,m030,m040,asset-none,host-native,scope-engine,tier-daily\n"
         "jit_program_fuzz_030_native030_fpu_test\tunit,jit,m030,asset-none,host-native,scope-engine,tier-daily\n"

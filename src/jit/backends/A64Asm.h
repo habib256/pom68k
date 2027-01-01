@@ -59,7 +59,7 @@ public:
     void bind(int l) { labels_[size_t(l)] = code_.size(); flagSerial_++; }
     void emit(uint32_t w) {
         // ADDS, SUBS, ANDS (CMP, TST): bit 29 of the add/sub and logical classes
-        if (const uint32_t c = w >> 24 & 0x7F; c == 0x2B || c == 0x6B || c == 0x31 || c == 0x71 || c == 0x6A) flagSerial_++;
+        if (const uint32_t c = w >> 24 & 0x7F; c == 0x2B || c == 0x6B || c == 0x31 || c == 0x71 || c == 0x6A || c == 0x3A || c == 0x7A) flagSerial_++;
         code_.push_back(w);
     }
     // Moves whenever the host's flags may: an instruction that writes them, a
@@ -393,6 +393,11 @@ public:
         emit(0x8B20C000u | (rm << 16) | (rn << 5) | rd);
     }
     void blr(unsigned rn) { emit(0xD63F0000u | (rn << 5)); flagSerial_++; }
+    void adcsW(unsigned rd, unsigned rn, unsigned rm) { emit(0x3A000000u | (rm << 16) | (rn << 5) | rd); }
+    void sbcsW(unsigned rd, unsigned rn, unsigned rm) { emit(0x7A000000u | (rm << 16) | (rn << 5) | rd); }
+    void smullX(unsigned rd, unsigned wn, unsigned wm) { emit(0x9B207C00u | (wm << 16) | (wn << 5) | rd); }
+    void umullX(unsigned rd, unsigned wn, unsigned wm) { emit(0x9BA07C00u | (wm << 16) | (wn << 5) | rd); }
+    void andsX(unsigned rd, unsigned rn, unsigned rm) { emit(0xEA000000u | (rm << 16) | (rn << 5) | rd); }
     void eorX(unsigned rd, unsigned rn, unsigned rm) { emit(0xCA000000u | (rm << 16) | (rn << 5) | rd); }
     void cbnzX(unsigned rt, int l) {
         fixes_.push_back({code_.size(), l, true, 20, rt});

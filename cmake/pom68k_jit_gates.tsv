@@ -143,6 +143,7 @@ jit_program_fuzz_030_native030_test	unit,jit,m030,asset-none,host-native,scope-e
 jit_program_fuzz_030_native030_smc_test	unit,jit,m030,asset-none,host-native,scope-engine,tier-daily
 jit_program_fuzz_030_native030_modes_test	unit,jit,m030,asset-none,host-native,scope-engine,tier-daily
 jit_program_fuzz_030_native030_debt_test	unit,jit,m030,asset-none,host-native,scope-engine,tier-daily
+jit_program_fuzz_030_native030_ext_test	unit,jit,m030,asset-none,host-native,scope-engine,tier-daily
 jit_program_fuzz_030_native030_mmu_test	unit,jit,m030,asset-none,host-native,scope-engine,tier-daily
 jit_program_fuzz_030_native030_tinybuf_test	unit,jit,m030,asset-none,host-native,scope-engine,tier-daily
 jit_lockstep_030_native030_test	unit,jit,m030,asset-required,host-native,scope-engine,tier-full

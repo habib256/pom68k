@@ -293,7 +293,7 @@
         const Flow& f = b->flow_;
         const Slot& s = b->slots_[(f.pc >> 1) & (kSlots - 1)];
         RunRec* const r = s.rec;
-        if (s.pc0 != f.pc || !r || !r->code || r->skip) return nullptr;
+        if (s.pc0 != f.pc || !r || !r->code || r->skip || (r->stores && (r->mode & 4))) return nullptr;   // (frozen: enterPage())
         const CpuSeam::PomPage030& code = b->codes_[f.pc >> 12 & (kCodes030 - 1)];
         if (code.page != f.pc >> 12 || !c->pomHolds030(code) || code.inhibited != r->cost || r->mode != b->cur_->mode ||
             (uint32_t(f.words[0]) << 16 | f.words[1]) != r->queue || *c->pomICache.latchData != r->latch) return nullptr;

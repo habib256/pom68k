@@ -1053,6 +1053,7 @@ private:
 #if defined(__aarch64__)
 #include "JitBackendNative040A64.inl"
 #include "JitBackendNative030A64.inl"
+#include "JitBackendNativeAuxA64.inl"
 #else
 #include "JitBackendNative040X64.inl"
 #include "JitBackendNative030X64.inl"
