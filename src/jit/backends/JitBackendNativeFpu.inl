@@ -241,8 +241,8 @@
         moira::FPU& f = c->fpu;
         moira::Registers& r = c->pomReg();
         MFloat80 v;
-        if (x.from == 3) v = f.fpr[x.rx];
-        else if (x.from == 1) v = x.fk;
+        if (x.from == 3) v = jit::fpu::fields(f.fpr[x.rx]);
+        else if (x.from == 1) v = jit::fpu::fields(x.fk);
         else {
             uint32_t w = 0;
             if (x.from == 0) w = r.d[x.sr];
@@ -267,12 +267,13 @@
         if (x.fpiar) f.fpiar = x.pc0;
         MFloat80& d = f.fpr[x.fd];
         static constexpr uint8_t kBits[4] = {64, 24, 53, 53};
+        const MFloat80 a = jit::fpu::fields(d);
         const int bits = x.bits ? x.bits : kBits[f.fpcr >> 6 & 3];
         constexpr uint32_t kKept = moira::FPSR::QUOTIENT_MASK | moira::FPSR::AEXC_MASK;
         constexpr uint32_t kInexact = moira::FPEXP::INEX2 | 1u << 3;
         if constexpr (op == kCmp) {
             uint32_t cc;
-            if (jit::fpu::compare(d, v, cc)) { f.fpsr = (f.fpsr & kKept) | cc; return; }
+            if (jit::fpu::compare(a, v, cc)) { f.fpsr = (f.fpsr & kKept) | cc; return; }
         } else if constexpr (op == kTst) {
             if (!v.isNaN()) { f.fpsr = (f.fpsr & kKept) | jit::fpu::codes(v); return; }
         } else if (!(f.fpcr & moira::FPCR::RND_MASK)) {
@@ -281,10 +282,10 @@
             if constexpr (op == kMove) took = jit::fpu::round(bits, v, to, inexact);
             else if constexpr (op == kAbs) took = jit::fpu::round(bits, v.abs(), to, inexact);
             else if constexpr (op == kNeg) took = jit::fpu::round(bits, -v, to, inexact);
-            else if constexpr (op == kAdd) took = jit::fpu::add(bits, d, v, false, to, inexact);
-            else if constexpr (op == kSub) took = jit::fpu::add(bits, d, v, true, to, inexact);
-            else if constexpr (op == kMul) took = jit::fpu::mul(bits, d, v, to, inexact);
-            else if constexpr (op == kDiv) took = jit::fpu::div(bits, d, v, to, inexact);
+            else if constexpr (op == kAdd) took = jit::fpu::add(bits, a, v, false, to, inexact);
+            else if constexpr (op == kSub) took = jit::fpu::add(bits, a, v, true, to, inexact);
+            else if constexpr (op == kMul) took = jit::fpu::mul(bits, a, v, to, inexact);
+            else if constexpr (op == kDiv) took = jit::fpu::div(bits, a, v, to, inexact);
             else if constexpr (op == kSqrt) took = jit::fpu::sqrt(bits, v, to, inexact);
             else if constexpr (op == kInt) took = jit::fpu::toIntegral(RoundingMode::NEAREST, v, to, inexact);
             else if constexpr (op == kIntRz) took = jit::fpu::toIntegral(RoundingMode::ZERO, v, to, inexact);

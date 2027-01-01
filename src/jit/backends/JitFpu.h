@@ -24,6 +24,21 @@ using moira::MFloat80;
 using moira::RoundingMode;
 using moira::u128;
 
+// Each is written once into the function of its operation, its result in
+// registers: a value written as its two fields and read back whole waits
+// for both stores (a third of the arithmetic's time, measured on an M4)
+#if defined(__GNUC__)
+#define POM_FPU_INLINE inline __attribute__((always_inline))
+#else
+#define POM_FPU_INLINE __forceinline
+#endif
+// ... and so a register's value is read field by field
+POM_FPU_INLINE MFloat80 fields(const MFloat80& v) {
+    const uint16_t se = v.signExp();
+    const uint64_t man = v.mantissa();
+    return MFloat80::fromBits(se, man);
+}
+
 constexpr uint64_t kOne = 1ull << 63;
 constexpr int kBias = MFloat80::bias;
 
@@ -38,7 +53,7 @@ inline uint32_t codes(const MFloat80& v) {
 
 // FpuEnv::roundPack(), to nearest: sig (bit 63 set) and what lies below it,
 // to 'bits' (64, 53, 24) bits of mantissa in that format's exponent range
-inline bool pack(int bits, bool sign, int exp, uint64_t sig, uint64_t extra, MFloat80& r, bool& inexact) {
+POM_FPU_INLINE bool pack(int bits, bool sign, int exp, uint64_t sig, uint64_t extra, MFloat80& r, bool& inexact) {
     const int lowest = bits == 64 ? 1 : bits == 53 ? 0x3C01 : 0x3F81;
     const int highest = bits == 64 ? 0x7FFE : bits == 53 ? 0x43FE : 0x407E;
     if (exp < lowest) return false;
@@ -57,7 +72,7 @@ inline bool pack(int bits, bool sign, int exp, uint64_t sig, uint64_t extra, MFl
 }
 
 // FpuEnv::round(): a register's value to the precision in effect
-inline bool round(int bits, const MFloat80& v, MFloat80& r, bool& inexact) {
+POM_FPU_INLINE bool round(int bits, const MFloat80& v, MFloat80& r, bool& inexact) {
     if (v.isNormal()) {
         if (bits == 64) { r = v; inexact = false; return true; }
         return pack(bits, v.sign(), v.biasedExponent(), v.mantissa(), 0, r, inexact);
@@ -67,7 +82,7 @@ inline bool round(int bits, const MFloat80& v, MFloat80& r, bool& inexact) {
     return true;
 }
 
-inline bool add(int bits, const MFloat80& a, MFloat80 b, bool negate, MFloat80& r, bool& inexact) {
+POM_FPU_INLINE bool add(int bits, const MFloat80& a, MFloat80 b, bool negate, MFloat80& r, bool& inexact) {
     if (negate) b = -b;
     if (!a.isNormal() || !b.isNormal()) {
         const bool az = isZero(a), bz = isZero(b);
@@ -89,7 +104,7 @@ inline bool add(int bits, const MFloat80& a, MFloat80 b, bool negate, MFloat80& 
     return pack(bits, sa, ea - lz + 1, moira::hi64(n), moira::lo64(n), r, inexact);
 }
 
-inline bool mul(int bits, const MFloat80& a, const MFloat80& b, MFloat80& r, bool& inexact) {
+POM_FPU_INLINE bool mul(int bits, const MFloat80& a, const MFloat80& b, MFloat80& r, bool& inexact) {
     const bool sign = a.sign() != b.sign();
     if (!a.isNormal() || !b.isNormal()) {
         if (!(isZero(a) || a.isNormal()) || !(isZero(b) || b.isNormal())) return false;
@@ -128,7 +143,7 @@ inline uint64_t divide(uint64_t n, uint64_t d, uint64_t& rem) {
 #endif
 }
 
-inline bool div(int bits, const MFloat80& a, const MFloat80& b, MFloat80& r, bool& inexact) {
+POM_FPU_INLINE bool div(int bits, const MFloat80& a, const MFloat80& b, MFloat80& r, bool& inexact) {
     if (!b.isNormal()) return false;
     const bool sign = a.sign() != b.sign();
     if (!a.isNormal()) {
@@ -153,7 +168,7 @@ inline bool div(int bits, const MFloat80& a, const MFloat80& b, MFloat80& r, boo
     return pack(bits, sign, exp, sig, extra, r, inexact);
 }
 
-inline bool sqrt(int bits, const MFloat80& a, MFloat80& r, bool& inexact) {
+POM_FPU_INLINE bool sqrt(int bits, const MFloat80& a, MFloat80& r, bool& inexact) {
 #if defined(__SIZEOF_INT128__) && !defined(MOIRA_SOFT_U128)
     if (!a.isNormal()) {
         if (!isZero(a)) return false;
