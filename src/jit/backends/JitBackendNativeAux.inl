@@ -402,6 +402,18 @@
     // Registers alone, and nothing that can fail: no auxProof()
     static bool certain(const Aux& x) { return fpAux(x) ? fpCertain(x) : x.kind == Aux::Kind::Calc && x.sub != 3 && x.from != 2; }
 
+    // What the emitters write out themselves (auxInline())
+    static bool auxEmits(const Aux& x) {
+        using K = typename Aux::Kind;
+        if (x.src.ptr || x.dst.ptr) return false;
+        switch (x.kind) {
+            case K::Lea: case K::Pea: case K::Load: case K::Move: case K::Bit: case K::Rmw: return true;
+            case K::Cmpm: return !G::kICache;
+            case K::Calc: return !(x.sub == 3 && x.wide && (x.imm & 0x400));
+            default: return false;
+        }
+    }
+
     // 0: refused, nothing changed. A jump: 1 << 32 | its target
     static uint64_t auxProof(CpuSeam* c, const Aux* xp, const uint8_t* code) {
         using K = typename Aux::Kind;

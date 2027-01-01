@@ -1279,24 +1279,38 @@
             a.bind(*bodyL[size_t(i)]);
             if (fp && !fpKnown) { fpGuard(a, refuse(i)); fpKnown = true; }
             if (d.op == Op::Aux) {
+                // 68030: its fetches, and the cycles of its own that go with them
+                auto fetched = [&] {
+                    if constexpr (G::kICache) {
+                        // MOVE to SR fetches again from the next instruction, the latch flushed
+                        const bool refill = it.srSet && !it.aux->sub;
+                        if (refill) fetch.latch = ~0u;
+                        bool pen = fetches(a, s, fetch, refill ? it.next : it.pc0 + 4, refill ? 2 : it.fetches,
+                                           [&]() -> Label& { return refuse(i, true); });
+                        if (it.extra) {
+                            if (pen) a.aluRI(AOp::ADD, Sz::Q, kPen, it.extra); else a.movRI64(kPen, uint64_t(int64_t(it.extra)));
+                            pen = true;
+                        }
+                        pens[size_t(i)] = pen;
+                    }
+                };
+                if (!fp && auxEmits(*it.aux)) {
+                    const Fetch before = fetch;
+                    Label& no = refuse(i);
+                    if (!auxInline(a, s, it, before, no, fetched, [&]() -> Label& { return refuse(i, true); })) return false;
+                    dataCycles(a, it.dcyc);
+                    Post p = linearPost(i);
+                    charge(a, stubs, d.cycles + (G::kICache ? 0u : unsigned(it.extra)), it.fetches, p);
+                    if (i == n - 1) exitStub(p);
+                    continue;
+                }
                 const uint64_t proof = fp ? reinterpret_cast<uint64_t>(&fpProof) : reinterpret_cast<uint64_t>(&auxProof);
                 if (!certain(*it.aux)) {
                     Label& refuseL = refuse(i);
                     auxCall(a, it, proof);
                     auxRefused(a, refuseL);
                 }
-                if constexpr (G::kICache) {
-                    // MOVE to SR fetches again from the next instruction, the latch flushed
-                    const bool refill = it.srSet && !it.aux->sub;
-                    if (refill) fetch.latch = ~0u;
-                    bool pen = fetches(a, s, fetch, refill ? it.next : it.pc0 + 4, refill ? 2 : it.fetches,
-                                       [&]() -> Label& { return refuse(i, true); });
-                    if (it.extra) {
-                        if (pen) a.aluRI(AOp::ADD, Sz::Q, kPen, it.extra); else a.movRI64(kPen, uint64_t(int64_t(it.extra)));
-                        pen = true;
-                    }
-                    pens[size_t(i)] = pen;
-                }
+                fetched();
                 dataCycles(a, it.dcyc);
                 if (it.aux->kind != Aux::Kind::FpNop) auxCall(a, it, fp ? fpMake(*it.aux) : reinterpret_cast<uint64_t>(&auxMake));
                 if (it.aux->kind == Aux::Kind::FpCtrl) fpKnown = false;

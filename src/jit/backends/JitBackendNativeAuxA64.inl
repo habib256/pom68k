@@ -11,16 +11,6 @@
 // Every refusal comes before the first change, and on a 68030 the
 // instruction's own fetches (`fetch`) between the two.
 
-    static bool auxEmits(const Aux& x) {
-        using K = typename Aux::Kind;
-        if (x.src.ptr || x.dst.ptr) return false;
-        switch (x.kind) {
-            case K::Lea: case K::Pea: case K::Load: case K::Move: case K::Bit: case K::Rmw: return true;
-            case K::Cmpm: return !G::kICache;
-            case K::Calc: return !(x.sub == 3 && x.wide && (x.imm & 0x400));
-            default: return false;
-        }
-    }
     // auxAddress() of a form without a pointer, into w`to` (w9, w10)
     void auxAddr(Asm& a, const EaForm& f, unsigned to, uint8_t moved = 0xFF, int by = 0) const {
         uint32_t disp = f.disp + (f.reg != 0xFF && f.reg == moved ? uint32_t(by) : 0u);

@@ -123,7 +123,8 @@
 
     // ── Data reads ──────────────────────────────────────────────────────
     void readAddress(Asm& a, const Run& s, const Item& it) const {
-        if (it.d.op == Op::Unlk) ldA(a, kAddr, it.d.ry); else eaInto(a, s, it, readStep(it.d));
+        if (it.d.op == Op::Aux) auxAddr(a, it.aux->src, kAddr);
+        else if (it.d.op == Op::Unlk) ldA(a, kAddr, it.d.ry); else eaInto(a, s, it, readStep(it.d));
     }
     // An operand of `size` bytes at kAddr over two longwords goes to `over`
     static void overLongword(Asm& a, unsigned size, Label& over) {
