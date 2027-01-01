@@ -1766,7 +1766,7 @@
                 if (back) {
                     if (fp) { const int on = a.label(); fpCond(a, it.aux->sub, on, refuseL); a.b(out); a.bind(on); }
                     else cond(a, d.imm ^ 1, out);
-                    later(out, [&, i, past, before] {
+                    later(out, [&, i, past, before, fp] {
                         (void)before;
                         if constexpr (G::kICache) {
                             leaving();

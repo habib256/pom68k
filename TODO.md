@@ -60,7 +60,14 @@ le 68040 sur `direct040` (les gates JIT admis s'enregistrent). Bascule et
 Tout le reste (jalons produit, vitesse hors CPU, NeoST, dépôt) est après les
 deux phases, hors du chemin principal.
 
-**Reprendre ici (état au 2026-12-30, sur le M4 ; avant, 2026-12-23 sur l'hôte x86-64).**
+**Reprendre ici (état au 2027-01-01, sur le M4 ; avant, 2026-12-23 sur l'hôte x86-64).**
+Le 2027-01-01 (`CHANGELOG.md` 2027-01-01) : sur AArch64, une suite a une
+copie rapide (registres et drapeaux dans ceux de l'hôte), les instructions
+auxiliaires et les décalages sont émis, les cas rares du 68030 sont des
+routines partagées : 7,8 à 18 fois l'interpréteur sur sept programmes de
+calcul, 4,4 et 5,1 en virgule flottante. Suite : (a) **porter ces quatre
+pièces dans l'émetteur x86-64**, qui n'a que la copie exacte ; (b) la virgule
+flottante, dont l'opérande mémoire et les gardes passent par C++.
 Le 2026-12-25 (`CHANGELOG.md` 2026-12-25) : JIT 68030 ouvert, étape S6a
 faite (chemin mémoire, correctif 25 : −34 % et −37 % sur `jit_bench_lcii`
 sous l'interpréteur). S6b version 1 faite (`CHANGELOG.md`

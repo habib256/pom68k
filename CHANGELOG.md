@@ -635,6 +635,7 @@ answers it. Not exhaustive — the complete list is [by date](#index-by-date).
 
 ## Index by date
 
+- [2027-01-01 — An AArch64 run has a fast copy, its registers and flags in the host's: seven computing programs two to five times as fast as with 0.3.7's JIT; the Cuda's firmware runs on to its next port write](#2027-01-01-jit-fast-copy)
 - [2026-12-30 (third) — Floating point joins the runs (an LC II's Speedometer FPU mode in a third of the interpreter's time), and the native backends are the default on x86-64 and Windows too](#2026-12-30-jit-fpu)
 - [2026-12-30 (release) — 0.3.7](#2026-12-30-release-037)
 - [2026-12-30 (second) — What applications do joins the runs: screen memory on the 68030, products, quotients, ADDX and SUBX, a register's bit fields; Speedometer's graphics −39 %](#2026-12-30-applications)
@@ -1547,6 +1548,89 @@ Newest first.
 
 ---
 
+<a id="2027-01-01-jit-fast-copy"></a>
+## 2027-01-01 — an AArch64 run has a fast copy, its registers and flags in the host's: seven computing programs two to five times as fast as with 0.3.7's JIT; the Cuda's firmware runs on to its next port write
+
+Until now a run kept the guest's registers and flags in the CPU object and
+charged, and tested the limit, at every instruction. That is what the
+interpreter's state demands at any point where something outside may look; but
+nothing looks between two such points.
+
+**What changed, AArch64.**
+
+- **Two copies of a run.** The exact one is as before. The fast one tests the
+  limit once a segment, for the whole segment's cycles, and enters the exact
+  copy when the deadline could fall inside it; the guest's most used registers
+  are in the host's, the flags packed, written back at each way out. On a
+  68030 whose instruction cache already holds the run it makes no fetch: the
+  lines are proved first, and nothing inside can change them.
+- **The auxiliary instructions are emitted** (`JitBackendNativeAuxA64.inl`):
+  bit and immediate operations on memory, CMPM, LEA and PEA in the full format
+  without a memory indirection, ADDX, SUBX, products and quotients but the
+  64-bit dividend. So are the shifts and rotations of a register, but ROXL and
+  ROXR by a count in Dx. They went through C++.
+- **The 68030's rare cases are shared routines**
+  (`JitBackendNative030RoutinesA64.inl`), one copy a code buffer: the data
+  cache's misses, an operand across two pages, MOVEM, calls, returns and jumps
+  whose pages are proved.
+- **EXTB.L is a run's instruction**, on every backend. It ended a run at each
+  turn of any C loop over characters: records, +19 % on the 68040 and +17 % on
+  the 68030.
+- **The FPU's arithmetic keeps its values in registers** (`JitFpu.h`): 8 %.
+
+**The Cuda** (`CudaLle::foresee()`). The idle firmware polls its ports for
+ever, and the board was woken at each read. A read tells nobody anything, so the 68HC05 now runs on to its next
+port write and the board sleeps until then; if the host moves a level it reads
+first, `retract()` puts the firmware back and brings it to the present the
+ordinary way. A save-state holds the firmware as of its cycle, never ahead.
+
+**Speed**, M4, medians of three, times the interpreter's of 0.3.7 (the tree
+before, `7d0a8bef`, and this one):
+
+| | 68030 before | now | 68040 before | now |
+|---|---:|---:|---:|---:|
+| sieve | 3.7 | 18.0 | 4.7 | 18.2 |
+| records, strings | 5.4 | 11.1 | 7.1 | 17.3 |
+| quicksort | 4.1 | 7.8 | 5.5 | 10.3 |
+| products, quotients | 3.1 | 11.2 | 4.0 | 14.7 |
+| shifted blit | 4.4 | 14.6 | 5.3 | 16.9 |
+| byte-code machine | 5.0 | 12.6 | 5.6 | 15.6 |
+| checksum, packer | 6.3 | 12.4 | 7.4 | 15.2 |
+| floating point | 3.7 | 4.4 | 4.5 | 5.1 |
+
+Boots, same fingerprints: Quadra 605 (`jit_bench`) 0.87 to 0.55 s, −36.8 %;
+LC II (`jit_bench_lcii`) 4.46 to 4.04 s, −9.4 %. A boot gains less than a
+program: much of it is code that runs once. **x86-64 has only EXTB.L, the
+arithmetic and the Cuda**; the rest is to be written for its emitter
+(`TODO.md`), and is not measured there.
+
+**Four faults found on the way.**
+
+- **A frozen data cache (CACR.FD), in 0.3.7 too.** A run that writes is refused
+  while it is frozen, but `hop()` entered such a run from another. The older
+  fuzz sets never met it, nor did 60 000 programs on the old tree; `--ext
+  --ext2` on the 68030 did, and is now a gate
+  (`jit_program_fuzz_030_native030_ext_test`).
+- **FNOP and FBcc were asked to prove a zero-byte operand**, an undefined shift
+  that the sanitizers' nightly run refused (2026-12-31). No effect on a result.
+- A large displacement overwrote its own base, and an operand was read into the
+  register of the flags: both new, neither left the working branch.
+- **A piece emitted late held a reference to a variable already out of
+  scope**, with the right value still there by luck. Every fuzz set was green;
+  AddressSanitizer refused it.
+
+**Proof.** `jit_program_fuzz`, no difference: the eighteen native sets, and
+on the final code 30 000 programs of wider modes on the 68030 (`--ext
+--ext2`, `--mmu --mmuprot`, `--smc --tracebit --irq-timed`), 20 000 on the
+68040. The whole
+registry on the M4 (`593409f8`): every gate green but `docs_test`, on
+`STATUS.md`, regenerated since. The x86-64 build under Rosetta, `unit|jit`:
+the same. The native fuzz sets, the directed gates and the two firmware gates
+under AddressSanitizer and UBSan: green after the fault above.
+`cuda_foresight_test` runs the firmware with and without the foresight under
+random moves of the host, its saves included: the same state.
+
+---
 <a id="2026-12-30-jit-fpu"></a>
 ## 2026-12-30 (third) — floating point joins the runs (an LC II's Speedometer FPU mode in a third of the interpreter's time), and the native backends are the default on x86-64 and Windows too
 

@@ -1,6 +1,6 @@
 # CHANGELOG — index by subsystem
 
-**Generated** by `tools/changelog_index.py` from the 979 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
+**Generated** by `tools/changelog_index.py` from the 980 dated entries in `CHANGELOG.md`. Do not edit by hand: regenerate. `docs_test` § 7 only compares the entry COUNT, so a stale hook or a wrong anchor here passes it — regenerate after every CHANGELOG edit.
 
 `CHANGELOG.md` carries two indexes of its own — [by date](CHANGELOG.md#index-by-date), newest first, and [by topic](CHANGELOG.md#index-by-topic), phrased as the question a reader arrives with. This third one answers a different question: *everything that ever happened to one subsystem*.
 
@@ -8,7 +8,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 
 | Subsystem | Entries |
 |---|---:|
-| [JIT — the second execution engine](#jit--the-second-execution-engine) | 144 |
+| [JIT — the second execution engine](#jit--the-second-execution-engine) | 145 |
 | [CPU cores, MMU, FPU and the WinUAE oracle](#cpu-cores-mmu-fpu-and-the-winuae-oracle) | 204 |
 | [MCU firmware LLE — Egret, Cuda, PIC, PG&E](#mcu-firmware-lle--egret-cuda-pic-pge) | 38 |
 | [Storage — SCSI, IWM, SWIM, media](#storage--scsi-iwm-swim-media) | 107 |
@@ -170,6 +170,7 @@ Grouping is a keyword heuristic over each entry's hook. An entry filed under the
 - **2026-12-29 (second)** — [`native030` and `native040` keep what still left their runs: LC II bench −38 %, Quadra 605 bench −17 % in a day; x86-64 goes from run to run, and the Universal macOS package has both](CHANGELOG.md#2026-12-29-jit-leftovers)
 - **2026-12-30** — [the boards run to their devices' next event, and the JIT makes a wait loop's turns in one step: 35 to 73 % off the bench of ten boards; the Mac II family and the Duo leave their fixed batch](CHANGELOG.md#2026-12-30-device-deadlines)
 - **2026-12-30 (third)** — [floating point joins the runs (an LC II's Speedometer FPU mode in a third of the interpreter's time), and the native backends are the default on x86-64 and Windows too](CHANGELOG.md#2026-12-30-jit-fpu)
+- **2027-01-01** — [an AArch64 run has a fast copy, its registers and flags in the host's: seven computing programs two to five times as fast as with 0.3.7's JIT; the Cuda's firmware runs on to its next port write](CHANGELOG.md#2027-01-01-jit-fast-copy)
 
 ## CPU cores, MMU, FPU and the WinUAE oracle
 

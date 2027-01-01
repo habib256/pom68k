@@ -245,6 +245,20 @@
 > microcontroller is the HLE substitute asks it for its next event: until
 > then the 68040 gained nothing without the Cuda's firmware
 > (`CHANGELOG.md` 2026-12-30 (third)).
+>
+> **Two copies of a run (2027-01-01), AArch64.** The exact copy charges and
+> tests the limit at every instruction and leaves the guest's state in the CPU
+> object. The fast one (`hot`, `v_`) tests the limit once a segment, for all
+> its cycles, and enters the exact one when the deadline may fall inside; the
+> most used guest registers and the flags are in the host's (`kHostRegs`,
+> `kFlags`), written back at each way out (`settle()`); on the 68030 it makes
+> no fetch, the cache lines being proved before it. The auxiliary instructions
+> and the shifts are emitted (`JitBackendNativeAuxA64.inl`), the 68030's rare
+> cases are routines shared by a code buffer
+> (`JitBackendNative030RoutinesA64.inl`). EXTB.L is in the runs of every
+> backend. `jit_bench_compute` on the M4, times the interpreter's: 4.4 to 18 on
+> the 68030, 5.1 to 18 on the 68040, floating point the least. The x86-64
+> emitter has one copy, the exact one (`CHANGELOG.md` 2027-01-01).
 
 A **second execution engine**, living beside the Moira interpreter and never
 in front of it. It is the default on the fully proved 68040 family **and,

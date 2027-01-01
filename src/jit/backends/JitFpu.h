@@ -26,7 +26,7 @@ using moira::u128;
 
 // Each is written once into the function of its operation, its result in
 // registers: a value written as its two fields and read back whole waits
-// for both stores (a third of the arithmetic's time, measured on an M4)
+// for both stores (8 % of a floating point program, CHANGELOG 2027-01-01)
 #if defined(__GNUC__)
 #define POM_FPU_INLINE inline __attribute__((always_inline))
 #else

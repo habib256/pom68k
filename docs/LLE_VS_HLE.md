@@ -312,7 +312,7 @@ Twelve wrappers, one per platform: `Cpu68k` (the compacts, cycle-exact
   | what bounds the step | until |
   |---|---|
   | the microcontroller boards (ADB transceiver, PMU, PG&E) | the way to the firmware's next write that can be seen (`cyclesToPortB()`, `M740::reach()`), or, for the PG&E, the firmware run ahead to it |
-  | Egret/Cuda | the 68HC05's next port write |
+  | Egret/Cuda | the 68HC05's next port write; the Cuda's firmware runs ahead to it, and is taken back if the host moves a level it reads (`CudaLle::foresee()`, `cuda_foresight_test`) |
   | the ADB transceiver's byte model, without the firmware dump | a fixed 32 to 64 cycles: it keeps a cadence, not a time |
 
   Until 2026-12-30 the Mac II family and the Duo kept a fixed batch (64 and
